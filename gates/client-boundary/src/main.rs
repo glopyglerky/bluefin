@@ -10,6 +10,8 @@ const LOCAL_MANIFESTS: &[&str] = &[
     "apps/bluefin-apple/iroh-modern/vendor/netwatch-0.19.3/Cargo.toml",
     REVIEWED_NOQ_MANIFEST,
     "crates/bluefin-contract/Cargo.toml",
+    "crates/bluefin-sync-play/Cargo.toml",
+    "crates/bluefin-catalog/Cargo.toml",
     "crates/local-assist/Cargo.toml",
     "crates/mesh-connect/Cargo.toml",
     "vendor/rustls-provider-rustcrypto-pq/Cargo.toml",
@@ -20,6 +22,8 @@ const SHARED_SOURCE_ROOTS: &[&str] = &[
     "apps/bluefin-apple/rust/src",
     "apps/bluefin-apple/iroh-modern/src",
     "crates/bluefin-contract/src",
+    "crates/bluefin-sync-play/src",
+    "crates/bluefin-catalog/src",
     "crates/local-assist/src",
     "crates/mesh-connect/src",
     "vendor/rustls-provider-rustcrypto-pq/src",
@@ -256,6 +260,7 @@ mod tests {
             .nth(2)
             .unwrap();
         let packages: Vec<_> = [
+            ("bluefin-catalog", "crates/bluefin-catalog/Cargo.toml"),
             ("bluefin-local-assist", "crates/local-assist/Cargo.toml"),
             ("mesh-connect", "crates/mesh-connect/Cargo.toml"),
             (
@@ -271,7 +276,7 @@ mod tests {
         })
         .collect();
         let graph = json!({"resolve":{"nodes":[]}, "packages":packages});
-        assert_eq!(check_packages(repo, &graph).unwrap(), 3);
+        assert_eq!(check_packages(repo, &graph).unwrap(), 4);
     }
 
     #[test]
@@ -281,6 +286,7 @@ mod tests {
             .nth(2)
             .unwrap();
         for name in [
+            "bluefin-catalog",
             "bluefin-local-assist",
             "mesh-connect",
             "rustls-provider-rustcrypto-pq",

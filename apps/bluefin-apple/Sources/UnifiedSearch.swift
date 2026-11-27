@@ -283,6 +283,11 @@ struct UnifiedSearchResults: View {
                         PublicTitleSearchSection(query: query, catalog: .film, library: current ? model.items : [])
                     }
                 }
+                if !store.preview && !filters.hasFacets && filters.scope.includesArtists {
+                    PublicMusicSearchSection(query: query, kind: "artist", library: current ? model.items : [])
+                    PublicMusicSearchSection(query: query, kind: "releaseGroup", library: current ? model.items : [])
+                    PublicMusicSearchSection(query: query, kind: "recording", library: current ? model.items : [])
+                }
                 if !query.isEmpty && !filters.hasFacets {
                     if filters.scope.includesCatalog { ServerDiscoverySection(query: query, scope: filters.scope) }
                     if filters.scope == .all || filters.scope == .music { ServerDiscoverySection(query: query, scope: .music) }
@@ -411,12 +416,15 @@ struct PublicTitleSearchView: View {
     var body: some View {
         BluefinNavigation {
             List {
-                TextField("Movie or TV show title", text: $query)
+                TextField("Movie, show, artist, album or song", text: $query)
                     .accessibilityIdentifier("publicCatalogQuery")
                 PublicTitleSearchSection(query: query, catalog: .television)
                 PublicTitleSearchSection(query: query, catalog: .film)
+                PublicMusicSearchSection(query: query, kind: "artist")
+                PublicMusicSearchSection(query: query, kind: "releaseGroup")
+                PublicMusicSearchSection(query: query, kind: "recording")
             }
-            .navigationTitle("Search movies and shows")
+            .navigationTitle("Search media")
             .toolbar { Button("Done") { dismiss() } }
         }
     }
@@ -525,6 +533,7 @@ private struct PublicTitleProviderChoices: View {
         let tmdbId: String?
         let description: String?
         let credits: [Credit]?
+        let catalogIdentity: PublicCatalogIdentity?
     }
     struct Credit: Decodable, Sendable, Hashable { let name: String; let role: String }
     struct ArtworkCredit: Decodable, Sendable { let author: String; let url: URL; let license: String; let licenseUrl: URL? }
@@ -596,8 +605,14 @@ private struct PublicTitleProviderChoices: View {
                     }
                 }
             }
-            if let reference = CatalogOfferReference.video(kind: kind, tmdb: result?.tmdbId,
-                                                            imdb: imdbId ?? result?.imdbIds.first) {
+            if store.session != nil && !store.preview,
+               let reference = CatalogOfferReference.video(kind: kind, tmdb: result?.tmdbId,
+                                                             imdb: imdbId ?? result?.imdbIds.first) {
+                Section("Availability") { CatalogOfferPanel(reference: reference) }
+            } else if let identity = result?.catalogIdentity {
+                PublicCatalogAccessSection(identity: identity)
+            } else if let reference = CatalogOfferReference.video(kind: kind, tmdb: result?.tmdbId,
+                                                                    imdb: imdbId ?? result?.imdbIds.first) {
                 Section("Availability") { CatalogOfferPanel(reference: reference) }
             }
             Section("Catalog links") {
@@ -899,7 +914,7 @@ struct CatalogOfferPanel: View {
                 registry = []
                 registryFor = nil
                 guard context.available else { return }
-                if let result: Registry = try? await lookup("publicCatalogProviders", context: context) {
+                if let result: Registry = try? await lookup("publicHostedCatalogProviders", context: context) {
                     registry = result.countries
                     registryFor = context
                 }
@@ -917,7 +932,7 @@ struct CatalogOfferPanel: View {
                 ]
                 if !requested.country.isEmpty { fields["country"] = requested.country }
                 do {
-                    let result: Response = try await lookup("publicCatalogOffers", context: requested.context, fields: fields)
+                    let result: Response = try await lookup("publicHostedCatalogOffers", context: requested.context, fields: fields)
                     guard requested == lookupRequest else { return }
                     response = result
                     responseFor = requested
@@ -1032,6 +1047,437 @@ struct HomeHistorySettings: View {
             }
             if let problem = store.homeHistoryProblem {
                 Text(problem).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+
+// MARK: - Public catalog contracts
+
+struct PublicCatalogIdentity: Codable, Hashable, Sendable {
+    struct Entry: Codable, Hashable, Sendable { let source: String; let id: String }
+    let kind: String
+    let ids: [Entry]
+    var fields: [String: Any] { ["kind": kind, "ids": ids.map { ["source": $0.source, "id": $0.id] }] }
+    var music: Bool { ["artist", "release", "releaseGroup", "recording", "musicVideo", "work"].contains(kind) }
+    var key: String { kind + ":" + ids.map { $0.source + ":" + $0.id }.sorted().joined(separator: "|") }
+}
+struct PublicCatalogAttribution: Decodable, Sendable, Hashable { let name: String; let url: URL }
+struct PublicCatalogSource: Decodable, Sendable {
+    let source: String
+    let status: String
+    let observedAt: UInt64
+    let scope: String
+    let coverage: String
+    let catalogUrl: URL?
+    let attributions: [PublicCatalogAttribution]
+    var interrupted: Bool { ["unavailable", "rateLimited", "denied", "invalidResponse", "identityMismatch"].contains(status) }
+    var description: String {
+        switch status {
+        case "complete": "Source checked"
+        case "partial": "Partial source coverage"
+        case "noOffers": "No offers reported"
+        case "notFound": "Title not found by this source"
+        case "unsupportedIdentity": "This source does not cover this media identity"
+        case "unsupportedCountry": "This source cannot confirm this region"
+        case "missingCredentials": "Source not configured"
+        case "rateLimited": "Source rate limit reached"
+        case "denied": "Source declined the request"
+        case "identityMismatch": "Source identity did not match"
+        case "invalidResponse": "Source returned an unreadable result"
+        default: "Source temporarily unavailable"
+        }
+    }
+}
+struct PublicCatalogService: Decodable, Sendable { let source: String; let id: String; let name: String }
+struct PublicCatalogOffer: Decodable, Identifiable, Sendable {
+    struct Destination: Decodable, Sendable, Identifiable { let kind: String; let url: URL; var id: String { kind + url.absoluteString } }
+    struct Price: Decodable, Sendable { let amount: String?; let currency: String?; let formatted: String? }
+    struct Evidence: Decodable, Sendable {
+        let source: String; let observedAt: UInt64; let availableSince: UInt64?
+        let expiresAt: UInt64?; let expiresSoon: Bool; let regionVerified: Bool
+    }
+    let id: String
+    let identity: PublicCatalogIdentity
+    let country: String?
+    let service: PublicCatalogService
+    let accessType: String
+    let rawAccessType: String?
+    let addon: PublicCatalogService?
+    let destinations: [Destination]
+    let price: Price?
+    let quality: String?
+    let evidence: Evidence
+    var accessLabel: String {
+        switch accessType {
+        case "subscription": "Subscription"
+        case "rent": "Rent"
+        case "buy": "Buy"
+        case "free": "Free"
+        case "ads": "With ads"
+        case "addon": "Add-on"
+        case "download": "Download"
+        default: rawAccessType ?? "Provider listing"
+        }
+    }
+    var priceLabel: String? {
+        if let formatted = price?.formatted, !formatted.isEmpty { return formatted }
+        guard let amount = price?.amount?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !amount.isEmpty, let value = Double(amount), value.isFinite, value >= 0 else { return nil }
+        return [amount, price?.currency].compactMap { $0 }.joined(separator: " ")
+    }
+    func unavailableReason(at date: Date) -> String? {
+        let now = date.timeIntervalSince1970
+        if let end = evidence.expiresAt, end > 0, TimeInterval(end) <= now { return "This offer has expired." }
+        if let start = evidence.availableSince, TimeInterval(start) > now { return "This offer is not yet available." }
+        return nil
+    }
+}
+struct PublicCatalogOffers: Decodable, Sendable {
+    let schemaVersion: Int
+    let identity: PublicCatalogIdentity
+    let country: String?
+    let offers: [PublicCatalogOffer]
+    let sources: [PublicCatalogSource]
+}
+struct PublicCatalogCountries: Decodable, Sendable {
+    struct Country: Decodable, Sendable { let code: String; let name: String }
+    let countries: [Country]
+    let sources: [PublicCatalogSource]
+}
+enum PublicCatalogAPI {
+    static func offers(_ identity: PublicCatalogIdentity, country: String?) async throws -> PublicCatalogOffers {
+        var fields: [String: Any] = ["identity": identity.fields]
+        if let country, !country.isEmpty { fields["country"] = country }
+        return try await RustBridge.call("publicCatalogOffers", fields: fields)
+    }
+    static func countries(_ identity: PublicCatalogIdentity) async throws -> PublicCatalogCountries {
+        try await RustBridge.call("publicCatalogCountries", fields: ["identity": identity.fields])
+    }
+}
+enum PublicCatalogRegion {
+    static var codes: [String] { Locale.isoRegionCodes.sorted { name($0).localizedCaseInsensitiveCompare(name($1)) == .orderedAscending } }
+    static var initial: String {
+        let code = Locale.current.regionCode?.uppercased() ?? ""
+        return Locale.isoRegionCodes.contains(code) ? code : ""
+    }
+    static func name(_ code: String) -> String { Locale.current.localizedString(forRegionCode: code) ?? code }
+}
+struct PublicCatalogCoverage: View {
+    let sources: [PublicCatalogSource]
+    var body: some View {
+        ForEach(sources.indices, id: \.self) { index in
+            let source = sources[index]
+            VStack(alignment: .leading, spacing: 4) {
+                Text(source.source + " · " + source.description).font(.caption)
+                if source.observedAt > 0 {
+                    Text("Checked " + Date(timeIntervalSince1970: TimeInterval(source.observedAt)).formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                ForEach(source.attributions, id: \.self) { credit in Link(credit.name, destination: credit.url).font(.caption) }
+            }
+        }
+    }
+}
+struct PublicCatalogAccessSection: View {
+    private struct Observation: Identifiable {
+        let id = UUID()
+        let country: String?
+        let value: PublicCatalogSource
+    }
+    let identity: PublicCatalogIdentity
+    @Environment(\.openURL) private var openURL
+    @AppStorage("publicCatalogCountry") private var country = PublicCatalogRegion.initial
+    @State private var offers: [PublicCatalogOffer] = []
+    @State private var observations: [Observation] = []
+    @State private var attempt = 0
+    @State private var loading = false
+    @State private var total = 0
+    @State private var completed = 0
+    @State private var message: String?
+    private var requestKey: String { identity.key + ":" + country + ":" + String(attempt) }
+    var body: some View {
+        Section(identity.music ? "Listen or buy" : "Where to watch") {
+            Picker("Region", selection: $country) {
+                Text("All reported regions").tag("")
+                ForEach(PublicCatalogRegion.codes, id: \.self) { code in Text(PublicCatalogRegion.name(code)).tag(code) }
+            }
+            if loading {
+                if total > 0 { ProgressView("Checking regions \(completed) of \(total)", value: Double(completed), total: Double(total)) }
+                else { ProgressView("Checking provider availability") }
+            }
+            if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
+            ForEach(offers) { offer in
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(offer.service.name + (offer.addon.map { " · " + $0.name } ?? "")).font(.headline)
+                    Text([offer.accessLabel, offer.priceLabel, offer.quality].compactMap { $0 }.joined(separator: " · "))
+                    Text(offer.evidence.regionVerified
+                        ? offer.country.map(PublicCatalogRegion.name) ?? "Region not supplied"
+                        : "Region not confirmed").font(.caption).foregroundStyle(.secondary)
+                    if let start = offer.evidence.availableSince {
+                        Text("Available from " + Date(timeIntervalSince1970: TimeInterval(start)).formatted(date: .abbreviated, time: .omitted)).font(.caption)
+                    }
+                    if let end = offer.evidence.expiresAt {
+                        Text("Available until " + Date(timeIntervalSince1970: TimeInterval(end)).formatted(date: .abbreviated, time: .omitted)).font(.caption)
+                    } else if offer.evidence.expiresSoon { Text("Leaving soon").font(.caption) }
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        if let reason = offer.unavailableReason(at: context.date) {
+                            Text(reason).font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            ForEach(offer.destinations) { destination in
+                                Button((destination.kind == "player" ? "Open player on " : "Open on ") + offer.service.name) {
+                                    // Recheck at the click boundary even if the row's clock has not refreshed.
+                                    guard offer.unavailableReason(at: .now) == nil else { return }
+                                    openURL(destination.url)
+                                }
+                            }
+                            if offer.destinations.isEmpty { Text("Source reports availability without a direct destination.").font(.caption) }
+                        }
+                    }
+                    if offer.evidence.observedAt > 0 {
+                        Text("Reported " + Date(timeIntervalSince1970: TimeInterval(offer.evidence.observedAt)).formatted(date: .abbreviated, time: .shortened))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if !loading && offers.isEmpty {
+                Text(observations.contains { !["complete", "noOffers", "notFound"].contains($0.value.status) }
+                    ? "Availability could not be confirmed for every source. Check coverage or retry."
+                    : "No offers were reported for this selection.").foregroundStyle(.secondary)
+            }
+            if !loading { Button("Refresh availability") { attempt += 1 } }
+            DisclosureGroup("Sources and coverage") {
+                ForEach(observations) { observation in
+                    if let code = observation.country { Text(PublicCatalogRegion.name(code)).font(.caption.bold()) }
+                    PublicCatalogCoverage(sources: [observation.value])
+                }
+                Text("Provider links do not confirm your account's playback rights.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .task(id: requestKey) {
+            offers = []; observations = []; message = nil; completed = 0; total = 0; loading = true
+            let selected = country
+            defer { if !Task.isCancelled { loading = false } }
+            do {
+                if !selected.isEmpty || identity.music {
+                    let result = try await PublicCatalogAPI.offers(identity, country: selected.isEmpty ? nil : selected)
+                    try Task.checkCancellation()
+                    merge(result)
+                    if identity.music && selected.isEmpty {
+                        message = "MusicBrainz links do not include regional availability. Select a country to check exact store listings."
+                    }
+                    return
+                }
+                let registry = try await PublicCatalogAPI.countries(identity)
+                try Task.checkCancellation()
+                observations.append(contentsOf: registry.sources.map { Observation(country: nil, value: $0) })
+                var seen = Set<String>()
+                let regions = registry.countries.map(\.code).filter { seen.insert($0).inserted }
+                total = regions.count
+                guard !regions.isEmpty else {
+                    message = "This source did not supply a country list."
+                    return
+                }
+                let requestedIdentity = identity
+                try await withThrowingTaskGroup(of: PublicCatalogOffers.self) { group in
+                    var next = 0
+                    for region in regions.prefix(3) {
+                        next += 1
+                        group.addTask { try await PublicCatalogAPI.offers(requestedIdentity, country: region) }
+                    }
+                    while let result = try await group.next() {
+                        try Task.checkCancellation()
+                        merge(result)
+                        completed += 1
+                        if result.sources.contains(where: { $0.interrupted }) {
+                            message = "The source paused or failed. Loaded regions remain visible; refresh to continue."
+                            group.cancelAll()
+                            break
+                        }
+                        if next < regions.count && !Task.isCancelled {
+                            let region = regions[next]; next += 1
+                            group.addTask { try await PublicCatalogAPI.offers(requestedIdentity, country: region) }
+                        }
+                    }
+                }
+            } catch is CancellationError {
+            } catch {
+                guard !Task.isCancelled else { return }
+                message = "Provider availability is temporarily unavailable."
+            }
+        }
+    }
+    private func merge(_ response: PublicCatalogOffers) {
+        guard response.identity == identity else { return }
+        var seen = Set(offers.map(\.id))
+        offers.append(contentsOf: response.offers.filter { seen.insert($0.id).inserted })
+        offers.sort { ($0.service.name, $0.country ?? "", $0.accessLabel, $0.id) < ($1.service.name, $1.country ?? "", $1.accessLabel, $1.id) }
+        observations.append(contentsOf: response.sources.map { Observation(country: response.country, value: $0) })
+    }
+}
+struct PublicMusicItem: Decodable, Identifiable, Sendable {
+    struct ArtworkCredit: Decodable, Sendable { let author: String; let url: URL; let license: String; let licenseUrl: URL? }
+    let identity: PublicCatalogIdentity
+    let title: String
+    let subtitle: String
+    let artwork: URL?
+    let artworkCredit: ArtworkCredit?
+    let sourceUrl: URL
+    let number: String?
+    var id: String { identity.key }
+}
+struct PublicMusicSearchPage: Decodable, Sendable {
+    let results: [PublicMusicItem]
+    let total: Int
+    let offset: Int
+    let sources: [PublicCatalogSource]
+}
+struct PublicMusicDetail: Decodable, Sendable {
+    struct Fact: Decodable, Identifiable, Sendable { let label: String; let value: String; var id: String { label } }
+    let item: PublicMusicItem?
+    let description: String?
+    let facts: [Fact]
+    let related: [PublicMusicItem]
+    let tracks: [PublicMusicItem]?
+    let trackEdition: PublicMusicItem?
+    let sources: [PublicCatalogSource]
+}
+struct PublicMusicSearchSection: View {
+    let query: String
+    let kind: String
+    var library: [MediaItem] = []
+    @State private var items: [PublicMusicItem] = []
+    @State private var total = 0
+    @State private var offset = 0
+    @State private var retry = 0
+    @State private var failed = false
+    @State private var loading = false
+    @State private var completedQuery = ""
+    private var term: String { String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160)) }
+    private var heading: String { kind == "artist" ? "Artists" : kind == "releaseGroup" ? "Albums" : "Songs and recordings" }
+    var body: some View {
+        Group {
+            if term.count >= 2 {
+                Section(heading) {
+                    if completedQuery != term || loading { ProgressView("Searching \(heading.lowercased())") }
+                    if completedQuery == term {
+                        ForEach(items) { item in
+                            NavigationLink { PublicMusicDetailView(initial: item, library: library) } label: {
+                                HStack(spacing: 12) {
+                                    AsyncImage(url: item.artwork) { image in image.resizable().scaledToFill() }
+                                        placeholder: { Image(systemName: kind == "artist" ? "person.crop.square" : "music.note") }
+                                        .frame(width: 56, height: 56).clipped().accessibilityHidden(true)
+                                    VStack(alignment: .leading) { Text(item.title); Text(item.subtitle).font(.caption).foregroundStyle(.secondary) }
+                                }
+                            }
+                        }
+                        if failed {
+                            Text("MusicBrainz is temporarily unavailable.").foregroundStyle(.secondary)
+                            Button("Retry music search") { retry += 1 }
+                        }
+                        else if items.isEmpty { Text("No matches from MusicBrainz.").foregroundStyle(.secondary) }
+                        if items.count < total && !loading { Button("Load more \(heading.lowercased())") { offset += 20 } }
+                        Text("MusicBrainz · \(items.count) of \(total) results").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .task(id: term + ":" + String(offset) + ":" + String(retry)) {
+            let requested = term
+            guard requested.count >= 2 else { items = []; completedQuery = ""; return }
+            let requestedOffset = completedQuery == requested ? offset : 0
+            if completedQuery != requested { items = []; total = 0; offset = 0 }
+            loading = true
+            do {
+                if requestedOffset == 0 { try await Task.sleep(nanoseconds: 650_000_000) }
+                let result: PublicMusicSearchPage = try await RustBridge.call("publicMusicSearch", fields: ["query": requested, "kind": kind, "offset": requestedOffset])
+                try Task.checkCancellation()
+                var seen = Set(items.map(\.id))
+                items.append(contentsOf: result.results.filter { seen.insert($0.id).inserted })
+                total = result.total
+                failed = result.sources.contains(where: { $0.interrupted })
+                completedQuery = requested; loading = false
+            } catch is CancellationError {} catch {
+                guard !Task.isCancelled else { return }
+                failed = true; completedQuery = requested; loading = false
+            }
+        }
+    }
+}
+struct PublicMusicDetailView: View {
+    let initial: PublicMusicItem
+    var library: [MediaItem] = []
+    @EnvironmentObject private var store: LibraryStore
+    @State private var detail: PublicMusicDetail?
+    @State private var failed = false
+    @State private var attempt = 0
+    private var item: PublicMusicItem { detail?.item ?? initial }
+    private var playable: [MediaItem] {
+        guard item.identity.kind == "recording", let id = item.identity.ids.first(where: { $0.source == "musicbrainz" })?.id else { return [] }
+        return library.filter { $0.Type == "Audio" && ($0.ProviderIds?["MusicBrainzTrack"] == id || $0.ProviderIds?["MusicBrainzRecording"] == id) }
+    }
+    var body: some View {
+        List {
+            Section {
+                HStack(alignment: .top, spacing: 16) {
+                    AsyncImage(url: item.artwork) { image in image.resizable().scaledToFit() }
+                        placeholder: { Image(systemName: item.identity.kind == "artist" ? "person.crop.square" : "music.note") }
+                        .frame(width: 120, height: 120).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 6) { Text(item.title).font(.title2); Text(item.subtitle).foregroundStyle(.secondary) }
+                }
+                if let credit = item.artworkCredit {
+                    Link(credit.author, destination: credit.url)
+                    if let license = credit.licenseUrl { Link(credit.license, destination: license) }
+                } else if item.artwork != nil {
+                    Link("Cover Art Archive", destination: URL(string: "https://coverartarchive.org/")!)
+                }
+                if let description = detail?.description, !description.isEmpty { Text(description) }
+                ForEach(detail?.facts ?? []) { fact in LabeledContent(fact.label, value: fact.value) }
+                if detail == nil && !failed { ProgressView("Loading music details") }
+                if failed { Button("Retry music details") { attempt += 1 } }
+            }
+            if !playable.isEmpty {
+                Section {
+                    ForEach(playable) { media in Button(media.resumeTicks > 0 ? "Resume in Bluefin" : "Play in Bluefin") { Task { await store.play(media) } } }
+                }
+            }
+            PublicCatalogAccessSection(identity: item.identity)
+            if let tracks = detail?.tracks, !tracks.isEmpty {
+                Section("Tracks") {
+                    if let edition = detail?.trackEdition { Text("Edition: " + edition.title + " · " + edition.subtitle).font(.caption).foregroundStyle(.secondary) }
+                    ForEach(tracks.indices, id: \.self) { index in
+                        let track = tracks[index]
+                        NavigationLink { PublicMusicDetailView(initial: track, library: library) } label: {
+                            Text([track.number, track.title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                        }
+                    }
+                }
+            }
+            if let related = detail?.related, !related.isEmpty {
+                Section("Related music") {
+                    ForEach(related) { relatedItem in
+                        NavigationLink { PublicMusicDetailView(initial: relatedItem, library: library) } label: {
+                            VStack(alignment: .leading) { Text(relatedItem.title); Text(relatedItem.subtitle).font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+            }
+            Section("Catalog source") {
+                Link("View on MusicBrainz", destination: item.sourceUrl)
+                if let detail { PublicCatalogCoverage(sources: detail.sources) }
+            }
+        }
+        .navigationTitle(item.title)
+        .task(id: initial.id + ":" + String(attempt)) {
+            do {
+                let result: PublicMusicDetail = try await RustBridge.call("publicMusicDetail", fields: ["identity": initial.identity.fields])
+                try Task.checkCancellation()
+                detail = result
+                failed = result.item == nil
+            } catch is CancellationError {} catch {
+                guard !Task.isCancelled else { return }
+                failed = true
             }
         }
     }
