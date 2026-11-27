@@ -44,7 +44,7 @@ function setup({meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false
   else if(u.pathname==='/Users/AuthenticateByName')body={AccessToken:'synthetic-private-bearer',User:{Id:user,Name:'Listener'}};
   else if(u.pathname==='/Bluefin/Home/Recommendations')return new Response('{}',{status:404});
   else if(u.pathname==='/Movies/Recommendations')body=[];
-  else if(u.pathname==='/Bluefin/Capabilities')body={protocolVersion:1,viewer:{userId:user}};
+  else if(u.pathname==='/Bluefin/Capabilities')body={protocolVersion:1,viewer:{userId:user},librarySearch:{version:1,explicitSort:true,sortBy:['SortName','DateCreated','PremiereDate'],sortOrder:['Ascending','Descending']}};
   else if(u.pathname==='/Bluefin/Accounts/Mesh/Invite')body={singleUse:true,intent:'login',code:'MC1-INVITATION',webLink:'https://bluefin.test/web/bluefin/#bluefin-connect=MC1-INVITATION',pngBase64:'iVBORw0KGgo=',handle:'a'.repeat(64)};
   else if(u.pathname==='/Bluefin/Web/v1')body={version:cookieMalformed?99:1,cookieMediaLease:true,expiresInSeconds:300,maxSessionSeconds:7200,idleSeconds:90};
   else if(u.pathname==='/Bluefin/Web/v1/leases')body={version:1,mediaUrl:leaseOrigin+'/Bluefin/Web/v1/media/'+'a'.repeat(64)+'/0',
@@ -73,6 +73,7 @@ function setup({meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false
  Object.defineProperty(context,'localStorage',{get(){throw Error('Default view touched localStorage');}});
  Object.defineProperty(context,'sessionStorage',{get(){throw Error('Default view touched sessionStorage');}});
  vm.runInContext(source('local-music.js'),context);
+ vm.runInContext(source('browse-window.js'),context);
  const script=source('native-view.js').replace(/\}\)\(\);\s*$/,'globalThis.contract={enterWatchRoom,leaveWatchRoom,perform,lookupSearchFacet,artworkSource,artKey,validateSingManifest,singPcm,singLyrics,prepareSing,activateSing,retireSing,runSing,seekLyric,sportsLogo,followSportsTeam,loadLyrics,pumpArtwork,clearImages,state,connect,signIn,navigate,openItem,beginMesh,play,signOut,stopPlayback,render,nativeLeasePath,tvLeasePath,leaseRequest,issueInvite,openLocalMusic,addLocalFiles,localItems,localOwner,loadRoute,reportProgress,playbackTimeline,seekPlayback,toggleShuffle,playShuffled,startSearch,openSearch,searchCall,loadMoreSearch,loadSearchFacets,recordHomeSearch,clearHomeSearchHistory,importInvitationImage:readInvitationImage};})();');
  vm.runInContext(script,context);
  return {context,ui:context.contract,root,video,requests,events,item,pending};
@@ -806,8 +807,9 @@ test('public music uses the specialist catalog without a library and opens credi
   if(url.pathname==='/Bluefin/Catalog/Details/artist/'+artist)return jsonReply(artistRecord);
  }});
  await t.ui.openSearch();await t.ui.startSearch('OK Computer',{scope:'music'});
- const more=findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.includes('More MusicBrainz albums'));
- await more.listeners.click();
+ const albums=t.ui.state.search.catalogs.find(group=>group.title==='MusicBrainz albums');
+ assert(albums.window,'catalog pages use a bounded range');
+ await albums.window.request(albums.window.next);t.ui.render();
  const card=findElement(t.root,e=>String(e.dataset.focusKey).includes('musicBrainzReleaseGroup:'+album));
  await card.listeners.click();
  assert.equal(t.ui.state.route.title,'OK Computer');
@@ -1179,10 +1181,10 @@ test('moonlit explicit search history uses the current account revision and surv
 });
 
 test('artist results browse credited media and preserve the credit filter when paging',async()=>{
- const artist='77777777777747778777777777777777',t=setup();
+ const artist='77777777777747778777777777777777',t=setup({apiResponse:u=>u.searchParams.get('ArtistIds')===artist?jsonReply({Items:[{Id:'66666666666646668666666666666666',Type:'MusicAlbum',Name:'Credited album'}],TotalRecordCount:150}):undefined});
  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
  await t.ui.openItem({Id:artist,Name:'Account artist',Type:'MusicArtist'});
- t.ui.state.route.start=100;await t.ui.loadRoute();
+ await t.ui.state.route.window.request(100);
  const requests=t.requests.map(request=>new URL(request.url)).filter(url=>url.searchParams.get('ArtistIds')===artist);
  assert.equal(requests.length,2);
  assert.equal(requests[0].searchParams.get('StartIndex'),'0');assert.equal(requests[1].searchParams.get('StartIndex'),'100');
@@ -1969,4 +1971,96 @@ test('exact offers appear before slow country metadata, including an iTunes Appl
  assert(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Buy on iTunes'));
  for(const finish of pending)finish(jsonReply({schemaVersion:1,countries:[{code:'US',name:'United States',services:[]}],sources:[]}));
  await opened;
+});
+
+test('library alternate sort and watch filters reach every server range',async()=>{
+ const t=setup({apiResponse:u=>u.pathname.endsWith('/Items')&&u.searchParams.has('SearchTerm')?jsonReply({Items:[{Id:'66666666666646668666666666666666',Type:'Movie',Name:'A movie'}],TotalRecordCount:120}):undefined});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ await t.ui.startSearch('ocean',{scope:'library',sort:'newest',played:'false',favorite:true,year:'2026'});
+ await t.ui.loadMoreSearch('library');
+ for(const r of t.requests.filter(r=>new URL(r.url).searchParams.has('SearchTerm'))){const q=new URL(r.url).searchParams;assert.equal(q.get('SearchOrder'),'SortBy');assert.equal(q.get('SortBy'),'PremiereDate');assert.equal(q.get('SortOrder'),'Descending');assert.equal(q.get('IsPlayed'),'false');assert.equal(q.get('IsFavorite'),'true');assert.equal(q.get('Years'),'2026');}
+ await t.ui.startSearch('ocean',{scope:'library'});
+ const q=new URL(t.requests.at(-1).url).searchParams;assert.equal(q.has('SortBy'),false);assert.equal(q.has('SearchOrder'),false);
+});
+test('home cards show series titles and series art without changing episode playback',async()=>{
+ const episode={Id:'66666666666646668666666666666666',Type:'Episode',Name:'The Big Quiet',SeriesName:'The Adventures of Pete & Pete',SeriesId:'77777777777747778777777777777777',ParentIndexNumber:2,IndexNumber:4};
+ const t=setup({apiResponse:u=>u.pathname.endsWith('/Resume')?jsonReply({Items:[episode]}):undefined});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);t.ui.render();
+ const heading=findElement(t.root,e=>e.tagName==='H2'&&e.textContent==='The Adventures of Pete & Pete');assert(heading);
+ assert.match(t.root.textContent,/S2 E4 · The Big Quiet/);
+ const artwork=findElement(t.root,e=>e.dataset.artSources?.includes(episode.SeriesId));assert(artwork);assert(!artwork.dataset.artSources.includes(episode.Id));
+ assert.equal(t.ui.state.featured.Id,episode.Id);
+});
+test('collections expose a bounded scroll region without page buttons',async()=>{
+ const t=setup();await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);await t.ui.navigate('Movies');t.ui.render();
+ assert(findElement(t.root,e=>e.className.includes('virtual-list')));assert(!t.root.textContent.includes('Next page'));assert(!t.root.textContent.includes('Previous page'));
+});
+
+test('mesh browsing serializes each sort/filter/range value for the Rust String-pair contract',async()=>{
+ const requests=[],movie={Id:'66666666666646668666666666666666',Type:'Movie',Name:'Mesh movie'};
+ const engine=async()=>({webMeshRequest:async(handle,method,path,serialized)=>{
+  const query=JSON.parse(serialized);assert(query.every(pair=>pair.length===2&&pair.every(value=>typeof value==='string')));requests.push(new Map(query));
+  return JSON.stringify({Items:[movie],TotalRecordCount:120});
+ }});
+ const t=setup({engine});t.ui.state.mode='mesh';t.ui.state.phase='library';t.ui.state.capabilities={librarySearch:{version:1,explicitSort:true,sortBy:['SortName','DateCreated','PremiereDate'],sortOrder:['Ascending','Descending']}};t.ui.state.session={user:'11111111111141118111111111111111',handle:'bluefin-mesh-v1:synthetic'};
+ await t.ui.startSearch('ocean',{scope:'library',sort:'titleDesc',favorite:true,played:'false',year:'2026'});await t.ui.loadMoreSearch('library');
+ assert.equal(requests.length,2);for(const q of requests){assert.equal(q.get('SearchOrder'),'SortBy');assert.equal(q.get('SortBy'),'SortName');assert.equal(q.get('SortOrder'),'Descending');assert.equal(q.get('IsFavorite'),'true');assert.equal(q.get('IsPlayed'),'false');assert.equal(q.get('Years'),'2026');}
+ assert.equal(requests[0].get('StartIndex'),'0');assert.equal(requests[1].get('StartIndex'),'1');
+});
+
+test('an older server cannot silently claim explicit search sorting',async()=>{
+ const t=setup({apiResponse:u=>u.pathname==='/Bluefin/Capabilities'?jsonReply({protocolVersion:1}):undefined});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);await t.ui.startSearch('ocean',{scope:'library',sort:'newest'});
+ assert.equal(t.ui.state.route.filters.sort,'relevance');
+ const q=new URL(t.requests.at(-1).url).searchParams;assert.equal(q.has('SortBy'),false);assert.equal(q.has('SearchOrder'),false);
+ assert.match(t.root.textContent,/Other sort options need an updated server/);
+});
+
+test('connected virtual cards restore keyboard focus after redraw and closing a dialog',async()=>{
+ const movies=[{Id:'66666666666646668666666666666666',Type:'Movie',Name:'First movie'},{Id:'77777777777747778777777777777777',Type:'Movie',Name:'Second movie'}];
+ const t=setup({apiResponse:u=>u.pathname.endsWith('/Items')?jsonReply({Items:movies,TotalRecordCount:movies.length}):undefined}),document=t.context.document,create=document.createElement;
+ const elements=()=>{const all=[];const visit=e=>{if(!e?.children)return;all.push(e);for(const child of e.children)visit(child);};visit(t.root);return all;};
+ document.createElement=tag=>{
+  const element=create(tag);
+  Object.defineProperty(element,'isConnected',{get:()=>elements().includes(element)});
+  element.focus=()=>{if(element.isConnected)document.activeElement=element;};
+  return element;
+ };
+ document.querySelectorAll=selector=>selector==='[data-focus-key]'?elements().filter(e=>e.dataset.focusKey):[];
+ document.querySelector=selector=>selector.startsWith('#')?elements().find(e=>e.id===selector.slice(1)):null;
+ t.context.CSS={escape:value=>value};
+ const replace=t.root.replaceChildren.bind(t.root);
+ t.root.replaceChildren=(...children)=>{replace(...children);if(document.activeElement&&!elements().includes(document.activeElement))document.activeElement=null;};
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);await t.ui.navigate('Movies');t.ui.render();
+ const card=findElement(t.root,e=>e.dataset.focusKey==='poster|'+movies[1].Id);
+ assert(card,'visible virtual cards mount when the new document is attached');
+ assert.equal(elements().filter(element=>element.dataset.focusKey===card.dataset.focusKey).length,1,'shelves and the virtual grid have distinct focus identities');
+ assert(findElement(t.root,element=>element.className.includes('virtual-cell')&&findElement(element,child=>child===card)),'focus is on the virtual All grid rather than a repeated shelf title');
+ card.focus();const key=card.dataset.focusKey;
+ t.ui.render();assert.notEqual(document.activeElement,card);assert.equal(document.activeElement?.dataset.focusKey,key);
+ t.ui.state.sheet='account';t.ui.render();assert.equal(document.activeElement?.id,'bluefin-dialog');
+ t.ui.state.sheet=null;t.ui.render();assert.equal(document.activeElement?.dataset.focusKey,key);
+});
+
+
+test('missing primary art falls back to a title thumbnail without losing the authenticated cache',async()=>{
+ const movie={Id:'66666666666646668666666666666666',Type:'Movie',Name:'Fallback artwork'};
+ const bytes=Uint8Array.from([255,216,255,217]);
+ const t=setup({apiResponse:url=>{
+  if(url.pathname.endsWith('/Items'))return jsonReply({Items:[movie],TotalRecordCount:1});
+  if(url.pathname==='/Items/'+movie.Id+'/Images/Primary')return new Response('',{status:404});
+  if(url.pathname==='/Items/'+movie.Id+'/Images/Thumb')return new Response(bytes,{headers:{'Content-Type':'image/jpeg'}});
+ }});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);await t.ui.navigate('Movies');t.ui.render();
+ const target=findElement(t.root,element=>element.dataset.artSources&&JSON.parse(element.dataset.artSources)[0]?.type==='Primary');
+ assert(target);
+ t.context.document.querySelectorAll=selector=>selector==='[data-art-key]'?[target]:[];
+ t.ui.pumpArtwork();await until(()=>t.ui.state.images.has(target.dataset.artKey));
+ const requests=t.requests.filter(request=>new URL(request.url).pathname.includes('/Images/'));
+ assert.deepEqual(requests.map(request=>new URL(request.url).pathname),[
+  '/Items/'+movie.Id+'/Images/Primary','/Items/'+movie.Id+'/Images/Thumb']);
+ assert(requests.every(request=>request.options.headers.Authorization.includes('synthetic-private-bearer')));
+ assert.equal(target.children[0].tagName,'IMG');
+ t.ui.pumpArtwork();assert.equal(t.requests.filter(request=>new URL(request.url).pathname.includes('/Images/')).length,2);
+ t.context.document.querySelectorAll=()=>[];t.ui.clearImages();await t.ui.signOut();
 });
