@@ -392,6 +392,8 @@ fn project_detail(request: &LookupRequest, payload: &Value, now: u64) -> OfferRe
         }
         results.insert(code.to_string(), Value::Object(projected));
     }
+    // A host using a compatible Seerr response must preserve/verify its exact TMDB ID
+    // before projection.
     let mut response = bluefin_catalog::video::project_tmdb_watch_providers(
         request,
         &json!({"id":payload["id"],"results":results}),
