@@ -60,15 +60,19 @@ pub(super) fn regional_access(input: &Value, offers: bool) -> Result<Value> {
         return Err(err("Invalid mesh account transport"));
     }
     let mut params = Vec::new();
-    let region;
-    if let Some(country) = input["country"].as_str() {
-        if country.len() != 2 || !country.bytes().all(|c| c.is_ascii_alphabetic()) {
-            return Err(err("Invalid catalog country"));
-        }
-        region = country.to_ascii_uppercase();
-        params.push(("country", region.as_str()));
+    let region = match input.get("country") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(country)) if country.len() == 2
+            && country.bytes().all(|c| c.is_ascii_alphabetic()) =>
+            Some(country.to_ascii_uppercase()),
+        _ => return Err(err("Invalid catalog country")),
+    };
+    if let Some(country) = region.as_deref() {
+        params.push(("country", country));
     }
-    let identity = if offers {
+    // Registry lookup also needs the title when its upstream countries are
+    // reported on that title's public watch page.
+    let identity = if offers || ["kind", "source", "id"].iter().any(|key| input.get(*key).is_some()) {
         let kind = text(input, "kind")?;
         let source = text(input, "source")?;
         let id = text(input, "id")?;
@@ -99,12 +103,17 @@ pub(super) fn regional_access(input: &Value, offers: bool) -> Result<Value> {
     if response["schemaVersion"].as_u64() != Some(1) {
         return Err(err("Unsupported regional catalog response"));
     }
-    if let Some((kind, source, id)) = identity {
+    if offers {
+        let (kind, source, id) = identity.ok_or_else(|| err("Invalid regional catalog identity"))?;
         let response_ids = response["identity"]["ids"].as_array();
+        let country_matches = match response.get("country") {
+            None | Some(Value::Null) => region.is_none(),
+            Some(Value::String(country)) => Some(country.as_str()) == region.as_deref(),
+            _ => false,
+        };
         if response["identity"]["kind"] != kind || response_ids.is_none_or(|ids| {
             ids.len() != 1 || ids[0]["source"] != source || ids[0]["id"] != id
-        }) || response["country"].as_str() != params.iter().find(|(field, _)| *field == "country").map(|(_, value)| *value)
-            || !response["offers"].is_array() {
+        }) || !country_matches || !response["offers"].is_array() {
             return Err(err("Unexpected regional catalog identity"));
         }
     } else if !response["countries"].is_array() {
@@ -243,7 +252,7 @@ fn public_film_title(id: &str, entity: &Value, language: &str) -> Option<Value> 
         "artworkFile": artwork_file,
         "links": direct_provider_links(claims, true),
         "catalogIdentity": catalog_identity(claims,true,id),
-        "imdbId": claim_values(claims, "P345", imdb_id).into_iter().next(),
+        "imdbId": unique_claim(claims, "P345", imdb_id),
         "sourceUrl": format!("https://www.wikidata.org/wiki/{id}")
     }))
 }
@@ -417,20 +426,37 @@ pub(super) fn public_title_sources(input: &Value) -> Result<Value> {
             .as_str()
             .map(strip_markup)
     });
-    let tmdb = claim_values(claims, if kind == "movie" { "P4947" } else { "P4983" },
-        |id| decimal(id, 1, 12) && !id.starts_with('0')).into_iter().next();
+    let tmdb = unique_claim(claims, if kind == "movie" { "P4947" } else { "P4983" },
+        |id| decimal(id, 1, 12) && !id.starts_with('0'));
+    let imdb = unique_claim(claims, "P345", imdb_id).into_iter().collect::<Vec<_>>();
     Ok(
-        json!({"links": links, "imdbIds": claim_values(claims, "P345", imdb_id), "tmdbId": tmdb, "description": description, "credits": credits, "catalogIdentity": catalog_identity(claims,kind == "movie",&entity)}),
+        json!({"links": links, "imdbIds": imdb, "tmdbId": tmdb, "description": description, "credits": credits, "catalogIdentity": catalog_identity(claims,kind == "movie",&entity)}),
     )
 }
 
 
-fn catalog_identity(claims:&Value, movie:bool, wikidata:&str) -> Option<Value> {
-    let property=if movie {"P4947"} else {"P4983"};
-    let ids=claim_values(claims,property,|id|!id.starts_with('0') && decimal(id,1,12));
-    if ids.len()!=1 {return None}
-    Some(json!({"kind":if movie {"movie"} else {"series"},"ids":[
-        {"source":"tmdb","id":ids[0]},{"source":"wikidata","id":wikidata}]}))
+fn catalog_identity(claims: &Value, movie: bool, wikidata: &str) -> Option<Value> {
+    let property = if movie { "P4947" } else { "P4983" };
+    let mut ids = Vec::new();
+    if let Some(id) = unique_claim(claims, property, |id| !id.starts_with('0') && decimal(id, 1, 12)) {
+        ids.push(json!({"source":"tmdb","id":id}));
+    }
+    if let Some(id) = unique_claim(claims, "P345", imdb_id) {
+        ids.push(json!({"source":"imdb","id":id}));
+    }
+    if ids.is_empty() {
+        return None;
+    }
+    ids.push(json!({"source":"wikidata","id":wikidata}));
+    Some(json!({"kind":if movie {"movie"} else {"series"},"ids":ids}))
+}
+
+fn unique_claim<'a>(claims: &'a Value, property: &str, valid: impl Fn(&str) -> bool) -> Option<&'a str> {
+    let values = claim_values(claims, property, valid);
+    match values.as_slice() {
+        [value] => Some(*value),
+        _ => None,
+    }
 }
 
 /// Artist photography is admitted only with a matching MusicBrainz identity and Commons credit.
@@ -784,6 +810,32 @@ mod public_catalog_tests {
     }
 
     #[test]
+    fn catalog_cross_references_never_choose_the_first_ambiguous_claim() {
+        let row = |value: &str| json!({"rank":"normal","mainsnak":{
+            "snaktype":"value","datavalue":{"value":value}}});
+        let ambiguous = json!({"P4947":[row("278"),row("603")],
+            "P345":[row("tt0111161"),row("tt0133093")]});
+        assert!(unique_claim(&ambiguous, "P4947", |id| decimal(id, 1, 12)).is_none());
+        assert!(unique_claim(&ambiguous, "P345", imdb_id).is_none());
+        assert!(catalog_identity(&ambiguous, true, "Q1").is_none());
+        let title = public_film_title("Q1", &json!({
+            "labels":{"en":{"value":"Fixture"}},"claims":ambiguous}), "en").unwrap();
+        assert!(title["imdbId"].is_null());
+        assert!(title["catalogIdentity"].is_null());
+
+        let distinct = json!({"P4947":[row("278"),row("278")],"P345":[row("tt0111161")]});
+        let identity = catalog_identity(&distinct, true, "Q1").unwrap();
+        assert_eq!(identity["ids"], json!([
+            {"source":"tmdb","id":"278"},{"source":"imdb","id":"tt0111161"},
+            {"source":"wikidata","id":"Q1"}]));
+
+        let imdb_only = json!({"P4947":[row("278"),row("603")],"P345":[row("tt0111161")]});
+        let identity = catalog_identity(&imdb_only, true, "Q1").unwrap();
+        assert_eq!(identity["ids"][0], json!({"source":"imdb","id":"tt0111161"}));
+        assert!(!identity["ids"].as_array().unwrap().iter().any(|id| id["source"] == "tmdb"));
+    }
+
+    #[test]
     fn public_title_uses_the_provider_identity_and_rejects_unknown_artwork_origins() {
         let result = public_tv_title(&json!({"show": {"id": 47, "name": "A Stage",
             "url": "https://example.test/title", "premiered": "2025-04-01",
@@ -934,6 +986,52 @@ mod public_catalog_tests {
         }), true);
         assert_eq!(result.unwrap_err(), "Unexpected regional catalog identity");
         request.join().unwrap();
+    }
+
+    #[test]
+    fn paired_all_regions_preserves_an_unspecified_country() {
+        for country in [None, Some(Value::Null)] {
+            let expected = json!({"schemaVersion":1,
+                "identity":{"kind":"movie","ids":[{"source":"tmdb","id":"278"}]},
+                "country":null,"offers":[]});
+            let (server, request) = catalog_http_fixture(expected.clone());
+            let mut input = json!({"server":server,"allowLocalHttp":true,
+                "token":"catalog-fixture-token","kind":"movie","source":"tmdb","id":"278"});
+            if let Some(country) = country { input["country"] = country; }
+            assert_eq!(regional_access(&input, true).unwrap(), expected);
+            let request = request.join().unwrap();
+            assert!(!request.lines().next().unwrap().contains("country="));
+            assert!(request.to_ascii_lowercase().contains("authorization: mediabrowser "));
+        }
+    }
+
+    #[test]
+    fn malformed_country_never_becomes_an_all_regions_request() {
+        for country in [json!(""), json!("US/GB"), json!(5), json!(false), json!({}), json!(["US"])] {
+            let result = regional_access(&json!({"server":"invalid origin",
+                "country":country,"kind":"movie","source":"tmdb","id":"278"}), true);
+            assert_eq!(result.unwrap_err(), "Invalid catalog country");
+        }
+        let (server, request) = catalog_http_fixture(json!({"schemaVersion":1,
+            "identity":{"kind":"movie","ids":[{"source":"tmdb","id":"278"}]},
+            "country":5,"offers":[]}));
+        let result = regional_access(&json!({"server":server,"allowLocalHttp":true,
+            "token":"catalog-fixture-token","kind":"movie","source":"tmdb","id":"278"}), true);
+        assert_eq!(result.unwrap_err(), "Unexpected regional catalog identity");
+        request.join().unwrap();
+    }
+
+    #[test]
+    fn paired_country_registry_retains_the_exact_title_context() {
+        let (server, request) = catalog_http_fixture(json!({"schemaVersion":1,"countries":[]}));
+        regional_access(&json!({"server":server,"allowLocalHttp":true,
+            "token":"catalog-fixture-token","kind":"movie","source":"tmdb","id":"278"}), false).unwrap();
+        let request = request.join().unwrap();
+        let path = request.lines().next().unwrap();
+        assert!(path.starts_with("GET /Bluefin/Catalog/Providers?"));
+        for part in ["kind=movie","source=tmdb","id=278"] { assert!(path.contains(part), "{path}"); }
+        assert!(!path.contains("country="));
+        assert!(request.to_ascii_lowercase().contains("authorization: mediabrowser "));
     }
 
     #[test]

@@ -530,7 +530,6 @@ private struct PublicTitleProviderChoices: View {
     struct Result: Decodable, Sendable {
         let links: [Destination]
         let imdbIds: [String]
-        let tmdbId: String?
         let description: String?
         let credits: [Credit]?
         let catalogIdentity: PublicCatalogIdentity?
@@ -605,15 +604,18 @@ private struct PublicTitleProviderChoices: View {
                     }
                 }
             }
-            if store.session != nil && !store.preview,
-               let reference = CatalogOfferReference.video(kind: kind, tmdb: result?.tmdbId,
-                                                             imdb: imdbId ?? result?.imdbIds.first) {
-                Section("Availability") { CatalogOfferPanel(reference: reference) }
-            } else if let identity = result?.catalogIdentity {
-                PublicCatalogAccessSection(identity: identity)
-            } else if let reference = CatalogOfferReference.video(kind: kind, tmdb: result?.tmdbId,
-                                                                    imdb: imdbId ?? result?.imdbIds.first) {
-                Section("Availability") { CatalogOfferPanel(reference: reference) }
+            if let identity = result?.catalogIdentity,
+               let reference = CatalogOfferReference(identity: identity) {
+                if store.session != nil && !store.preview {
+                    Section("Availability") { CatalogOfferPanel(reference: reference) }
+                } else {
+                    PublicCatalogAccessSection(identity: identity)
+                }
+            } else if result != nil {
+                Section("Availability") {
+                    Text("The catalog could not confirm which title to use for availability.")
+                        .foregroundStyle(.secondary)
+                }
             }
             Section("Catalog links") {
                 ForEach(destinations) { destination in
@@ -658,6 +660,42 @@ struct CatalogOfferReference: Hashable, Sendable {
     let kind: String
     let source: String
     let id: String
+    var identity: PublicCatalogIdentity { .init(kind: kind, ids: [.init(source: source, id: id)]) }
+    var music: Bool { identity.music }
+
+    init?(identity: PublicCatalogIdentity) {
+        func unique(_ source: String, normalize: (String) -> String?) -> String? {
+            let entries = identity.ids.filter { $0.source.caseInsensitiveCompare(source) == .orderedSame }
+            let values = entries.compactMap { normalize($0.id) }
+            guard !values.isEmpty, values.count == entries.count, Set(values).count == 1 else { return nil }
+            return values[0]
+        }
+        switch identity.kind {
+        case "movie", "series":
+            let tmdb = identity.ids.filter { $0.source.caseInsensitiveCompare("tmdb") == .orderedSame }
+            if !tmdb.isEmpty {
+                guard let id = unique("tmdb", normalize: { raw in
+                    let prefix = identity.kind == "movie" ? "movie/" : "tv/"
+                    let value = raw.hasPrefix(prefix) ? String(raw.dropFirst(prefix.count)) : raw
+                    return value.range(of: #"^[1-9][0-9]{0,11}$"#, options: .regularExpression) != nil ? value : nil
+                }) else { return nil }
+                self.init(kind: identity.kind, source: "tmdb", id: id)
+            } else {
+                guard let id = unique("imdb", normalize: {
+                    $0.range(of: #"^tt[0-9]{7,12}$"#, options: .regularExpression) != nil ? $0 : nil
+                }) else { return nil }
+                self.init(kind: identity.kind, source: "imdb", id: id)
+            }
+        case "artist", "release", "releaseGroup", "recording", "musicVideo", "work":
+            guard let id = unique("musicbrainz", normalize: { raw in
+                guard let uuid = UUID(uuidString: raw),
+                      uuid.uuidString != "00000000-0000-0000-0000-000000000000" else { return nil }
+                return uuid.uuidString.lowercased()
+            }) else { return nil }
+            self.init(kind: identity.kind, source: "musicbrainz", id: id)
+        default: return nil
+        }
+    }
 
     static func video(kind: String, tmdb: String?, imdb: String?) -> Self? {
         guard kind == "movie" || kind == "series" else { return nil }
@@ -673,7 +711,8 @@ struct CatalogOfferReference: Hashable, Sendable {
     init?(item: MediaItem) {
         let ids = item.ProviderIds ?? [:]
         func provider(_ key: String) -> String? {
-            ids.first { $0.key.caseInsensitiveCompare(key) == .orderedSame }?.value
+            let values = Set(ids.filter { $0.key.caseInsensitiveCompare(key) == .orderedSame }.map(\.value))
+            return values.count == 1 ? values.first : nil
         }
         switch item.Type {
         case "Movie", "Series":
@@ -699,137 +738,28 @@ struct CatalogOfferReference: Hashable, Sendable {
     }
 }
 
-struct CatalogOfferPanel: View {
-    private struct Country: Decodable, Sendable { let code: String; let name: String }
-    private struct Registry: Decodable, Sendable { let countries: [Country] }
-    private struct Response: Decodable, Sendable {
-        let offers: [Offer]
-        let sources: [Source]
-    }
-    private struct Source: Decodable, Sendable {
-        struct Attribution: Decodable, Sendable { let name: String; let url: URL }
-        let source: String
-        let attributions: [Attribution]
-        let scope: String
-        let status: String
-        var label: String {
-            switch status {
-            case "complete": return "Reported coverage"
-            case "partial": return "Partial coverage"
-            case "noOffers": return "No offers reported"
-            case "missingCredentials": return "Source not configured"
-            case "notFound": return "Title not found"
-            case "identityMismatch": return "Title could not be confirmed"
-            case "denied": return "Access denied"
-            case "invalidResponse": return "Invalid response"
-            case "rateLimited": return "Rate limited"
-            case "unsupportedCountry": return "Country unsupported"
-            case "unsupportedIdentity": return "Title type unsupported"
-            default: return "Unavailable"
-            }
-        }
-    }
-    private struct Offer: Decodable, Sendable, Identifiable {
-        struct Service: Decodable, Sendable { let name: String }
-        struct Destination: Decodable, Sendable { let kind: String; let url: URL }
-        struct Price: Decodable, Sendable { let amount: String?; let currency: String?; let formatted: String? }
-        struct Evidence: Decodable, Sendable {
-            let source: String
-            let observedAt: UInt64
-            let expiresAt: UInt64?
-            let regionVerified: Bool
-        }
-        let id: String
-        let country: String?
-        let service: Service
-        let accessType: String
-        let rawAccessType: String?
-        let addon: Service?
-        let destinations: [Destination]
-        let price: Price?
-        let quality: String?
-        let evidence: Evidence
-        var market: String {
-            guard evidence.regionVerified, let country,
-                  country.range(of: #"^[A-Z]{2}$"#, options: .regularExpression) != nil else { return "" }
-            return country
-        }
-        var expired: Bool {
-            guard let expiry = evidence.expiresAt else { return false }
-            return Date(timeIntervalSince1970: TimeInterval(expiry)) <= Date()
-        }
-        var destination: Destination? {
-            guard !expired else { return nil }
-            let order = accessType == "download" ? ["download", "title"] : ["player", "title", "download"]
-            for kind in order {
-                if let option = destinations.first(where: {
-                    $0.kind == kind && $0.url.scheme?.lowercased() == "https" &&
-                        $0.url.host != nil && $0.url.user == nil && $0.url.password == nil
-                }) { return option }
-            }
-            return nil
-        }
-        var accessLabel: String {
-            ["ads": "With ads", "free": "Free", "subscription": "Subscription", "rent": "Rent",
-             "buy": "Buy", "download": "Download", "addon": "Add-on"][accessType] ?? rawAccessType ?? "Other access"
-        }
-        func action(_ destination: Destination) -> String {
-            if ["rent", "buy", "download"].contains(accessType) { return "\(accessLabel) on \(service.name)" }
-            let verb = destination.kind == "player" ? "Play" : destination.kind == "download" ? "Download" : "Open"
-            return "\(verb) on \(service.name)"
-        }
-        var facts: String {
-            let priceLabel = price?.formatted ?? [price?.amount, price?.currency].compactMap { $0 }.joined(separator: " ")
-            let checked = evidence.observedAt > 0 ?
-                Date(timeIntervalSince1970: TimeInterval(evidence.observedAt)).formatted(date: .abbreviated, time: .shortened) : nil
-            return [accessLabel, addon?.name, quality, priceLabel, expired ? "Expired" : nil,
-                    !evidence.regionVerified ? "Region unverified" : nil, evidence.source, checked]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        }
+struct CatalogHostedContext: Hashable, Sendable {
+    let account: UUID
+    let paired: Bool
+    let publicOrigin: String?
+    var available: Bool { paired || publicOrigin != nil }
+}
+
+/// Each request keeps the selected account lifetime. An expired or changed
+/// account never falls back to the anonymous public origin.
+@MainActor struct CatalogHostedTransport: Sendable {
+    let store: LibraryStore
+    let context: CatalogHostedContext
+
+    private func current() throws {
+        try Task.checkCancellation()
+        guard store.accountContext == context.account,
+              (store.session != nil && !store.preview) == context.paired else { throw CancellationError() }
     }
 
-    private struct LookupContext: Hashable {
-        let account: UUID
-        let paired: Bool
-        let publicOrigin: String?
-        var available: Bool { paired || publicOrigin != nil }
-    }
-    private struct LookupRequest: Hashable {
-        let context: LookupContext
-        let reference: CatalogOfferReference
-        let country: String
-        let retry: Int
-    }
-
-    let reference: CatalogOfferReference
-    @EnvironmentObject private var store: LibraryStore
-    @State private var country = ""
-    @State private var registry: [Country] = []
-    @State private var response: Response?
-    @State private var unavailable = false
-    @State private var retry = 0
-    @State private var openMarkets: Set<String> = []
-    @State private var registryFor: LookupContext?
-    @State private var responseFor: LookupRequest?
-
-    private var publicOrigin: String? {
-        guard let configured = Bundle.main.object(forInfoDictionaryKey: "BluefinPublicCatalogOrigin") as? String,
-              let url = URL(string: configured), url.scheme == "https", url.host != nil,
-              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
-        return configured
-    }
-    private var lookupContext: LookupContext {
-        .init(account: store.accountContext, paired: store.session != nil && !store.preview,
-              publicOrigin: publicOrigin)
-    }
-    private var lookupRequest: LookupRequest {
-        .init(context: lookupContext, reference: reference, country: country, retry: retry)
-    }
-    private var activeRegistry: [Country] { registryFor == lookupContext ? registry : [] }
-
-    private func lookup<T: Decodable & Sendable>(_ operation: String, context: LookupContext,
-                                                 fields: [String: Any] = [:]) async throws -> T {
-        guard context == lookupContext else { throw CancellationError() }
+    private func lookup<T: Decodable & Sendable>(_ operation: String,
+                                                 fields: [String: Any]) async throws -> T {
+        try current()
         let result: T
         if context.paired {
             result = try await store.authenticated(operation, fields: fields)
@@ -841,37 +771,113 @@ struct CatalogOfferPanel: View {
             request["server"] = server
             result = try await RustBridge.call(operation, fields: request)
         }
-        try Task.checkCancellation()
-        guard context == lookupContext else { throw CancellationError() }
+        try current()
         return result
+    }
+
+    func offers(_ reference: CatalogOfferReference, country: String?) async throws -> PublicCatalogOffers {
+        var fields: [String: Any] = ["kind": reference.kind, "source": reference.source, "id": reference.id]
+        if let country { fields["country"] = country }
+        let response: PublicCatalogOffers = try await lookup("publicHostedCatalogOffers", fields: fields)
+        guard response.schemaVersion == 1, response.identity == reference.identity,
+              response.country == country else {
+            throw BluefinError.message("The source returned availability for a different title or country.")
+        }
+        return response
+    }
+
+    func countries(_ reference: CatalogOfferReference) async throws -> PublicCatalogCountries {
+        try await lookup("publicHostedCatalogProviders",
+                         fields: ["kind": reference.kind, "source": reference.source, "id": reference.id])
+    }
+}
+
+struct CatalogOfferPanel: View {
+    private struct RegistryKey: Hashable, Sendable {
+        let context: CatalogHostedContext
+        let reference: CatalogOfferReference
+    }
+    private struct LookupRequest: Hashable, Sendable {
+        let context: CatalogHostedContext
+        let reference: CatalogOfferReference
+        let country: String
+        let retry: Int
+        var registry: RegistryKey { .init(context: context, reference: reference) }
+    }
+    private struct Observation: Identifiable {
+        let id = UUID()
+        let country: String?
+        let value: PublicCatalogSource
+    }
+
+    let reference: CatalogOfferReference
+    @EnvironmentObject private var store: LibraryStore
+    @State private var country = ""
+    @State private var registry: [PublicCatalogCountries.Country] = []
+    @State private var registrySources: [PublicCatalogSource] = []
+    @State private var response: PublicCatalogOffers?
+    @State private var observations: [Observation] = []
+    @State private var retry = 0
+    @State private var openMarkets: Set<String> = []
+    @State private var registryFor: RegistryKey?
+    @State private var responseFor: LookupRequest?
+    @State private var loading = false
+    @State private var completed = 0
+    @State private var total = 0
+    @State private var message: String?
+
+    private var publicOrigin: String? {
+        guard let configured = Bundle.main.object(forInfoDictionaryKey: "BluefinPublicCatalogOrigin") as? String,
+              let url = URL(string: configured), url.scheme == "https", url.host != nil,
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
+        return configured
+    }
+    private var lookupContext: CatalogHostedContext {
+        .init(account: store.accountContext, paired: store.session != nil && !store.preview,
+              publicOrigin: publicOrigin)
+    }
+    private var lookupRequest: LookupRequest {
+        .init(context: lookupContext, reference: reference, country: country, retry: retry)
+    }
+    private var activeRegistry: [PublicCatalogCountries.Country] {
+        registryFor == lookupRequest.registry ? registry : []
     }
     private func name(_ code: String) -> String {
         if code.isEmpty { return "Region unverified" }
-        return activeRegistry.first { $0.code == code }?.name ?? Locale.current.localizedString(forRegionCode: code) ?? code
+        return activeRegistry.first { $0.code == code }?.name ?? PublicCatalogRegion.name(code)
     }
     private var countries: [String] {
         let markets = responseFor == lookupRequest ? (response?.offers.map(\.market) ?? []) : []
-        let listed = activeRegistry.map(\.code) + markets + [country]
-        return Array(Set(listed.filter { !$0.isEmpty })).sorted { name($0) < name($1) }
+        return PublicCatalogCountryScan.regions(activeRegistry.map(\.code) + markets + [country])
+            .sorted { name($0) < name($1) }
     }
 
     var body: some View {
         Group {
             Picker("Country", selection: $country) {
-                Text("All regions").tag("")
+                Text("All reported regions").tag("")
                 ForEach(countries, id: \.self) { Text(name($0)).tag($0) }
             }
-            if !lookupContext.available || (unavailable && responseFor == lookupRequest) {
+            if loading && responseFor == lookupRequest {
+                if total > 0 {
+                    ProgressView("Checking regions \(completed) of \(total)",
+                                 value: Double(completed), total: Double(total))
+                } else { ProgressView("Checking provider availability") }
+            }
+            if responseFor == lookupRequest, let message {
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            }
+            if !lookupContext.available {
                 Text("Availability is unavailable.").foregroundStyle(.secondary)
-                if lookupContext.available { Button("Retry availability") { retry += 1 } }
             } else if let response, responseFor == lookupRequest {
                 let groups = Dictionary(grouping: response.offers) { $0.market }
                     .filter { country.isEmpty || $0.key.isEmpty || $0.key == country }
-                if groups.isEmpty {
-                    let reported = response.sources.contains {
-                        $0.scope == "regionalAvailability" && ["complete", "noOffers"].contains($0.status)
-                    }
-                    Text(reported ? "No offers were reported for this selection." : "Availability is unknown.")
+                if groups.isEmpty && !loading {
+                    let regional = response.sources.filter { $0.scope == "regionalAvailability" }
+                    let known = !regional.isEmpty && regional.allSatisfy {
+                        ["complete", "noOffers", "notFound"].contains($0.status)
+                    } && (total == 0 || completed == total)
+                    Text(known ? "No offers were reported for this selection." : "Availability is unknown.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(groups.keys.sorted(), id: \.self) { market in
@@ -889,60 +895,111 @@ struct CatalogOfferPanel: View {
                     if groups.count == 1 || expanded {
                         ForEach(groups[market] ?? []) { offer in
                             VStack(alignment: .leading, spacing: 4) {
-                                if let destination = offer.destination {
-                                    Link(offer.action(destination), destination: destination.url)
-                                } else { Text(offer.service.name) }
+                                TimelineView(.periodic(from: .now, by: 60)) { clock in
+                                    if let destination = offer.preferredDestination(at: clock.date) {
+                                        Link(offer.action(destination), destination: destination.url)
+                                    } else { Text(offer.service.name) }
+                                }
                                 Text(offer.facts).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
                 }
-                ForEach(response.sources.indices, id: \.self) { index in
-                    let source = response.sources[index]
-                    Text("\(source.source) · \(source.label)").font(.caption).foregroundStyle(.secondary)
-                    ForEach(source.attributions, id: \.name) { attribution in
-                        if attribution.url.scheme == "https", attribution.url.host != nil,
-                           attribution.url.user == nil, attribution.url.password == nil {
-                            Link(attribution.name, destination: attribution.url).font(.caption)
-                        }
+            }
+            if responseFor == lookupRequest && !observations.isEmpty {
+                DisclosureGroup("Sources and coverage") {
+                    ForEach(observations) { observation in
+                        if let country = observation.country { Text(name(country)).font(.caption.bold()) }
+                        PublicCatalogCoverage(sources: [observation.value])
                     }
                 }
-            } else { ProgressView("Checking availability") }
+            }
+            if lookupContext.available && !loading {
+                Button("Refresh availability") { retry += 1 }
+            }
         }
-            .task(id: lookupContext) {
-                let context = lookupContext
-                registry = []
-                registryFor = nil
-                guard context.available else { return }
-                if let result: Registry = try? await lookup("publicHostedCatalogProviders", context: context) {
-                    registry = result.countries
-                    registryFor = context
-                }
-            }
-            .task(id: lookupRequest) {
-                let requested = lookupRequest
-                response = nil
-                responseFor = nil
-                unavailable = false
-                openMarkets = []
-                guard requested.context.available else { return }
-                var fields: [String: Any] = [
-                    "kind": requested.reference.kind, "source": requested.reference.source,
-                    "id": requested.reference.id
-                ]
-                if !requested.country.isEmpty { fields["country"] = requested.country }
+        .task(id: lookupRequest) { await load(lookupRequest) }
+    }
+
+    @MainActor private func load(_ requested: LookupRequest) async {
+        response = nil; observations = []; message = nil; openMarkets = []
+        completed = 0; total = 0; loading = true; responseFor = requested
+        defer { if requested == lookupRequest && !Task.isCancelled { loading = false } }
+        guard requested.context.available else { return }
+        let transport = CatalogHostedTransport(store: store, context: requested.context)
+        do {
+            if registryFor != requested.registry || registry.isEmpty || requested.retry > 0 {
                 do {
-                    let result: Response = try await lookup("publicHostedCatalogOffers", context: requested.context, fields: fields)
-                    guard requested == lookupRequest else { return }
-                    response = result
-                    responseFor = requested
-                } catch {
-                    if !Task.isCancelled && requested == lookupRequest {
-                        unavailable = true
-                        responseFor = requested
+                    let result = try await transport.countries(requested.reference)
+                    try Task.checkCancellation()
+                    guard requested == lookupRequest else { throw CancellationError() }
+                    var seen = Set<String>()
+                    registry = result.countries.compactMap { entry in
+                        guard let code = PublicCatalogCountryScan.regions([entry.code]).first,
+                              seen.insert(code).inserted else { return nil }
+                        return .init(code: code, name: entry.name)
                     }
+                    registrySources = result.sources
+                    registryFor = requested.registry
+                } catch is CancellationError { throw CancellationError() }
+                catch {
+                    guard requested == lookupRequest, !Task.isCancelled else { throw CancellationError() }
+                    registry = []; registrySources = []; registryFor = requested.registry
+                    message = "The source country list is unavailable."
                 }
             }
+            observations = registrySources.map { Observation(country: nil, value: $0) }
+            if !requested.country.isEmpty || requested.reference.music {
+                let region = requested.country.isEmpty ? nil : requested.country
+                let result = try await transport.offers(requested.reference, country: region)
+                try Task.checkCancellation()
+                guard requested == lookupRequest else { throw CancellationError() }
+                merge(result, for: requested)
+                if requested.reference.music && region == nil {
+                    message = "MusicBrainz links do not include regional availability. Select a country to check exact store listings."
+                }
+                return
+            }
+            let regions = PublicCatalogCountryScan.regions(registry.map(\.code))
+            total = regions.count
+            guard !regions.isEmpty else {
+                message = "This source did not supply a country list. Availability remains unknown."
+                return
+            }
+            if registrySources.contains(where: { $0.interrupted }) {
+                message = "The source country list could not be confirmed. Refresh to continue."
+                return
+            }
+            let finished = try await PublicCatalogCountryScan.run(regions: regions,
+                fetch: { region in try await transport.offers(requested.reference, country: region) },
+                interrupted: { $0.sources.contains(where: { $0.interrupted }) },
+                receive: { region, result, count, _ in
+                    guard requested == lookupRequest, result.country == region else { throw CancellationError() }
+                    merge(result, for: requested)
+                    completed = count
+                })
+            guard requested == lookupRequest, !Task.isCancelled else { throw CancellationError() }
+            if !finished {
+                message = "The source paused or failed. Loaded regions remain visible; refresh to continue."
+            }
+        } catch is CancellationError {
+        } catch {
+            guard requested == lookupRequest, !Task.isCancelled else { return }
+            message = "Provider availability is temporarily unavailable. Loaded regions remain visible."
+        }
+    }
+
+    @MainActor private func merge(_ result: PublicCatalogOffers, for requested: LookupRequest) {
+        guard requested == lookupRequest, result.identity == requested.reference.identity else { return }
+        var merged = response?.offers ?? []
+        var seen = Set(merged.map(\.id))
+        merged.append(contentsOf: result.offers.filter { seen.insert($0.id).inserted })
+        merged.sort { ($0.service.name, $0.country ?? "", $0.accessLabel, $0.id) <
+                      ($1.service.name, $1.country ?? "", $1.accessLabel, $1.id) }
+        observations.append(contentsOf: result.sources.map { Observation(country: result.country, value: $0) })
+        response = .init(schemaVersion: 1, identity: requested.reference.identity,
+                         country: requested.country.isEmpty ? nil : requested.country,
+                         offers: merged, sources: observations.map(\.value))
     }
 }
 
@@ -1127,6 +1184,34 @@ struct PublicCatalogOffer: Decodable, Identifiable, Sendable {
               !amount.isEmpty, let value = Double(amount), value.isFinite, value >= 0 else { return nil }
         return [amount, price?.currency].compactMap { $0 }.joined(separator: " ")
     }
+    var market: String {
+        guard evidence.regionVerified, let country,
+              PublicCatalogCountryScan.regions([country]) == [country] else { return "" }
+        return country
+    }
+    func preferredDestination(at date: Date) -> Destination? {
+        guard unavailableReason(at: date) == nil else { return nil }
+        let order = accessType == "download" ? ["download", "title"] : ["player", "title", "download"]
+        for kind in order {
+            if let destination = destinations.first(where: {
+                $0.kind == kind && $0.url.scheme?.lowercased() == "https" &&
+                    $0.url.host != nil && $0.url.user == nil && $0.url.password == nil
+            }) { return destination }
+        }
+        return nil
+    }
+    func action(_ destination: Destination) -> String {
+        if ["rent", "buy", "download"].contains(accessType) { return "\(accessLabel) on \(service.name)" }
+        let verb = destination.kind == "player" ? "Play" : destination.kind == "download" ? "Download" : "Open"
+        return "\(verb) on \(service.name)"
+    }
+    var facts: String {
+        let checked = evidence.observedAt > 0
+            ? Date(timeIntervalSince1970: TimeInterval(evidence.observedAt)).formatted(date: .abbreviated, time: .shortened) : nil
+        return [accessLabel, addon?.name, quality, priceLabel, unavailableReason(at: .now),
+                !evidence.regionVerified ? "Region unverified" : nil, evidence.source, checked]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
     func unavailableReason(at date: Date) -> String? {
         let now = date.timeIntervalSince1970
         if let end = evidence.expiresAt, end > 0, TimeInterval(end) <= now { return "This offer has expired." }
@@ -1158,12 +1243,69 @@ enum PublicCatalogAPI {
 }
 enum PublicCatalogRegion {
     static var codes: [String] { Locale.isoRegionCodes.sorted { name($0).localizedCaseInsensitiveCompare(name($1)) == .orderedAscending } }
-    static var initial: String {
-        let code = Locale.current.regionCode?.uppercased() ?? ""
-        return Locale.isoRegionCodes.contains(code) ? code : ""
-    }
+    // A device locale is not evidence of the viewer's requested market.
+    static let initial = ""
     static func name(_ code: String) -> String { Locale.current.localizedString(forRegionCode: code) ?? code }
 }
+/// The same bounded acquisition policy drives paired and standalone video offers.
+enum PublicCatalogCountryScan {
+    private struct Result<Value: Sendable>: Sendable {
+        let country: String
+        let value: Value
+    }
+
+    static func regions(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        return values.compactMap { value in
+            guard value.utf8.count == 2, value.utf8.allSatisfy({
+                (65...90).contains($0) || (97...122).contains($0)
+            }) else { return nil }
+            let code = value.uppercased()
+            guard seen.insert(code).inserted else { return nil }
+            return code
+        }
+    }
+
+    /// Returns false after a source interruption. Results already delivered remain visible.
+    @MainActor static func run<Value: Sendable>(
+        regions values: [String],
+        fetch: @escaping @Sendable (String) async throws -> Value,
+        interrupted: @escaping @Sendable (Value) -> Bool,
+        receive: @MainActor (String, Value, Int, Int) throws -> Void
+    ) async throws -> Bool {
+        let countries = regions(values)
+        try Task.checkCancellation()
+        return try await withThrowingTaskGroup(of: Result<Value>.self) { group in
+            var next = 0
+            var completed = 0
+            for country in countries.prefix(3) {
+                next += 1
+                group.addTask {
+                    try Task.checkCancellation()
+                    return Result(country: country, value: try await fetch(country))
+                }
+            }
+            while let result = try await group.next() {
+                try Task.checkCancellation()
+                completed += 1
+                try receive(result.country, result.value, completed, countries.count)
+                if interrupted(result.value) {
+                    group.cancelAll()
+                    return false
+                }
+                if next < countries.count {
+                    let country = countries[next]; next += 1
+                    group.addTask {
+                        try Task.checkCancellation()
+                        return Result(country: country, value: try await fetch(country))
+                    }
+                }
+            }
+            return true
+        }
+    }
+}
+
 struct PublicCatalogCoverage: View {
     let sources: [PublicCatalogSource]
     var body: some View {
@@ -1272,34 +1414,29 @@ struct PublicCatalogAccessSection: View {
                 let registry = try await PublicCatalogAPI.countries(identity)
                 try Task.checkCancellation()
                 observations.append(contentsOf: registry.sources.map { Observation(country: nil, value: $0) })
-                var seen = Set<String>()
-                let regions = registry.countries.map(\.code).filter { seen.insert($0).inserted }
+                let regions = PublicCatalogCountryScan.regions(registry.countries.map(\.code))
                 total = regions.count
                 guard !regions.isEmpty else {
-                    message = "This source did not supply a country list."
+                    message = "This source did not supply a country list. Availability remains unknown."
+                    return
+                }
+                if registry.sources.contains(where: { $0.interrupted }) {
+                    message = "The source country list could not be confirmed. Refresh to continue."
                     return
                 }
                 let requestedIdentity = identity
-                try await withThrowingTaskGroup(of: PublicCatalogOffers.self) { group in
-                    var next = 0
-                    for region in regions.prefix(3) {
-                        next += 1
-                        group.addTask { try await PublicCatalogAPI.offers(requestedIdentity, country: region) }
-                    }
-                    while let result = try await group.next() {
-                        try Task.checkCancellation()
+                let finished = try await PublicCatalogCountryScan.run(regions: regions,
+                    fetch: { region in try await PublicCatalogAPI.offers(requestedIdentity, country: region) },
+                    interrupted: { $0.sources.contains(where: { $0.interrupted }) },
+                    receive: { region, result, count, _ in
+                        guard result.identity == requestedIdentity, result.country == region else {
+                            throw BluefinError.message("The source returned availability for a different title or country.")
+                        }
                         merge(result)
-                        completed += 1
-                        if result.sources.contains(where: { $0.interrupted }) {
-                            message = "The source paused or failed. Loaded regions remain visible; refresh to continue."
-                            group.cancelAll()
-                            break
-                        }
-                        if next < regions.count && !Task.isCancelled {
-                            let region = regions[next]; next += 1
-                            group.addTask { try await PublicCatalogAPI.offers(requestedIdentity, country: region) }
-                        }
-                    }
+                        completed = count
+                    })
+                if !finished {
+                    message = "The source paused or failed. Loaded regions remain visible; refresh to continue."
                 }
             } catch is CancellationError {
             } catch {
