@@ -664,34 +664,17 @@ struct CatalogOfferReference: Hashable, Sendable {
     var music: Bool { identity.music }
 
     init?(identity: PublicCatalogIdentity) {
-        func unique(_ source: String, normalize: (String) -> String?) -> String? {
-            let entries = identity.ids.filter { $0.source.caseInsensitiveCompare(source) == .orderedSame }
-            let values = entries.compactMap { normalize($0.id) }
-            guard !values.isEmpty, values.count == entries.count, Set(values).count == 1 else { return nil }
-            return values[0]
-        }
         switch identity.kind {
         case "movie", "series":
-            let tmdb = identity.ids.filter { $0.source.caseInsensitiveCompare("tmdb") == .orderedSame }
-            if !tmdb.isEmpty {
-                guard let id = unique("tmdb", normalize: { raw in
-                    let prefix = identity.kind == "movie" ? "movie/" : "tv/"
-                    let value = raw.hasPrefix(prefix) ? String(raw.dropFirst(prefix.count)) : raw
-                    return value.range(of: #"^[1-9][0-9]{0,11}$"#, options: .regularExpression) != nil ? value : nil
-                }) else { return nil }
+            if identity.ids.contains(where: { $0.source.caseInsensitiveCompare("tmdb") == .orderedSame }) {
+                guard let id = identity.uniqueID(source: "tmdb") else { return nil }
                 self.init(kind: identity.kind, source: "tmdb", id: id)
             } else {
-                guard let id = unique("imdb", normalize: {
-                    $0.range(of: #"^tt[0-9]{7,12}$"#, options: .regularExpression) != nil ? $0 : nil
-                }) else { return nil }
+                guard let id = identity.uniqueID(source: "imdb") else { return nil }
                 self.init(kind: identity.kind, source: "imdb", id: id)
             }
         case "artist", "release", "releaseGroup", "recording", "musicVideo", "work":
-            guard let id = unique("musicbrainz", normalize: { raw in
-                guard let uuid = UUID(uuidString: raw),
-                      uuid.uuidString != "00000000-0000-0000-0000-000000000000" else { return nil }
-                return uuid.uuidString.lowercased()
-            }) else { return nil }
+            guard let id = identity.uniqueID(source: "musicbrainz") else { return nil }
             self.init(kind: identity.kind, source: "musicbrainz", id: id)
         default: return nil
         }
@@ -779,11 +762,7 @@ struct CatalogHostedContext: Hashable, Sendable {
         var fields: [String: Any] = ["kind": reference.kind, "source": reference.source, "id": reference.id]
         if let country { fields["country"] = country }
         let response: PublicCatalogOffers = try await lookup("publicHostedCatalogOffers", fields: fields)
-        guard response.schemaVersion == 1, response.identity == reference.identity,
-              response.country == country else {
-            throw BluefinError.message("The source returned availability for a different title or country.")
-        }
-        return response
+        return try response.validated(for: reference.identity, country: country)
     }
 
     func countries(_ reference: CatalogOfferReference) async throws -> PublicCatalogCountries {
@@ -821,6 +800,7 @@ struct CatalogOfferPanel: View {
     @State private var openMarkets: Set<String> = []
     @State private var registryFor: RegistryKey?
     @State private var responseFor: LookupRequest?
+    @State private var requestGate = PublicCatalogRequestGate<LookupRequest>()
     @State private var loading = false
     @State private var completed = 0
     @State private var total = 0
@@ -873,10 +853,8 @@ struct CatalogOfferPanel: View {
                 let groups = Dictionary(grouping: response.offers) { $0.market }
                     .filter { country.isEmpty || $0.key.isEmpty || $0.key == country }
                 if groups.isEmpty && !loading {
-                    let regional = response.sources.filter { $0.scope == "regionalAvailability" }
-                    let known = !regional.isEmpty && regional.allSatisfy {
-                        ["complete", "noOffers", "notFound"].contains($0.status)
-                    } && (total == 0 || completed == total)
+                    let known = PublicCatalogSource.confirmsNoOffers(in: response.sources)
+                        && (total == 0 || completed == total)
                     Text(known ? "No offers were reported for this selection." : "Availability is unknown.")
                         .foregroundStyle(.secondary)
                 }
@@ -918,21 +896,23 @@ struct CatalogOfferPanel: View {
                 Button("Refresh availability") { retry += 1 }
             }
         }
-        .task(id: lookupRequest) { await load(lookupRequest) }
+        .task(id: lookupRequest) { [requested = lookupRequest] in await load(requested) }
     }
 
     @MainActor private func load(_ requested: LookupRequest) async {
+        guard let token = requestGate.begin(requested, current: lookupRequest,
+                                            cancelled: Task.isCancelled) else { return }
         response = nil; observations = []; message = nil; openMarkets = []
         completed = 0; total = 0; loading = true; responseFor = requested
-        defer { if requested == lookupRequest && !Task.isCancelled { loading = false } }
+        defer { if requestGate.finish(token) { loading = false } }
         guard requested.context.available else { return }
         let transport = CatalogHostedTransport(store: store, context: requested.context)
         do {
             if registryFor != requested.registry || registry.isEmpty || requested.retry > 0 {
                 do {
                     let result = try await transport.countries(requested.reference)
-                    try Task.checkCancellation()
-                    guard requested == lookupRequest else { throw CancellationError() }
+                    guard requestGate.allows(token, current: lookupRequest,
+                                             cancelled: Task.isCancelled) else { throw CancellationError() }
                     var seen = Set<String>()
                     registry = result.countries.compactMap { entry in
                         guard let code = PublicCatalogCountryScan.regions([entry.code]).first,
@@ -943,18 +923,19 @@ struct CatalogOfferPanel: View {
                     registryFor = requested.registry
                 } catch is CancellationError { throw CancellationError() }
                 catch {
-                    guard requested == lookupRequest, !Task.isCancelled else { throw CancellationError() }
+                    guard requestGate.allows(token, current: lookupRequest,
+                                             cancelled: Task.isCancelled) else { throw CancellationError() }
                     registry = []; registrySources = []; registryFor = requested.registry
                     message = "The source country list is unavailable."
                 }
             }
+            guard requestGate.allows(token, current: lookupRequest,
+                                     cancelled: Task.isCancelled) else { throw CancellationError() }
             observations = registrySources.map { Observation(country: nil, value: $0) }
             if !requested.country.isEmpty || requested.reference.music {
                 let region = requested.country.isEmpty ? nil : requested.country
                 let result = try await transport.offers(requested.reference, country: region)
-                try Task.checkCancellation()
-                guard requested == lookupRequest else { throw CancellationError() }
-                merge(result, for: requested)
+                try merge(result, for: requested, country: region, token: token)
                 if requested.reference.music && region == nil {
                     message = "MusicBrainz links do not include regional availability. Select a country to check exact store listings."
                 }
@@ -974,29 +955,34 @@ struct CatalogOfferPanel: View {
                 fetch: { region in try await transport.offers(requested.reference, country: region) },
                 interrupted: { $0.sources.contains(where: { $0.interrupted }) },
                 receive: { region, result, count, _ in
-                    guard requested == lookupRequest, result.country == region else { throw CancellationError() }
-                    merge(result, for: requested)
+                    try merge(result, for: requested, country: region, token: token)
                     completed = count
                 })
-            guard requested == lookupRequest, !Task.isCancelled else { throw CancellationError() }
+            guard requestGate.allows(token, current: lookupRequest,
+                                     cancelled: Task.isCancelled) else { throw CancellationError() }
             if !finished {
                 message = "The source paused or failed. Loaded regions remain visible; refresh to continue."
             }
         } catch is CancellationError {
         } catch {
-            guard requested == lookupRequest, !Task.isCancelled else { return }
+            guard requestGate.allows(token, current: lookupRequest,
+                                     cancelled: Task.isCancelled) else { return }
             message = "Provider availability is temporarily unavailable. Loaded regions remain visible."
         }
     }
 
-    @MainActor private func merge(_ result: PublicCatalogOffers, for requested: LookupRequest) {
-        guard requested == lookupRequest, result.identity == requested.reference.identity else { return }
+    @MainActor private func merge(_ result: PublicCatalogOffers, for requested: LookupRequest,
+                                  country: String?,
+                                  token: PublicCatalogRequestGate<LookupRequest>.Token) throws {
+        guard requestGate.allows(token, current: lookupRequest,
+                                 cancelled: Task.isCancelled) else { throw CancellationError() }
+        let validated = try result.validated(for: requested.reference.identity, country: country)
         var merged = response?.offers ?? []
         var seen = Set(merged.map(\.id))
-        merged.append(contentsOf: result.offers.filter { seen.insert($0.id).inserted })
+        merged.append(contentsOf: validated.offers.filter { seen.insert($0.id).inserted })
         merged.sort { ($0.service.name, $0.country ?? "", $0.accessLabel, $0.id) <
                       ($1.service.name, $1.country ?? "", $1.accessLabel, $1.id) }
-        observations.append(contentsOf: result.sources.map { Observation(country: result.country, value: $0) })
+        observations.append(contentsOf: validated.sources.map { Observation(country: validated.country, value: $0) })
         response = .init(schemaVersion: 1, identity: requested.reference.identity,
                          country: requested.country.isEmpty ? nil : requested.country,
                          offers: merged, sources: observations.map(\.value))
@@ -1119,6 +1105,40 @@ struct PublicCatalogIdentity: Codable, Hashable, Sendable {
     var fields: [String: Any] { ["kind": kind, "ids": ids.map { ["source": $0.source, "id": $0.id] }] }
     var music: Bool { ["artist", "release", "releaseGroup", "recording", "musicVideo", "work"].contains(kind) }
     var key: String { kind + ":" + ids.map { $0.source + ":" + $0.id }.sorted().joined(separator: "|") }
+
+    /// A namespace must identify exactly one subject. Equivalent duplicates are harmless.
+    func uniqueID(source: String) -> String? {
+        guard !ids.isEmpty, ids.count <= 12 else { return nil }
+        let entries = ids.filter { $0.source.caseInsensitiveCompare(source) == .orderedSame }
+        guard !entries.isEmpty else { return nil }
+        let values = entries.compactMap { entry -> String? in
+            switch source {
+            case "tmdb" where kind == "movie" || kind == "series":
+                let prefix = kind == "movie" ? "movie/" : "tv/"
+                let value = entry.id.hasPrefix(prefix) ? String(entry.id.dropFirst(prefix.count)) : entry.id
+                return value.range(of: #"^[1-9][0-9]{0,11}$"#, options: .regularExpression) != nil ? value : nil
+            case "imdb" where kind == "movie" || kind == "series":
+                return entry.id.range(of: #"^tt[0-9]{7,12}$"#, options: .regularExpression) != nil ? entry.id : nil
+            case "musicbrainz", "musicbrainz-release-group":
+                guard music, let uuid = UUID(uuidString: entry.id),
+                      uuid.uuidString != "00000000-0000-0000-0000-000000000000" else { return nil }
+                return uuid.uuidString.lowercased()
+            default: return nil
+            }
+        }
+        guard values.count == entries.count, Set(values).count == 1 else { return nil }
+        return values.first
+    }
+
+    func matchesOfferSubject(_ requested: PublicCatalogIdentity) -> Bool {
+        guard let reference = CatalogOfferReference(identity: requested) else { return false }
+        if kind == requested.kind {
+            return uniqueID(source: reference.source) == reference.id
+        }
+        return requested.kind == "releaseGroup" && reference.source == "musicbrainz"
+            && kind == "release" && uniqueID(source: "musicbrainz") != nil
+            && uniqueID(source: "musicbrainz-release-group") == reference.id
+    }
 }
 struct PublicCatalogAttribution: Decodable, Sendable, Hashable { let name: String; let url: URL }
 struct PublicCatalogSource: Decodable, Sendable {
@@ -1130,6 +1150,14 @@ struct PublicCatalogSource: Decodable, Sendable {
     let catalogUrl: URL?
     let attributions: [PublicCatalogAttribution]
     var interrupted: Bool { ["unavailable", "rateLimited", "denied", "invalidResponse", "identityMismatch"].contains(status) }
+
+    /// A country registry or an absent response cannot establish that there are no offers.
+    static func confirmsNoOffers(in sources: [Self]) -> Bool {
+        let evidence = sources.filter { ["regionalAvailability", "linkedAccess"].contains($0.scope) }
+        return !evidence.isEmpty && evidence.allSatisfy {
+            ["complete", "noOffers", "notFound"].contains($0.status)
+        }
+    }
     var description: String {
         switch status {
         case "complete": "Source checked"
@@ -1166,6 +1194,14 @@ struct PublicCatalogOffer: Decodable, Identifiable, Sendable {
     let price: Price?
     let quality: String?
     let evidence: Evidence
+
+    func matches(_ requested: PublicCatalogIdentity, country requestedCountry: String?) -> Bool {
+        guard identity.matchesOfferSubject(requested) else { return false }
+        guard let country else { return !evidence.regionVerified }
+        return evidence.regionVerified && country.utf8.count == 2
+            && country.utf8.allSatisfy { (65...90).contains($0) }
+            && (requestedCountry == nil || country == requestedCountry)
+    }
     var accessLabel: String {
         switch accessType {
         case "subscription": "Subscription"
@@ -1225,6 +1261,22 @@ struct PublicCatalogOffers: Decodable, Sendable {
     let country: String?
     let offers: [PublicCatalogOffer]
     let sources: [PublicCatalogSource]
+
+    func validated(for requested: PublicCatalogIdentity, country requestedCountry: String?,
+                   observedAt: UInt64 = UInt64(max(0, Date().timeIntervalSince1970))) throws -> Self {
+        guard schemaVersion == 1, identity == requested, country == requestedCountry else {
+            throw BluefinError.message("The source returned availability for a different title or country.")
+        }
+        let retained = offers.filter { $0.matches(requested, country: requestedCountry) }
+        var observations = sources
+        if retained.count != offers.count {
+            observations.append(.init(source: "client-validation", status: "invalidResponse",
+                observedAt: observedAt, scope: requested.music ? "linkedAccess" : "regionalAvailability",
+                coverage: "partial", catalogUrl: nil, attributions: []))
+        }
+        return .init(schemaVersion: schemaVersion, identity: identity, country: country,
+                     offers: retained, sources: observations)
+    }
 }
 struct PublicCatalogCountries: Decodable, Sendable {
     struct Country: Decodable, Sendable { let code: String; let name: String }
@@ -1235,7 +1287,8 @@ enum PublicCatalogAPI {
     static func offers(_ identity: PublicCatalogIdentity, country: String?) async throws -> PublicCatalogOffers {
         var fields: [String: Any] = ["identity": identity.fields]
         if let country, !country.isEmpty { fields["country"] = country }
-        return try await RustBridge.call("publicCatalogOffers", fields: fields)
+        let response: PublicCatalogOffers = try await RustBridge.call("publicCatalogOffers", fields: fields)
+        return try response.validated(for: identity, country: country)
     }
     static func countries(_ identity: PublicCatalogIdentity) async throws -> PublicCatalogCountries {
         try await RustBridge.call("publicCatalogCountries", fields: ["identity": identity.fields])
@@ -1247,6 +1300,32 @@ enum PublicCatalogRegion {
     static let initial = ""
     static func name(_ code: String) -> String { Locale.current.localizedString(forRegionCode: code) ?? code }
 }
+/// A late canceled task cannot claim state, and an older generation cannot finish a newer one.
+struct PublicCatalogRequestGate<Key: Hashable & Sendable>: Sendable {
+    struct Token: Hashable, Sendable {
+        let key: Key
+        let generation: UUID
+    }
+    private(set) var current: Token? = nil
+
+    mutating func begin(_ requested: Key, current key: Key, cancelled: Bool) -> Token? {
+        guard !cancelled, requested == key else { return nil }
+        let token = Token(key: requested, generation: UUID())
+        current = token
+        return token
+    }
+
+    func allows(_ token: Token, current key: Key, cancelled: Bool) -> Bool {
+        !cancelled && current == token && token.key == key
+    }
+
+    mutating func finish(_ token: Token) -> Bool {
+        guard current == token else { return false }
+        current = nil
+        return true
+    }
+}
+
 /// The same bounded acquisition policy drives paired and standalone video offers.
 enum PublicCatalogCountryScan {
     private struct Result<Value: Sendable>: Sendable {
@@ -1333,6 +1412,8 @@ struct PublicCatalogAccessSection: View {
     @AppStorage("publicCatalogCountry") private var country = PublicCatalogRegion.initial
     @State private var offers: [PublicCatalogOffer] = []
     @State private var observations: [Observation] = []
+    @State private var offerSources: [PublicCatalogSource] = []
+    @State private var requestGate = PublicCatalogRequestGate<String>()
     @State private var attempt = 0
     @State private var loading = false
     @State private var total = 0
@@ -1384,9 +1465,11 @@ struct PublicCatalogAccessSection: View {
                 }
             }
             if !loading && offers.isEmpty {
-                Text(observations.contains { !["complete", "noOffers", "notFound"].contains($0.value.status) }
-                    ? "Availability could not be confirmed for every source. Check coverage or retry."
-                    : "No offers were reported for this selection.").foregroundStyle(.secondary)
+                let known = PublicCatalogSource.confirmsNoOffers(in: offerSources)
+                    && (total == 0 || completed == total)
+                Text(known ? "No offers were reported for this selection."
+                    : "Availability could not be confirmed for every source. Check coverage or retry.")
+                    .foregroundStyle(.secondary)
             }
             if !loading { Button("Refresh availability") { attempt += 1 } }
             DisclosureGroup("Sources and coverage") {
@@ -1397,60 +1480,71 @@ struct PublicCatalogAccessSection: View {
                 Text("Provider links do not confirm your account's playback rights.").font(.caption).foregroundStyle(.secondary)
             }
         }
-        .task(id: requestKey) {
-            offers = []; observations = []; message = nil; completed = 0; total = 0; loading = true
-            let selected = country
-            defer { if !Task.isCancelled { loading = false } }
-            do {
-                if !selected.isEmpty || identity.music {
-                    let result = try await PublicCatalogAPI.offers(identity, country: selected.isEmpty ? nil : selected)
-                    try Task.checkCancellation()
-                    merge(result)
-                    if identity.music && selected.isEmpty {
-                        message = "MusicBrainz links do not include regional availability. Select a country to check exact store listings."
-                    }
-                    return
+        .task(id: requestKey) { [requested = requestKey] in await load(requested) }
+    }
+
+    @MainActor private func load(_ requested: String) async {
+        guard let token = requestGate.begin(requested, current: requestKey,
+                                            cancelled: Task.isCancelled) else { return }
+        let requestedIdentity = identity
+        let selected = country
+        offers = []; observations = []; offerSources = []; message = nil
+        completed = 0; total = 0; loading = true
+        defer { if requestGate.finish(token) { loading = false } }
+        do {
+            if !selected.isEmpty || requestedIdentity.music {
+                let region = selected.isEmpty ? nil : selected
+                let result = try await PublicCatalogAPI.offers(requestedIdentity, country: region)
+                try merge(result, identity: requestedIdentity, country: region, token: token)
+                if requestedIdentity.music && selected.isEmpty {
+                    message = "MusicBrainz links do not include regional availability. Select a country to check exact store listings."
                 }
-                let registry = try await PublicCatalogAPI.countries(identity)
-                try Task.checkCancellation()
-                observations.append(contentsOf: registry.sources.map { Observation(country: nil, value: $0) })
-                let regions = PublicCatalogCountryScan.regions(registry.countries.map(\.code))
-                total = regions.count
-                guard !regions.isEmpty else {
-                    message = "This source did not supply a country list. Availability remains unknown."
-                    return
-                }
-                if registry.sources.contains(where: { $0.interrupted }) {
-                    message = "The source country list could not be confirmed. Refresh to continue."
-                    return
-                }
-                let requestedIdentity = identity
-                let finished = try await PublicCatalogCountryScan.run(regions: regions,
-                    fetch: { region in try await PublicCatalogAPI.offers(requestedIdentity, country: region) },
-                    interrupted: { $0.sources.contains(where: { $0.interrupted }) },
-                    receive: { region, result, count, _ in
-                        guard result.identity == requestedIdentity, result.country == region else {
-                            throw BluefinError.message("The source returned availability for a different title or country.")
-                        }
-                        merge(result)
-                        completed = count
-                    })
-                if !finished {
-                    message = "The source paused or failed. Loaded regions remain visible; refresh to continue."
-                }
-            } catch is CancellationError {
-            } catch {
-                guard !Task.isCancelled else { return }
-                message = "Provider availability is temporarily unavailable."
+                return
             }
+            let registry = try await PublicCatalogAPI.countries(requestedIdentity)
+            guard requestGate.allows(token, current: requestKey,
+                                     cancelled: Task.isCancelled) else { throw CancellationError() }
+            observations.append(contentsOf: registry.sources.map { Observation(country: nil, value: $0) })
+            let regions = PublicCatalogCountryScan.regions(registry.countries.map(\.code))
+            total = regions.count
+            guard !regions.isEmpty else {
+                message = "This source did not supply a country list. Availability remains unknown."
+                return
+            }
+            if registry.sources.contains(where: { $0.interrupted }) {
+                message = "The source country list could not be confirmed. Refresh to continue."
+                return
+            }
+            let finished = try await PublicCatalogCountryScan.run(regions: regions,
+                fetch: { region in try await PublicCatalogAPI.offers(requestedIdentity, country: region) },
+                interrupted: { $0.sources.contains(where: { $0.interrupted }) },
+                receive: { region, result, count, _ in
+                    try merge(result, identity: requestedIdentity, country: region, token: token)
+                    completed = count
+                })
+            guard requestGate.allows(token, current: requestKey,
+                                     cancelled: Task.isCancelled) else { throw CancellationError() }
+            if !finished {
+                message = "The source paused or failed. Loaded regions remain visible; refresh to continue."
+            }
+        } catch is CancellationError {
+        } catch {
+            guard requestGate.allows(token, current: requestKey,
+                                     cancelled: Task.isCancelled) else { return }
+            message = "Provider availability is temporarily unavailable."
         }
     }
-    private func merge(_ response: PublicCatalogOffers) {
-        guard response.identity == identity else { return }
+
+    @MainActor private func merge(_ response: PublicCatalogOffers, identity: PublicCatalogIdentity,
+                                  country: String?, token: PublicCatalogRequestGate<String>.Token) throws {
+        guard requestGate.allows(token, current: requestKey,
+                                 cancelled: Task.isCancelled) else { throw CancellationError() }
+        let validated = try response.validated(for: identity, country: country)
         var seen = Set(offers.map(\.id))
-        offers.append(contentsOf: response.offers.filter { seen.insert($0.id).inserted })
+        offers.append(contentsOf: validated.offers.filter { seen.insert($0.id).inserted })
         offers.sort { ($0.service.name, $0.country ?? "", $0.accessLabel, $0.id) < ($1.service.name, $1.country ?? "", $1.accessLabel, $1.id) }
-        observations.append(contentsOf: response.sources.map { Observation(country: response.country, value: $0) })
+        offerSources.append(contentsOf: validated.sources)
+        observations.append(contentsOf: validated.sources.map { Observation(country: validated.country, value: $0) })
     }
 }
 struct PublicMusicItem: Decodable, Identifiable, Sendable {

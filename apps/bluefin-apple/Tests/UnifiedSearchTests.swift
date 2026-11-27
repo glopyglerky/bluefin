@@ -208,15 +208,123 @@ import XCTest
         XCTAssertEqual(snapshot.active, 0)
     }
 
-    private func catalogOffer(price: PublicCatalogOffer.Price? = nil, availableSince: UInt64? = nil,
+    func testEveryOfferMustMatchTheRequestedTitleAndCountry() throws {
+        let requested = PublicCatalogIdentity(kind: "movie", ids: [.init(source: "tmdb", id: "550")])
+        let equivalent = PublicCatalogIdentity(kind: "movie", ids: [
+            .init(source: "tmdb", id: "movie/550"), .init(source: "TMDB", id: "550")])
+        let conflicting = PublicCatalogIdentity(kind: "movie", ids: [
+            .init(source: "tmdb", id: "550"), .init(source: "tmdb", id: "278")])
+        let rows = [
+            catalogOffer(id: "exact", identity: requested),
+            catalogOffer(id: "equivalent", identity: equivalent),
+            catalogOffer(id: "unknown-region", identity: requested, country: nil, regionVerified: false),
+            catalogOffer(id: "other-title", identity: .init(kind: "movie", ids: [.init(source: "tmdb", id: "278")])),
+            catalogOffer(id: "other-kind", identity: .init(kind: "series", ids: [.init(source: "tmdb", id: "550")])),
+            catalogOffer(id: "ambiguous", identity: conflicting),
+            catalogOffer(id: "other-country", identity: requested, country: "GB"),
+            catalogOffer(id: "unverified-country", identity: requested, regionVerified: false),
+            catalogOffer(id: "verified-without-country", identity: requested, country: nil),
+        ]
+        let response = PublicCatalogOffers(schemaVersion: 1, identity: requested, country: "US",
+                                           offers: rows, sources: [])
+        let validated = try response.validated(for: requested, country: "US", observedAt: 123)
+        XCTAssertEqual(validated.offers.map(\.id), ["exact", "equivalent", "unknown-region"])
+        XCTAssertNil(validated.offers.last?.country)
+        XCTAssertEqual(validated.offers.last?.evidence.regionVerified, false)
+        XCTAssertEqual(validated.sources.count, 1)
+        XCTAssertEqual(validated.sources[0].source, "client-validation")
+        XCTAssertEqual(validated.sources[0].status, "invalidResponse")
+        XCTAssertEqual(validated.sources[0].coverage, "partial")
+        XCTAssertEqual(validated.sources[0].observedAt, 123)
+        XCTAssertFalse(PublicCatalogSource.confirmsNoOffers(in: validated.sources))
+        XCTAssertThrowsError(try response.validated(for: requested, country: "GB"))
+        let allRegions = PublicCatalogOffers(schemaVersion: 1, identity: requested, country: nil,
+            offers: [catalogOffer(id: "GB", identity: requested, country: "GB")], sources: [])
+        XCTAssertEqual(try allRegions.validated(for: requested, country: nil).offers.first?.country, "GB")
+    }
+
+    func testSelectedMusicCountryKeepsUnknownLinksAndOnlyVerifiedReleaseParents() throws {
+        let groupID = "11111111-1111-4111-8111-111111111111"
+        let releaseID = "22222222-2222-4222-8222-222222222222"
+        let requested = PublicCatalogIdentity(kind: "releaseGroup", ids: [.init(source: "musicbrainz", id: groupID)])
+        let edition = PublicCatalogIdentity(kind: "release", ids: [
+            .init(source: "musicbrainz", id: releaseID),
+            .init(source: "musicbrainz-release-group", id: groupID)])
+        let otherGroup = PublicCatalogIdentity(kind: "release", ids: [
+            .init(source: "musicbrainz", id: releaseID),
+            .init(source: "musicbrainz-release-group", id: "33333333-3333-4333-8333-333333333333")])
+        let missingParent = PublicCatalogIdentity(kind: "release", ids: [.init(source: "musicbrainz", id: releaseID)])
+        let missingRelease = PublicCatalogIdentity(kind: "release", ids: [
+            .init(source: "musicbrainz", id: "00000000-0000-0000-0000-000000000000"),
+            .init(source: "musicbrainz-release-group", id: groupID)])
+        let conflictingParent = PublicCatalogIdentity(kind: "release", ids: edition.ids + [
+            .init(source: "musicbrainz-release-group", id: "33333333-3333-4333-8333-333333333333")])
+        let rows = [
+            catalogOffer(id: "group-link", identity: requested, country: nil, regionVerified: false),
+            catalogOffer(id: "edition-link", identity: edition, country: nil, regionVerified: false),
+            catalogOffer(id: "regional-edition", identity: edition, country: "GB"),
+            catalogOffer(id: "foreign-edition", identity: edition, country: "US"),
+            catalogOffer(id: "other-parent", identity: otherGroup, country: nil, regionVerified: false),
+            catalogOffer(id: "missing-parent", identity: missingParent, country: nil, regionVerified: false),
+            catalogOffer(id: "missing-release", identity: missingRelease, country: nil, regionVerified: false),
+            catalogOffer(id: "conflicting-parent", identity: conflictingParent, country: nil, regionVerified: false),
+        ]
+        let response = PublicCatalogOffers(schemaVersion: 1, identity: requested, country: "GB",
+                                           offers: rows, sources: [])
+        let validated = try response.validated(for: requested, country: "GB")
+        XCTAssertEqual(validated.offers.map(\.id), ["group-link", "edition-link", "regional-edition"])
+        XCTAssertEqual(validated.offers[1].identity.kind, "release")
+        XCTAssertEqual(validated.offers[1].identity.uniqueID(source: "musicbrainz"), releaseID)
+        XCTAssertNil(validated.offers[1].country)
+        XCTAssertFalse(validated.offers[1].evidence.regionVerified)
+        XCTAssertEqual(validated.sources.last?.status, "invalidResponse")
+    }
+
+    func testRequestGenerationRejectsLateStartsAndOlderCompletion() throws {
+        var gate = PublicCatalogRequestGate<String>()
+        let old = try XCTUnwrap(gate.begin("old", current: "old", cancelled: false))
+        XCTAssertNil(gate.begin("old", current: "new", cancelled: false))
+        XCTAssertEqual(gate.current, old)
+        let current = try XCTUnwrap(gate.begin("new", current: "new", cancelled: false))
+        XCTAssertNil(gate.begin("new", current: "new", cancelled: true))
+        XCTAssertEqual(gate.current, current)
+        XCTAssertFalse(gate.allows(old, current: "new", cancelled: false))
+        XCTAssertFalse(gate.finish(old))
+        XCTAssertTrue(gate.allows(current, current: "new", cancelled: false))
+        let sameKeyNewGeneration = try XCTUnwrap(gate.begin("new", current: "new", cancelled: false))
+        XCTAssertNotEqual(current, sameKeyNewGeneration)
+        XCTAssertFalse(gate.finish(current))
+        XCTAssertFalse(gate.allows(sameKeyNewGeneration, current: "new", cancelled: true))
+        XCTAssertTrue(gate.finish(sameKeyNewGeneration))
+        XCTAssertNil(gate.current)
+    }
+
+    func testMissingOrRegistryOnlyEvidenceNeverClaimsNoOffers() {
+        func source(_ scope: String, _ status: String) -> PublicCatalogSource {
+            .init(source: "fixture", status: status, observedAt: 123, scope: scope,
+                  coverage: "partial", catalogUrl: nil, attributions: [])
+        }
+        XCTAssertFalse(PublicCatalogSource.confirmsNoOffers(in: []))
+        XCTAssertFalse(PublicCatalogSource.confirmsNoOffers(in: [source("providerRegistry", "complete")]))
+        XCTAssertFalse(PublicCatalogSource.confirmsNoOffers(in: [source("regionalAvailability", "unavailable")]))
+        XCTAssertFalse(PublicCatalogSource.confirmsNoOffers(in: [
+            source("regionalAvailability", "noOffers"), source("regionalAvailability", "invalidResponse")]))
+        XCTAssertTrue(PublicCatalogSource.confirmsNoOffers(in: [source("regionalAvailability", "noOffers")]))
+        XCTAssertTrue(PublicCatalogSource.confirmsNoOffers(in: [source("linkedAccess", "notFound")]))
+    }
+
+    private func catalogOffer(id: String = "apple-title",
+                              identity: PublicCatalogIdentity = .init(kind: "movie", ids: [.init(source: "tmdb", id: "movie/550")]),
+                              country: String? = "US", regionVerified: Bool = true,
+                              price: PublicCatalogOffer.Price? = nil, availableSince: UInt64? = nil,
                               expiresAt: UInt64? = nil) -> PublicCatalogOffer {
-        PublicCatalogOffer(id: "apple-title", identity: .init(kind: "movie", ids: [.init(source: "tmdb", id: "movie/550")]),
-            country: "US", service: .init(source: "tmdb-watch-page", id: "2", name: "Apple TV Store"),
+        PublicCatalogOffer(id: id, identity: identity,
+            country: country, service: .init(source: "tmdb-watch-page", id: "2", name: "Apple TV Store"),
             accessType: "buy", rawAccessType: nil, addon: nil,
             destinations: [.init(kind: "title", url: URL(string: "https://tv.apple.com/us/movie/fixture/umc.cmc.fixture")!)],
             price: price, quality: nil,
             evidence: .init(source: "tmdb-watch-page", observedAt: 90, availableSince: availableSince,
-                            expiresAt: expiresAt, expiresSoon: false, regionVerified: true))
+                            expiresAt: expiresAt, expiresSoon: false, regionVerified: regionVerified))
     }
 
 }

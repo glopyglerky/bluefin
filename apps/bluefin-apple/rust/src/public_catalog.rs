@@ -87,7 +87,7 @@ pub(super) fn regional_access(input: &Value, offers: bool) -> Result<Value> {
         Some((kind, source, id))
     } else { None };
     let resource = if offers { "Offers" } else { "Providers" };
-    let response = if input["mesh"].is_object() || input.get("token").is_some() {
+    let mut response = if input["mesh"].is_object() || input.get("token").is_some() {
         // A malformed or retired session fails through the existing account
         // transport. It must never fall back to an anonymous HTTP request.
         super::Api::new(input)?.get(
@@ -116,10 +116,82 @@ pub(super) fn regional_access(input: &Value, offers: bool) -> Result<Value> {
         }) || !country_matches || !response["offers"].is_array() {
             return Err(err("Unexpected regional catalog identity"));
         }
+        let removed = {
+            let rows = response["offers"].as_array_mut().ok_or_else(|| err("Invalid regional offers"))?;
+            let previous = rows.len();
+            rows.retain(|row| regional_offer_matches(row, kind, source, id, region.as_deref()));
+            previous - rows.len()
+        };
+        if removed > 0 {
+            // A valid envelope cannot attest to a different title or market in
+            // one of its rows. Preserve valid rows and report rejected evidence.
+            let observation = json!({
+                "source":"client-validation","status":"invalidResponse",
+                "observedAt":std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH).map_or(0, |value| value.as_secs()),
+                "scope":if matches!(kind, "movie" | "series") {"regionalAvailability"} else {"linkedAccess"},
+                "coverage":"partial","catalogUrl":null,"attributions":[]
+            });
+            if !response["sources"].is_array() { response["sources"] = json!([]); }
+            if let Some(sources) = response["sources"].as_array_mut() { sources.push(observation); }
+        }
     } else if !response["countries"].is_array() {
         return Err(err("Invalid regional catalog registry"));
     }
     Ok(response)
+}
+
+fn normalized_offer_id(kind: &str, source: &str, id: &str) -> Option<String> {
+    if source.eq_ignore_ascii_case("tmdb") && matches!(kind, "movie" | "series") {
+        let prefix = if kind == "movie" { "movie/" } else { "tv/" };
+        let id = id.strip_prefix(prefix).unwrap_or(id);
+        return (decimal(id, 1, 12) && !id.starts_with('0')).then(|| id.to_owned());
+    }
+    if source.eq_ignore_ascii_case("imdb") && matches!(kind, "movie" | "series") {
+        return imdb_id(id).then(|| id.to_owned());
+    }
+    if (source.eq_ignore_ascii_case("musicbrainz") || source.eq_ignore_ascii_case("musicbrainz-release-group"))
+        && matches!(kind, "artist" | "release" | "releaseGroup" | "recording" | "musicVideo" | "work")
+    {
+        return (uuid_id(id) && id != "00000000-0000-0000-0000-000000000000")
+            .then(|| id.to_ascii_lowercase());
+    }
+    None
+}
+
+fn unique_offer_id(identity: &Value, source: &str) -> Option<String> {
+    let kind = identity["kind"].as_str()?;
+    let ids = identity["ids"].as_array()?;
+    if ids.is_empty() || ids.len() > 12 { return None; }
+    let mut unique = None;
+    for row in ids {
+        if !row["source"].as_str()?.eq_ignore_ascii_case(source) { continue; }
+        let id = normalized_offer_id(kind, source, row["id"].as_str()?)?;
+        if unique.as_ref().is_some_and(|previous| previous != &id) { return None; }
+        unique = Some(id);
+    }
+    unique
+}
+
+fn regional_offer_matches(row: &Value, kind: &str, source: &str, id: &str, country: Option<&str>) -> bool {
+    let Some(expected) = normalized_offer_id(kind, source, id) else { return false; };
+    let offered = &row["identity"];
+    let identity_matches = if offered["kind"] == kind {
+        unique_offer_id(offered, source).as_deref() == Some(expected.as_str())
+    } else {
+        kind == "releaseGroup" && source.eq_ignore_ascii_case("musicbrainz")
+            && offered["kind"] == "release"
+            && unique_offer_id(offered, "musicbrainz").is_some()
+            && unique_offer_id(offered, "musicbrainz-release-group").as_deref() == Some(expected.as_str())
+    };
+    if !identity_matches { return false; }
+    match (row.get("country"), row["evidence"]["regionVerified"].as_bool()) {
+        (None | Some(Value::Null), Some(false)) => true,
+        (Some(Value::String(region)), Some(true)) =>
+            region.len() == 2 && region.bytes().all(|byte| byte.is_ascii_uppercase())
+                && country.is_none_or(|country| country == region),
+        _ => false,
+    }
 }
 
 /// Public lookup runs on this instance, without a peer origin or account token.
@@ -1032,6 +1104,62 @@ mod public_catalog_tests {
         for part in ["kind=movie","source=tmdb","id=278"] { assert!(path.contains(part), "{path}"); }
         assert!(!path.contains("country="));
         assert!(request.to_ascii_lowercase().contains("authorization: mediabrowser "));
+    }
+
+    #[test]
+    fn hosted_offer_rows_must_match_the_title_and_country_independently() {
+        let row = |label: &str, kind: &str, id: &str, country: Value, verified: bool| json!({
+            "id":label,"identity":{"kind":kind,"ids":[{"source":"tmdb","id":id}]},
+            "country":country,"evidence":{"regionVerified":verified}
+        });
+        let valid = row("valid", "movie", "movie/278", json!("US"), true);
+        let unknown = row("unknown", "movie", "278", Value::Null, false);
+        let (server, request) = catalog_http_fixture(json!({"schemaVersion":1,
+            "identity":{"kind":"movie","ids":[{"source":"tmdb","id":"278"}]},
+            "country":"US","sources":[],"offers":[valid.clone(),unknown.clone(),
+                row("other-title","movie","603",json!("US"),true),
+                row("other-kind","series","278",json!("US"),true),
+                row("other-country","movie","278",json!("GB"),true),
+                row("false-proof","movie","278",Value::Null,true),
+                row("unverified-country","movie","278",json!("US"),false)]}));
+        let result = regional_access(&json!({"server":server,"allowLocalHttp":true,
+            "token":"catalog-fixture-token","kind":"movie","source":"tmdb","id":"278","country":"US"}), true).unwrap();
+        request.join().unwrap();
+        assert_eq!(result["offers"], json!([valid, unknown]));
+        assert_eq!(result["sources"][0]["status"], "invalidResponse");
+        assert_eq!(result["sources"][0]["coverage"], "partial");
+
+        let foreign = row("gb","movie","278",json!("GB"),true);
+        assert!(regional_offer_matches(&foreign, "movie", "tmdb", "278", None));
+        assert!(!regional_offer_matches(&foreign, "movie", "tmdb", "278", Some("US")));
+        let mut conflicting = row("conflicting","movie","278",json!("US"),true);
+        conflicting["identity"]["ids"].as_array_mut().unwrap().push(json!({"source":"TMDB","id":"603"}));
+        assert!(!regional_offer_matches(&conflicting, "movie", "tmdb", "278", Some("US")));
+    }
+
+    #[test]
+    fn selected_music_region_retains_unknown_links_and_proven_release_editions() {
+        let group = "11111111-1111-4111-8111-111111111111";
+        let release = "22222222-2222-4222-8222-222222222222";
+        let edition = json!({"id":"edition","identity":{"kind":"release","ids":[
+            {"source":"musicbrainz","id":release},{"source":"musicbrainz-release-group","id":group}]},
+            "country":null,"evidence":{"regionVerified":false}});
+        assert!(regional_offer_matches(&edition, "releaseGroup", "musicbrainz", group, Some("GB")));
+        let mut other = edition.clone();
+        other["identity"]["ids"][1]["id"] = json!("33333333-3333-4333-8333-333333333333");
+        assert!(!regional_offer_matches(&other, "releaseGroup", "musicbrainz", group, Some("GB")));
+        other = edition.clone();
+        other["identity"]["ids"].as_array_mut().unwrap().pop();
+        assert!(!regional_offer_matches(&other, "releaseGroup", "musicbrainz", group, Some("GB")));
+        other = edition.clone();
+        other["identity"]["ids"][0]["id"] = json!("00000000-0000-0000-0000-000000000000");
+        assert!(!regional_offer_matches(&other, "releaseGroup", "musicbrainz", group, Some("GB")));
+        other = edition.clone();
+        other["country"] = json!("US");
+        other["evidence"]["regionVerified"] = json!(true);
+        assert!(!regional_offer_matches(&other, "releaseGroup", "musicbrainz", group, Some("GB")));
+        assert_eq!(edition["identity"]["kind"], "release");
+        assert!(edition["country"].is_null());
     }
 
     #[test]
