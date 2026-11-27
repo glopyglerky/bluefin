@@ -982,10 +982,11 @@ struct CatalogOfferPanel: View {
         merged.append(contentsOf: validated.offers.filter { seen.insert($0.id).inserted })
         merged.sort { ($0.service.name, $0.country ?? "", $0.accessLabel, $0.id) <
                       ($1.service.name, $1.country ?? "", $1.accessLabel, $1.id) }
+        let offerSources = (response?.sources ?? []) + validated.sources
         observations.append(contentsOf: validated.sources.map { Observation(country: validated.country, value: $0) })
         response = .init(schemaVersion: 1, identity: requested.reference.identity,
                          country: requested.country.isEmpty ? nil : requested.country,
-                         offers: merged, sources: observations.map(\.value))
+                         offers: merged, sources: offerSources)
     }
 }
 
@@ -1151,7 +1152,8 @@ struct PublicCatalogSource: Decodable, Sendable {
     let attributions: [PublicCatalogAttribution]
     var interrupted: Bool { ["unavailable", "rateLimited", "denied", "invalidResponse", "identityMismatch"].contains(status) }
 
-    /// A country registry or an absent response cannot establish that there are no offers.
+    /// Pass only sources from offer responses. Registry sources can reuse the same scope.
+    /// An absent response cannot establish that there are no offers.
     static func confirmsNoOffers(in sources: [Self]) -> Bool {
         let evidence = sources.filter { ["regionalAvailability", "linkedAccess"].contains($0.scope) }
         return !evidence.isEmpty && evidence.allSatisfy {
