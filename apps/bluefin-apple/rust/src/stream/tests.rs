@@ -556,7 +556,13 @@ fn core_hls_over_real_https_and_pinned_iroh() {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let key =
         tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
-    let tls = tokio_rustls::rustls::ServerConfig::builder()
+    // Select the fixture's declared ring backend explicitly; the combined core
+    // also enables other Rustls providers.
+    let tls = tokio_rustls::rustls::ServerConfig::builder_with_provider(Arc::new(
+        tokio_rustls::rustls::crypto::ring::default_provider(),
+    ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(vec![cert.cert.der().clone()], key.into())
         .unwrap();
