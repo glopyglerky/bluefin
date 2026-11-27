@@ -26,6 +26,9 @@ use crate::musicbrainz::{
 };
 
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+const MAX_ERROR_BYTES: usize = 4 * 1024;
+const MAX_ACQUISITION_TIME: Duration = Duration::from_secs(10);
+const MAX_MUSICBRAINZ_ATTEMPTS: u32 = 3;
 const MAX_CACHE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CACHE_ENTRIES: usize = 64;
 const USER_AGENT: &str = "BluefinCatalog/0.1 (https://github.com/glopyglerky/bluefin)";
@@ -385,8 +388,29 @@ async fn acquire(
     provider: Provider,
     validate: impl Fn(&Value) -> Option<SourceStatus>,
 ) -> Acquisition {
+    acquire_until(
+        client, state, url, provider, Instant::now() + MAX_ACQUISITION_TIME, validate,
+    ).await
+}
+
+async fn acquire_until(
+    client: &Client,
+    state: &Mutex<HttpState>,
+    url: &str,
+    provider: Provider,
+    deadline: Instant,
+    validate: impl Fn(&Value) -> Option<SourceStatus>,
+) -> Acquisition {
+    // Queueing, rate-gate waits and every response read share the caller's deadline.
     // Keeping the gate during a request also coalesces concurrent cache fills for the same URL.
-    let mut state = state.lock().await;
+    let mut state = match tokio::time::timeout_at(
+        tokio::time::Instant::from_std(deadline), state.lock(),
+    ).await {
+        Ok(state) => state,
+        Err(_) => return Acquisition {
+            body: None, observed_at: observed_at(), status: SourceStatus::RateLimited,
+        },
+    };
     let now = Instant::now();
     state.cache.retain(|_, entry| entry.stale_until > now);
     if let Some(entry) = state.cache.get_mut(url).filter(|entry| entry.fresh_until > now) {
@@ -403,52 +427,87 @@ async fn acquire(
         return fallback(&state, url, status, failed_at, &validate);
     }
     if let Some(next) = state.next_request {
+        if next >= deadline {
+            return fallback(&state, url, SourceStatus::RateLimited, observed_at(), &validate);
+        }
         if let Some(wait) = next.checked_duration_since(Instant::now()) {
             tokio::time::sleep(wait).await;
         }
     }
-    state.next_request = Some(Instant::now() + provider.interval());
-    let answer = fetch(client, url, observed_at()).await;
-    let received_at = observed_at();
-    match answer {
-        Ok((body, bytes)) => {
-            if let Some(status) = validate(&body) {
-                return fallback(&state, url, status, received_at, &validate);
-            }
-            let now = Instant::now();
-            insert_cache(&mut state, url, Cached {
-                body: Some(body.clone()), observed_at: received_at, status: SourceStatus::Complete,
-                fresh_until: now + provider.fresh_for(),
-                stale_until: now + provider.stale_for(),
-                last_used: now, bytes,
-            });
-            state.cooldown = None;
-            Acquisition { body: Some(body), observed_at: received_at, status: SourceStatus::Complete }
+
+    // MusicBrainz uses HTTP 503 for both throttling and global overload. Its short
+    // advertised delays can recover within one request, but must not turn into an
+    // unbounded retry loop or a longer timeout for each attempt.
+    let mut attempts = 0;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            let (status, failed_at) = state.cooldown
+                .map(|(_, status, failed_at)| (status, failed_at))
+                .unwrap_or((SourceStatus::RateLimited, observed_at()));
+            return fallback(&state, url, status, failed_at, &validate);
         }
-        Err(failure) => {
-            if failure.status == SourceStatus::NotFound {
+        attempts += 1;
+        state.next_request = Some(Instant::now() + provider.interval());
+        let answer = tokio::time::timeout(remaining, fetch(client, url, provider, observed_at()))
+            .await
+            .unwrap_or_else(|_| Err(FetchFailure::new(SourceStatus::Unavailable)));
+        let received_at = observed_at();
+        match answer {
+            Ok((body, bytes)) => {
+                if let Some(status) = validate(&body) {
+                    return fallback(&state, url, status, received_at, &validate);
+                }
                 let now = Instant::now();
-                // Only an actual HTTP 404 is a negative result; transient failures never are.
                 insert_cache(&mut state, url, Cached {
-                    body: None, observed_at: received_at, status: SourceStatus::NotFound,
-                    fresh_until: now + Duration::from_secs(300),
-                    stale_until: now + Duration::from_secs(300),
-                    last_used: now, bytes: 0,
+                    body: Some(body.clone()), observed_at: received_at, status: SourceStatus::Complete,
+                    fresh_until: now + provider.fresh_for(),
+                    stale_until: now + provider.stale_for(),
+                    last_used: now, bytes,
                 });
+                state.cooldown = None;
                 return Acquisition {
-                    body: None, observed_at: received_at, status: SourceStatus::NotFound,
+                    body: Some(body), observed_at: received_at, status: SourceStatus::Complete,
                 };
             }
-            if matches!(failure.status, SourceStatus::RateLimited | SourceStatus::Unavailable) {
-                let wait = failure.retry_after.unwrap_or_else(|| {
-                    if failure.status == SourceStatus::RateLimited { Duration::from_secs(60) }
-                    else { Duration::from_secs(30) }
-                });
-                let now = Instant::now();
-                let until = now.checked_add(wait).unwrap_or(now + Duration::from_secs(86_400));
-                state.cooldown = Some((until, failure.status, received_at));
+            Err(failure) => {
+                if failure.status == SourceStatus::NotFound {
+                    let now = Instant::now();
+                    // Only an actual HTTP 404 is a negative result; transient failures never are.
+                    insert_cache(&mut state, url, Cached {
+                        body: None, observed_at: received_at, status: SourceStatus::NotFound,
+                        fresh_until: now + Duration::from_secs(300),
+                        stale_until: now + Duration::from_secs(300),
+                        last_used: now, bytes: 0,
+                    });
+                    return Acquisition {
+                        body: None, observed_at: received_at, status: SourceStatus::NotFound,
+                    };
+                }
+                if matches!(failure.status, SourceStatus::RateLimited | SourceStatus::Unavailable) {
+                    let mut wait = failure.retry_after.unwrap_or_else(|| {
+                        if failure.status == SourceStatus::RateLimited { Duration::from_secs(60) }
+                        else { Duration::from_secs(30) }
+                    });
+                    if failure.retryable {
+                        wait = wait.max(Duration::from_secs(1 << (attempts - 1)));
+                    }
+                    let now = Instant::now();
+                    let until = now.checked_add(wait).unwrap_or(now + Duration::from_secs(86_400));
+                    // Publish the observed backoff before awaiting. Cancellation drops the
+                    // in-flight request, while the next caller still respects this cooldown.
+                    state.cooldown = Some((until, failure.status, received_at));
+                    let can_retry = failure.retryable
+                        && attempts < MAX_MUSICBRAINZ_ATTEMPTS
+                        && until.checked_add(Duration::from_secs(1))
+                            .is_some_and(|minimum_finish| minimum_finish <= deadline);
+                    if can_retry {
+                        tokio::time::sleep(wait).await;
+                        continue;
+                    }
+                }
+                return fallback(&state, url, failure.status, received_at, &validate);
             }
-            fallback(&state, url, failure.status, received_at, &validate)
         }
     }
 }
@@ -481,18 +540,23 @@ fn insert_cache(state: &mut HttpState, url: &str, entry: Cached) {
 struct FetchFailure {
     status: SourceStatus,
     retry_after: Option<Duration>,
+    retryable: bool,
 }
 
 impl FetchFailure {
-    fn new(status: SourceStatus) -> Self { Self { status, retry_after: None } }
+    fn new(status: SourceStatus) -> Self {
+        Self { status, retry_after: None, retryable: false }
+    }
 }
 
-async fn fetch(client: &Client, url: &str, now: u64) -> Result<(Value, usize), FetchFailure> {
+async fn fetch(
+    client: &Client, url: &str, provider: Provider, now: u64,
+) -> Result<(Value, usize), FetchFailure> {
     let mut response = client.get(url).header("Accept", "application/json")
         .send().await.map_err(|_| FetchFailure::new(SourceStatus::Unavailable))?;
     let status = response.status();
     if !status.is_success() {
-        let source_status = match status {
+        let mut source_status = match status {
             StatusCode::NOT_FOUND => SourceStatus::NotFound,
             StatusCode::TOO_MANY_REQUESTS => SourceStatus::RateLimited,
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => SourceStatus::Denied,
@@ -500,7 +564,21 @@ async fn fetch(client: &Client, url: &str, now: u64) -> Result<(Value, usize), F
         };
         let retry_after = response.headers().get(reqwest::header::RETRY_AFTER)
             .and_then(|value| value.to_str().ok()).and_then(|value| parse_retry_after(value, now));
-        return Err(FetchFailure { status: source_status, retry_after });
+        let mut retryable = false;
+        if matches!(provider, Provider::MusicBrainz) && status == StatusCode::SERVICE_UNAVAILABLE {
+            // Official API policy uses 503 for request throttling as well as site load:
+            // https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting
+            // Recognize the source's actual bounded JSON error, not every unrelated 503.
+            if let Some(error) = musicbrainz_error(&mut response).await {
+                let throttled = error.contains("exceeding the allowable rate limit");
+                let busy = error == "The MusicBrainz web server is currently busy. Please try again later.";
+                if throttled {
+                    source_status = SourceStatus::RateLimited;
+                }
+                retryable = (throttled || busy) && retry_after.is_some();
+            }
+        }
+        return Err(FetchFailure { status: source_status, retry_after, retryable });
     }
     if response.content_length().is_some_and(|length| length > MAX_BODY_BYTES as u64) {
         return Err(FetchFailure::new(SourceStatus::InvalidResponse));
@@ -516,6 +594,20 @@ async fn fetch(client: &Client, url: &str, now: u64) -> Result<(Value, usize), F
     let value = serde_json::from_slice(&bytes)
         .map_err(|_| FetchFailure::new(SourceStatus::InvalidResponse))?;
     Ok((value, bytes.len()))
+}
+
+async fn musicbrainz_error(response: &mut reqwest::Response) -> Option<String> {
+    if response.content_length().is_some_and(|length| length > MAX_ERROR_BYTES as u64) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_ERROR_BYTES {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice::<Value>(&bytes).ok()?["error"].as_str().map(ToString::to_string)
 }
 
 fn parse_retry_after(value: &str, now: u64) -> Option<Duration> {
@@ -681,6 +773,165 @@ mod tests {
         assert_eq!(stale_audio.observed_at,first.observed_at);
         assert_eq!(hits.load(Ordering::SeqCst),2);
         worker.join().expect("server");
+    }
+
+
+    fn musicbrainz_unavailable(message: &str, retry_after: u64) -> String {
+        let body = json!({ "error": message }).to_string();
+        format!(
+            "HTTP/1.1 503 Service Unavailable\r\nRetry-After: {retry_after}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn musicbrainz_busy_response_recovers_after_the_advertised_delay() {
+        let body = json!({ "id": "known", "name": "Artist", "relations": [] });
+        let (url, hits, worker) = server(vec![
+            musicbrainz_unavailable(
+                "The MusicBrainz web server is currently busy. Please try again later.", 1,
+            ),
+            ok(&body),
+        ]);
+        let state = Mutex::new(HttpState::default());
+        let client = MusicBrainzClient::new().expect("client");
+        let started = Instant::now();
+        let recovered = acquire(&client.client, &state, &url, Provider::MusicBrainz, |_| None).await;
+        assert_eq!(recovered.status, SourceStatus::Complete);
+        assert_eq!(recovered.body, Some(body.clone()));
+        assert!(started.elapsed() >= Duration::from_secs(1));
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert!(state.lock().await.cooldown.is_none());
+        let cached = acquire(&client.client, &state, &url, Provider::MusicBrainz, |_| None).await;
+        assert_eq!(cached.body, Some(body));
+        assert_eq!(cached.observed_at, recovered.observed_at);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        worker.join().expect("server");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn musicbrainz_503_rate_limit_stays_a_failure_for_long_retry_after() {
+        let (url, hits, worker) = server(vec![musicbrainz_unavailable(
+            "Your requests are exceeding the allowable rate limit. Please see http://wiki.musicbrainz.org/XMLWebService for more information.",
+            120,
+        )]);
+        let state = Mutex::new(HttpState::default());
+        let client = MusicBrainzClient::new().expect("client");
+        let limited = acquire(&client.client, &state, &url, Provider::MusicBrainz, |_| None).await;
+        assert_eq!(limited.status, SourceStatus::RateLimited);
+        assert!(limited.body.is_none());
+        assert!(state.lock().await.cache.is_empty());
+        let second = acquire(&client.client, &state, &url, Provider::MusicBrainz, |_| None).await;
+        assert_eq!(second.status, SourceStatus::RateLimited);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert!(state.lock().await.cooldown.expect("cooldown").0
+            > Instant::now() + Duration::from_secs(115));
+        worker.join().expect("server");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn musicbrainz_retries_stop_after_three_attempts_and_keep_the_cooldown() {
+        let response = musicbrainz_unavailable(
+            "Your requests are exceeding the allowable rate limit.", 1,
+        );
+        let (url, hits, worker) = server(vec![response.clone(), response.clone(), response]);
+        let state = Mutex::new(HttpState::default());
+        let client = MusicBrainzClient::new().expect("client");
+        let result = acquire(&client.client, &state, &url, Provider::MusicBrainz, |_| None).await;
+        assert_eq!(result.status, SourceStatus::RateLimited);
+        assert!(result.body.is_none());
+        assert!(state.lock().await.cache.is_empty());
+        let again = acquire(&client.client, &state, &url, Provider::MusicBrainz, |_| None).await;
+        assert_eq!(again.status, SourceStatus::RateLimited);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        worker.join().expect("server");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn musicbrainz_retry_still_validates_the_requested_identity() {
+        let (url, hits, worker) = server(vec![
+            musicbrainz_unavailable(
+                "The MusicBrainz web server is currently busy. Please try again later.", 1,
+            ),
+            ok(&json!({ "id": "different", "name": "Another artist" })),
+        ]);
+        let state = Mutex::new(HttpState::default());
+        let client = MusicBrainzClient::new().expect("client");
+        let result = acquire(&client.client, &state, &url, Provider::MusicBrainz, |body| {
+            (body["id"].as_str() != Some("expected")).then_some(SourceStatus::IdentityMismatch)
+        }).await;
+        assert_eq!(result.status, SourceStatus::IdentityMismatch);
+        assert!(result.body.is_none());
+        assert!(state.lock().await.cache.is_empty());
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        worker.join().expect("server");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn unrelated_503_errors_are_not_retried_or_relabelled_as_throttling() {
+        for (provider, message) in [
+            (Provider::MusicBrainz, "An unrelated service failure"),
+            (Provider::Itunes, "Your requests are exceeding the allowable rate limit."),
+        ] {
+            let (url, hits, worker) = server(vec![musicbrainz_unavailable(message, 1)]);
+            let state = Mutex::new(HttpState::default());
+            let client = MusicBrainzClient::new().expect("client");
+            let result = acquire(&client.client, &state, &url, provider, |_| None).await;
+            assert_eq!(result.status, SourceStatus::Unavailable);
+            assert!(result.body.is_none());
+            assert_eq!(hits.load(Ordering::SeqCst), 1);
+            worker.join().expect("server");
+        }
+    }
+
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn musicbrainz_queue_wait_is_inside_the_acquisition_deadline() {
+        let state = Mutex::new(HttpState::default());
+        let held = state.lock().await;
+        let client = MusicBrainzClient::new().expect("client");
+        let started = Instant::now();
+        let result = acquire_until(
+            &client.client, &state, "http://127.0.0.1:9/", Provider::MusicBrainz,
+            started + Duration::from_millis(50), |_| None,
+        ).await;
+        assert_eq!(result.status, SourceStatus::RateLimited);
+        assert!(result.body.is_none());
+        assert!(started.elapsed() >= Duration::from_millis(50));
+        drop(held);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn musicbrainz_never_retries_early_to_fit_the_remaining_deadline() {
+        let (url, hits, worker) = server(vec![musicbrainz_unavailable(
+            "Your requests are exceeding the allowable rate limit.", 1,
+        )]);
+        let state = Mutex::new(HttpState::default());
+        let client = MusicBrainzClient::new().expect("client");
+        let result = acquire_until(
+            &client.client, &state, &url, Provider::MusicBrainz,
+            Instant::now() + Duration::from_millis(500), |_| None,
+        ).await;
+        assert_eq!(result.status, SourceStatus::RateLimited);
+        assert!(result.body.is_none());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert!(state.lock().await.cooldown.expect("retained cooldown").0 > Instant::now());
+        worker.join().expect("server");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn musicbrainz_rate_gate_does_not_start_a_request_past_its_deadline() {
+        let state = Mutex::new(HttpState {
+            next_request: Some(Instant::now() + Duration::from_secs(1)),
+            ..HttpState::default()
+        });
+        let client = MusicBrainzClient::new().expect("client");
+        let result = acquire_until(
+            &client.client, &state, "http://127.0.0.1:9/", Provider::MusicBrainz,
+            Instant::now() + Duration::from_millis(50), |_| None,
+        ).await;
+        assert_eq!(result.status, SourceStatus::RateLimited);
+        assert!(result.body.is_none());
     }
 
     #[test]
