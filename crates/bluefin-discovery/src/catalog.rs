@@ -3,11 +3,13 @@
 pub mod metadata;
 mod seerr;
 mod settings;
+mod upstream;
+use upstream::CatalogClient;
 use bluefin_contract::public_catalog::{CatalogFailure, CatalogPage, CatalogRecord};
 
 use crate::{Error, Result};
 use bluefin_catalog::{
-    CatalogClient, CatalogIdentity, CountryCode, Coverage, CoverageScope, LookupRequest, MediaKind,
+    CatalogIdentity, CountryCode, Coverage, CoverageScope, LookupRequest, MediaKind,
     OfferResponse, RegistryResponse, SourceObservation, SourceStatus, WatchPageClient,
     music_http::MusicBrainzClient,
 };

@@ -25,6 +25,15 @@ development. This guard does not establish installed platform acceptance. Review
 source and final packaged resources as well. A marker scan cannot prove that
 arbitrary code never makes a forbidden network call.
 
-Keep provider adapters and web administration bundles outside these allowlisted
-paths. Shared wire contracts must contain only generic Bluefin types, with no
-provider-specific configuration, credentials, account mapping or request logic.
+Keep credentialed provider adapters and web administration bundles outside these
+allowlisted paths. The public catalog's optional HTTP clients acquire keyless
+metadata and watch pages. Private provider configuration, credentials and API
+request adapters live in the server-owned discovery crate. Shared wire contracts
+contain only generic Bluefin types.
+
+The source scan intentionally includes every file beneath the registered client
+roots, including files behind disabled features. Moving server code behind a
+cfg condition does not exempt it. Cargo's all-features graph independently
+rejects an optional feature that pulls a server crate into the native dependency
+closure, even when that dependency is renamed. Gate unit fixtures use the same
+bounded CARGO_TARGET_DIR required for the check itself.

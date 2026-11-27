@@ -1,6 +1,6 @@
 //! Public watch-page acquisition for standalone clients and hosted catalog services.
 //! No private server address, service credential or library pairing participates.
-use crate::{http::observed_at, tmdb_links, video, *};
+use crate::{tmdb_links, video, *};
 use alloc::{
     format,
     string::{String, ToString},
@@ -12,9 +12,16 @@ use reqwest::{Client, StatusCode, header::RETRY_AFTER};
 use std::{
     collections::BTreeMap,
     sync::OnceLock,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{Mutex, OnceCell, Semaphore};
+
+fn observed_at() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|time| time.as_secs())
+        .unwrap_or(0)
+}
 
 const SOURCE: &str = "tmdb-watch-page";
 const MAX_HTML_BYTES: usize = 2_500_000;

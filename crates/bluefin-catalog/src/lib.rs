@@ -1,6 +1,7 @@
 //! Portable catalog identities and source-backed regional access offers.
 //!
-//! Default features require only core and alloc. Credentialed HTTP is an optional host feature.
+//! Default features require only core and alloc. Optional HTTP clients read public catalogs.
+//! Credentialed upstream adapters belong to the server-owned discovery crate.
 //! Empty offers must always be interpreted with the source status and coverage.
 
 #![no_std]
@@ -17,11 +18,6 @@ pub mod musicbrainz;
 #[cfg(feature = "http")]
 pub mod music_http;
 pub use model::*;
-
-#[cfg(feature = "http")]
-pub mod http;
-#[cfg(feature = "http")]
-pub use http::{CatalogClient, ClientError, Credentials, MovieOfTheNightCredential, TmdbCredential};
 
 #[cfg(feature = "http")]
 pub mod watch_http;

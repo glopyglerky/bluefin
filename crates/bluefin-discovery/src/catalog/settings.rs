@@ -1,6 +1,6 @@
 //! Private hosted adapter configuration; these values never enter catalog responses.
 use crate::{Error, Result};
-use bluefin_catalog::{Credentials, MovieOfTheNightCredential, TmdbCredential};
+use super::upstream::{Credentials, MovieOfTheNightCredential, TmdbCredential};
 use serde::Deserialize;
 use std::{fs, path::Path};
 use url::{Host, Url};

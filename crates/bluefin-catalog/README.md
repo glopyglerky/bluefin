@@ -1,6 +1,6 @@
 # Bluefin catalog access
 
-This crate shares typed catalog identities, country-aware access evidence and source projections across Bluefin hosts and clients. Its default build uses Rust core and alloc. The optional http feature contains credential-owning native HTTP adapters; the portable model and projections do not depend on a server framework or runtime.
+This crate shares typed catalog identities, country-aware access evidence and source projections across Bluefin hosts and clients. Its default build uses Rust core and alloc. The optional http feature contains keyless public HTTP clients. Credentialed provider adapters live in the server-owned bluefin-discovery crate; the portable model and projections do not depend on a server framework or runtime.
 
 ## Request and response contract
 
@@ -44,21 +44,26 @@ NoOffers applies only to the named source and scope. Neither an empty list nor a
 
 A reported offer may have no usable destination. Render its provider availability without a Watch or Play action. An exact provider title/player link can be presented as an outbound action; an aggregate catalog page, service homepage or search page cannot substitute for it.
 
-## Hosted adapters
+## Public HTTP clients
 
 With http enabled:
 
-    let client = bluefin_catalog::CatalogClient::new(credentials)?;
+    let client = bluefin_catalog::WatchPageClient::new()?;
     let offers = client.lookup(&request).await;
-    let registry = client.registry(request.country.as_ref()).await;
+    let countries = client.countries(&request).await;
 
-Credentials supports an optional TMDB API key or bearer token, and an optional Movie of the Night direct or RapidAPI key. Callers supply their own authorized configuration. The credentials are not serializable, their Debug representation is redacted, and no credential value appears in an offer response. No embedded or borrowed provider keys are included.
-
-The direct clients use canonical upstream origins, sensitive authentication headers, bounded response bodies and timeouts. They do not follow redirects or use an ambient proxy. Transport failures become structured source statuses without returning raw URLs or upstream bodies. The v4 adapter requests show-level granularity for movie/series lookups, avoiding unused season/episode payloads.
+    let music = bluefin_catalog::music_http::MusicBrainzClient::new()?;
+    let music_offers = music.lookup(&music_request).await;
 
 Standalone native clients and hosts can both use WatchPageClient::new(), then async lookup(&request) for an explicitly selected country or countries(&request) for the public source's current country picker. The latter parses the named literal JSON dataset in the source HTML; it never executes JavaScript or generates country codes. Without a selected country, lookup returns unknown partial coverage and makes no geographically defaulted availability claim. The client shares a small in-process page cache, single-flight requests, source request spacing and Retry-After cooldown across instances. It needs no paired server, private address or API key. Browser WebAssembly can use the portable projectors while its host supplies acquisition.
 
-The hosted MusicBrainz client owns its public-service throttling, bounded response cache and exact storefront enrichment. The application owns aggregate caching and can compose a configured read-only Seerr adapter with public page projections. Public clients can consume the same serialized response before library pairing; credentialed network access stays on the host.
+The public MusicBrainz client owns its service throttling, bounded response cache and exact storefront enrichment. Public clients consume the shared response before library pairing; the application owns aggregate caching.
+
+## Hosted composition
+
+The bluefin-discovery catalog service owns its optional TMDB API key or bearer token and Movie of the Night direct or RapidAPI key. Its private adapter types and protected configuration are outside every native client source root and dependency graph. They are not exported by this crate. A configured read-only Seerr adapter can compose with the same public page projections and response model.
+
+The credentialed clients retain canonical upstream origins, sensitive authentication headers, bounded response bodies and timeouts, with no redirects or ambient proxy. Credential Debug output is redacted and credential values never enter offer responses. Transport failures become structured source statuses without raw URLs or upstream bodies. The v4 adapter requests show-level granularity for movie/series lookups, avoiding unused season/episode payloads.
 
 The initial direct video adapter supports movie and series access. Season and episode identities are represented by the shared model but return UnsupportedIdentity until an exact episode/season adapter is supplied. Sports and person identities likewise require their own source adapter; they are not relabeled as films or empty video catalogs.
 
@@ -78,6 +83,7 @@ Source attribution metadata travels with responses so each client can preserve i
 Run these commands through the repository's admitted build/test lane:
 
     cargo test -p bluefin-catalog --features http
+    cargo test -p bluefin-discovery --lib catalog::upstream::tests
     cargo check -p bluefin-catalog --no-default-features --target wasm32-unknown-unknown
 
-Boundary tests cover country isolation and global requests, exact identity mismatch, unknown providers/access modes, malformed sources, missing credentials, unsafe destinations, price and quality retention, expiration and stable evidence identity. Public-page fixtures test observed links as well as denied, malformed and wrong-country responses. Live source acceptance is separate from fixture tests and must record the acquired source and observed region.
+Shared tests cover country isolation and global requests, exact identity mismatch, unknown providers/access modes, malformed sources, unsafe destinations, price and quality retention, expiration and stable evidence identity. Server-owned adapter tests cover credential redaction and missing credentials. Public-page fixtures test observed links as well as denied, malformed and wrong-country responses. Live source acceptance is separate from fixture tests and must record the acquired source and observed region.

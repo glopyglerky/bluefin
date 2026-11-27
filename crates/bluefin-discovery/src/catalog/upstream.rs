@@ -1,7 +1,6 @@
 //! Credential-owning adapters for the documented upstream HTTP APIs.
-//! Callers configure their own credentials. The portable/default build excludes this module.
-use crate::{video, *};
-use alloc::{format, string::String, vec, vec::Vec};
+//! Callers configure their own credentials. Only the server-owned catalog service includes this module.
+use bluefin_catalog::{video, *};
 use core::fmt;
 use reqwest::{
     Client, RequestBuilder, StatusCode,
@@ -80,7 +79,7 @@ struct MotnAuth {
     key: HeaderValue,
 }
 
-/// Reusable native HTTP client. Provider credentials never enter the shared response model.
+/// Reusable hosted HTTP client. Provider credentials never enter the shared response model.
 #[derive(Clone)]
 pub struct CatalogClient {
     client: Client,

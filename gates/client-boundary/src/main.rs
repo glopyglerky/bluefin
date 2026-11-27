@@ -299,6 +299,112 @@ mod tests {
         }
     }
 
+    struct SourceFixture(std::path::PathBuf);
+
+    impl SourceFixture {
+        fn new(files: &[(&str, &str)]) -> Self {
+            static NEXT: std::sync::atomic::AtomicUsize =
+                std::sync::atomic::AtomicUsize::new(0);
+            let build = std::path::PathBuf::from(
+                env::var_os("CARGO_TARGET_DIR")
+                    .expect("CARGO_TARGET_DIR must name bounded build storage"),
+            );
+            assert!(build.is_absolute() && build.is_dir());
+            let path = build.join(format!(
+                "client-boundary-source-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            fs::create_dir(&path).unwrap();
+            let fixture = Self(path);
+            for (name, text) in files {
+                fs::write(fixture.0.join(name), text).unwrap();
+            }
+            fixture
+        }
+    }
+
+    impl Drop for SourceFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn public_catalog_sources_pass_and_hosted_adapter_stays_outside_native_roots() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        assert!(check_sources(&repo.join("crates/bluefin-catalog/src")).unwrap() > 0);
+        let error = check_sources(
+            &repo.join("crates/bluefin-discovery/src/catalog/upstream.rs"),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("x-api-key"), "{error}");
+    }
+
+    #[test]
+    fn conditional_and_unconditional_native_credential_modules_are_rejected() {
+        for declaration in [
+            "pub mod credentialed;",
+            "#[cfg(feature = \"hosted\")]\npub mod credentialed;",
+        ] {
+            let fixture = SourceFixture::new(&[
+                ("lib.rs", declaration),
+                ("credentialed.rs", "pub const HEADER: &str = \"X-Api-Key\";"),
+            ]);
+            let error = check_sources(&fixture.0).unwrap_err();
+            assert!(error.to_string().contains("x-api-key"), "{error}");
+        }
+        let public = SourceFixture::new(&[
+            ("lib.rs", "#[cfg(feature = \"http\")]\npub mod public;"),
+            ("public.rs", "pub const ORIGIN: &str = \"https://musicbrainz.org\";"),
+        ]);
+        assert_eq!(check_sources(&public.0).unwrap(), 2);
+    }
+
+    #[test]
+    fn optional_feature_cannot_reintroduce_a_renamed_hosted_dependency() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        let mut graph = json!({
+            "resolve": {"nodes": [
+                {"id": "client", "features": [], "deps": [
+                    {"name": "bluefin_catalog", "pkg": "catalog",
+                     "dep_kinds": [{"kind": null, "target": null}]}
+                ]},
+                {"id": "catalog", "features": ["http"], "deps": []}
+            ]},
+            "packages": [
+                {"id": "client", "name": "bluefin-apple-core", "source": null,
+                 "manifest_path": repo.join("apps/bluefin-apple/rust/Cargo.toml")},
+                {"id": "catalog", "name": "bluefin-catalog", "source": null,
+                 "manifest_path": repo.join("crates/bluefin-catalog/Cargo.toml")}
+            ]
+        });
+        assert_eq!(check_packages(repo, &graph).unwrap(), 2);
+        graph["resolve"]["nodes"][1]["features"] = json!(["http", "hosted"]);
+        graph["resolve"]["nodes"][1]["deps"] = json!([{
+            "name": "innocent_alias", "pkg": "hosted",
+            "dep_kinds": [{"kind": null, "target": null}]
+        }]);
+        graph["resolve"]["nodes"].as_array_mut().unwrap().push(json!({
+            "id": "hosted", "features": [], "deps": []
+        }));
+        graph["packages"].as_array_mut().unwrap().push(json!({
+            "id": "hosted", "name": "innocent-alias", "source": null,
+            "manifest_path": repo.join("crates/bluefin-discovery/Cargo.toml")
+        }));
+        let error = check_packages(repo, &graph).unwrap_err();
+        assert!(
+            error.to_string().contains("Unapproved local dependency"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn registry_connector_and_unresolved_graph_are_rejected() {
         let graph = json!({"resolve":{"nodes":[]}, "packages":[{
