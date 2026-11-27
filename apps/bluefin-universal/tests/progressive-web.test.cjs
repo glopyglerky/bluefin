@@ -865,6 +865,10 @@ test('typed regional offers use real countries, dynamic services, evidence and e
  await t.ui.openSearch();await t.ui.startSearch('Film Fixture',{scope:'movies'});
  await findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
  assert.equal(t.ui.state.session,null);
+ assert(!t.requests.some(row=>new URL(row.url).pathname==='/Bluefin/Catalog/Offers'));
+ let country=findElement(t.root,e=>e.tagName==='SELECT'&&e.id==='search-offer-country');
+ assert.equal(country.value,'choose');
+ country.value='US';await country.onchange();
  assert(findElement(t.root,e=>e.href==='https://www.netflix.com/watch/12345678'));
  assert(!findElement(t.root,e=>e.href==='https://www.netflix.com/title/12345678'));
  assert(findElement(t.root,e=>e.href==='https://independent.example/title/597'));
@@ -878,7 +882,7 @@ test('typed regional offers use real countries, dynamic services, evidence and e
  assert(t.root.textContent.includes('Coverage is limited'));
  assert(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='JustWatch'));
  assert(t.root.textContent.includes('Offers with a different title or country were excluded.'));
- let country=findElement(t.root,e=>e.tagName==='SELECT'&&e.id==='search-offer-country');
+ country=findElement(t.root,e=>e.tagName==='SELECT'&&e.id==='search-offer-country');
  assert.deepEqual(country.children.map(option=>option.value).sort(),['','GB','US']);
  const services=findElement(t.root,e=>e.tagName==='SELECT'&&e.id==='search-offer-service');
  assert(services.children.some(option=>option.textContent==='New Registry Service'));
@@ -905,7 +909,8 @@ test('failed regional sources do not claim there are no offers',async()=>{
  const t=setup({apiResponse:url=>{
   if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
   if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return jsonReply(movie);
-  if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+  if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,
+   countries:[{code:'US',name:'United States',services:[]}],sources:[]});
   if(url.pathname==='/Bluefin/Catalog/Offers')return jsonReply({schemaVersion:1,
    identity:{kind:'movie',ids:[{source:'tmdb',id:'movie/597'}]},country:'US',offers:[],
    sources:[{source:'tmdb-watch-page',status:'unavailable',observedAt:1700000000,scope:'regionalAvailability',
@@ -913,6 +918,8 @@ test('failed regional sources do not claim there are no offers',async()=>{
  }});
  await t.ui.openSearch();await t.ui.startSearch('Film Fixture',{scope:'movies'});
  await findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ const country=findElement(t.root,e=>e.tagName==='SELECT'&&e.id==='search-offer-country');
+ country.value='US';await country.onchange();
  assert(t.root.textContent.includes('Availability could not be checked.'));
  assert(t.root.textContent.includes('This source is temporarily unavailable.'));
  assert(!t.root.textContent.includes('No offers were returned'));
@@ -1957,7 +1964,9 @@ test('exact offers appear before slow country metadata, including an iTunes Appl
  const t=setup({apiResponse:url=>{
   if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
   if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return jsonReply(movie);
-  if(url.pathname==='/Bluefin/Catalog/Providers')return new Promise(resolve=>pending.push(resolve));
+  if(url.pathname==='/Bluefin/Catalog/Providers')return url.searchParams.has('country')?
+    new Promise(resolve=>pending.push(resolve)):jsonReply({schemaVersion:1,
+     countries:[{code:'US',name:'United States',services:[]}],sources:[]});
   if(url.pathname==='/Bluefin/Catalog/Offers')return jsonReply({schemaVersion:1,identity,country:'US',offers:[{
    id:'itunes-title',identity,country:'US',service:{source:'tmdb',id:'2',name:'iTunes'},
    accessType:'buy',destinations:[{kind:'title',url:destination}],
@@ -1965,12 +1974,15 @@ test('exact offers appear before slow country metadata, including an iTunes Appl
    sources:[{source:'tmdb-watch-page',status:'partial',scope:'regionalAvailability',coverage:'partial',attributions:[]}]});
  }});
  await t.ui.openSearch();await t.ui.startSearch('Fast Offers Fixture',{scope:'movies'});
- const opened=findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ await findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ assert(!t.requests.some(row=>new URL(row.url).pathname==='/Bluefin/Catalog/Offers'));
+ const country=findElement(t.root,e=>e.tagName==='SELECT'&&e.id==='search-offer-country');
+ country.value='US';const changed=country.onchange();
  await until(()=>!!findElement(t.root,e=>e.href===destination));
- assert.equal(pending.length,2);
+ assert.equal(pending.length,1);
  assert(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Buy on iTunes'));
  for(const finish of pending)finish(jsonReply({schemaVersion:1,countries:[{code:'US',name:'United States',services:[]}],sources:[]}));
- await opened;
+ await changed;
 });
 
 test('library alternate sort and watch filters reach every server range',async()=>{
@@ -2269,6 +2281,8 @@ test('YouTube offer action keeps keyboard focus inside the dialog and returns to
  const players=fakeYouTube(t);
  await t.ui.openSearch();await t.ui.startSearch('Video Fixture',{scope:'movies'});
  await findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ const country=findElement(t.root,e=>e.tagName==='SELECT'&&e.id==='search-offer-country');
+ country.value='US';await country.onchange();
  const key='youtube-play|youtube-fixture',start=findElement(t.root,e=>e.dataset.focusKey===key);
  assert(start);start.focus();await start.listeners.click();
  try{
