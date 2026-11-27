@@ -553,7 +553,9 @@ fn core_hls_over_real_https_and_pinned_iroh() {
         .enable_all()
         .build()
         .unwrap();
-    let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    // This fixture owns only numeric loopback. Contained builders need not provide
+    // host resolver files; the IP SAN still requires real TLS identity verification.
+    let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
     let key =
         tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
     // Select the fixture's declared ring backend explicitly; the combined core
@@ -568,10 +570,7 @@ fn core_hls_over_real_https_and_pinned_iroh() {
         .unwrap();
     let accept = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
     let listener = runtime.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
-    let origin = format!(
-        "https://localhost:{}",
-        listener.local_addr().unwrap().port()
-    );
+    let origin = format!("https://{}", listener.local_addr().unwrap());
     let fixture_origin = origin.clone();
     let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let active_fixture = active.clone();
@@ -646,14 +645,57 @@ fn core_hls_over_real_https_and_pinned_iroh() {
     let p2 = plan_playback(&api, &info).unwrap();
     assert!(plan_playback(&api, &info).is_err());
     stop(p2["proxyId"].as_str().unwrap()).unwrap();
+    let response_diagnostic = |response: &str| {
+        let (headers, body) = response.split_once("\r\n\r\n").unwrap_or((response, ""));
+        let body_prefix = body
+            .lines()
+            .take(8)
+            .map(|line| {
+                if line.contains("://") {
+                    "[media URL redacted]".to_owned()
+                } else {
+                    line.chars().take(160).collect::<String>()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!(
+            "status={:?}, received_bytes={}, body_prefix={body_prefix:?}",
+            headers.lines().next().unwrap_or("<missing>"),
+            response.len()
+        )
+    };
     let master = fetch(p["url"].as_str().unwrap(), "GET", "");
-    let child = master.lines().find(|l| l.starts_with("http://")).unwrap();
+    assert!(
+        master.starts_with("HTTP/1.1 200 "),
+        "HTTPS/Iroh master request failed: {}",
+        response_diagnostic(&master)
+    );
+    let child = master
+        .lines()
+        .find(|line| line.starts_with("http://"))
+        .unwrap_or_else(|| {
+            panic!(
+                "HTTPS/Iroh master contained no child route: {}",
+                response_diagnostic(&master)
+            )
+        });
     let nested = fetch(child, "GET", "");
+    assert!(
+        nested.starts_with("HTTP/1.1 200 "),
+        "HTTPS/Iroh child request failed: {}",
+        response_diagnostic(&nested)
+    );
     let routes = nested
         .lines()
         .filter(|l| l.starts_with("http://"))
         .collect::<Vec<_>>();
-    assert_eq!(routes.len(), 4);
+    assert_eq!(
+        routes.len(),
+        4,
+        "HTTPS/Iroh child routes were incomplete: {}",
+        response_diagnostic(&nested)
+    );
     for route in &routes[..3] {
         assert!(fetch(route, "GET", "").ends_with("0123456789"));
     }
