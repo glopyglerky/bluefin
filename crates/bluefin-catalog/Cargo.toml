@@ -4,11 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Portable catalog identities and regional offers with optional public HTTP clients"
+description = "Portable catalog identity and regional access offers with optional hosted adapters"
 
 [features]
 default = []
-# Public, keyless metadata and watch-page acquisition only.
 http = ["dep:reqwest", "dep:tokio", "serde/std", "serde_json/std", "url/std"]
 
 [dependencies]
