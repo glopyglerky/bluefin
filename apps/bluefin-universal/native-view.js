@@ -729,12 +729,12 @@ async function loadSearch(route,get,current,signal){
  }
  await Promise.all(lookups);
 }
-async function startSearch(query,filters={},record=false){
- if(!state.session&&state.local){
+async function startSearch(query,filters={},record=false,publicCatalog=state.route.kind==='search'&&state.route.publicCatalog===true){
+ if(!state.session&&state.local&&!publicCatalog){
   state.localQuery=String(query).trim();state.route={kind:'local_search',title:'Search'};state.back=[];
   await loadRoute();render();return;
  }
- const previous=state.route,route={kind:'search',title:'Search',query:String(query).trim().slice(0,256),
+ const previous=state.route,route={kind:'search',title:'Search',publicCatalog,query:String(query).trim().slice(0,256),
   filters:cleanSearchFilters(filters),refine:previous.kind==='search'&&previous.refine,liveAfter:new Date().toISOString()};
  state.query=route.query;state.route=route;state.error='';
  const search=loadRoute();render();
@@ -750,7 +750,8 @@ async function openSearch(){
  }
  if(!state.session&&!state.local)state.phase='public-search';
  state.back.push({...state.route});
- const pending=startSearch(state.query,{scope:'all'});
+ const localOnly=!state.session&&state.local;
+ const pending=startSearch(localOnly?'':state.query,{scope:'all'},false,localOnly);
  document.getElementById('bluefin-search')?.focus?.();
  await pending;
 }

@@ -377,6 +377,26 @@ test('temporary local Files play and search without any account, storage, worker
  await t.ui.signOut();assert.equal(t.video.src,'');assert.equal(t.ui.state.local,false);assert.equal(t.ui.localItems().length,0);
  assert.equal(t.requests.length,0);
 });
+test('local Files can explicitly open public search without sending their local query',async()=>{
+ const t=setup({apiResponse:url=>url.pathname==='/Bluefin/Catalog/Search'?jsonReply({results:[]}):undefined});
+ t.ui.openLocalMusic();
+ await t.ui.addLocalFiles([new File([Buffer.from('ID3local fixture')],'private-original.mp3')]);
+ await t.ui.startSearch('private-original',{scope:'music'});
+ assert.equal(t.ui.state.route.kind,'local_search');
+ assert.equal(t.requests.length,0);
+ t.ui.state.query='private-original';
+ await t.ui.openSearch();
+ assert.equal(t.ui.state.route.kind,'search');
+ assert.equal(t.ui.state.query,'');
+ assert.equal(t.requests.length,0);
+ await t.ui.startSearch('public catalog fixture',{scope:'music'});
+ assert(t.requests.some(entry=>{
+  const url=new URL(entry.url);
+  return url.pathname==='/Bluefin/Catalog/Search'&&url.searchParams.get('query')==='public catalog fixture';
+ }));
+ assert(!t.requests.some(entry=>entry.url.includes('private-original')));
+ await t.ui.signOut();
+});
 test('replacing remote playback with a local File retires its remote lease before local playback',async()=>{
  const t=setup();await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
  await t.ui.play(t.item);const before=t.requests.length;
