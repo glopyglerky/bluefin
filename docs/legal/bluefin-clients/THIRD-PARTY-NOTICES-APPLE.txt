@@ -1,3 +1,11 @@
+Bluefin ARM64 iOS simulator notice supplement — 2026-11-27
+
+The aarch64-apple-ios-sim target now selects 303 conservative normal-dependency candidates from its own passed Cargo metadata receipt. This exact package/version set matches the current iOS device index. Its original text resources and references are included in the following unchanged collection; the target index selects the applicable records.
+The original Rust 1.99.1 standard-library HTML applies to this simulator target. Other historical simulator selections are unchanged. This metadata evidence does not claim final binary membership, a simulator build or a test pass.
+Source and graph-input equivalence are recorded in third-party/ios-simulator-runtime-20261127.json.
+
+===== Earlier notice collection (retained unchanged) =====
+
 Bluefin native catalog notice supplement — 2026-11-27
 
 This supplement updates the iOS and tvOS device selections. The matching indexes/*.json files select the current conservative normal-dependency candidates and exact original text resources.

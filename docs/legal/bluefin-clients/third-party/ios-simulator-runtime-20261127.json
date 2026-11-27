@@ -1,0 +1,1520 @@
+{
+  "schema": 1,
+  "target": "aarch64-apple-ios-sim",
+  "metadata_source": {
+    "repository": "glopyglerky/bluefin",
+    "commit": "657d403cad535c6947a7eae99cf7bd437b5f4452",
+    "tree": "d090c7c48707b40b11bf7ac909a7628d2d8de2f9"
+  },
+  "notice_integration_base": {
+    "commit": "c11e2a6153c942d181e2832379c2a1a498366a60",
+    "tree": "bbeb2ddc936fb638b26aa6065f2894065cfb07a5"
+  },
+  "metadata_receipt_sha256": "89969793fb4e8a7745395222a12160e666e32dfbc8eb43f7a5b728b046147456",
+  "metadata_manifest_sha256": "f76b07fde4a519fbdc619b51d2fcb96caf5afdfb366f73d1e90e513e6adcfa90",
+  "metadata_stdout_sha256": "0de79d42cd7136f40034e8a625c6f8adc4130b3ae773d97549ee217d5c99b4d7",
+  "metadata_sha256": "82e5ea6df670ddbd76cd1a587d876eb0126d0ec57cacb2d0651732e553516efc",
+  "metadata_bytes": 1754967,
+  "toolchain_manifest_sha256": "21ae64a71d08df914e6fd341f965988f46d8c7fb361dd2c5228a6cbda1043409",
+  "vendor_manifest_sha256": "ec85e9980cb8b45a2c95251337305ee6a4296177ad86f5c4028b3f445177ed09",
+  "graph_input_equivalence": {
+    "equal": true,
+    "files": {
+      "Cargo.lock": {
+        "mode": "100644",
+        "sha256": "70e01eae247bd332c0c01c336375081d81ed4f2e614797802073fd23638b6692"
+      },
+      "Cargo.toml": {
+        "mode": "100644",
+        "sha256": "b8249af0342e874e0752e02fb142322b39178920b4416ab935f24532d9caec7b"
+      },
+      "apps/bluefin-android/rust/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "dbb4632c4975d29d5ce473e80203c80aa2dbe1eba22d551a7e0a394a9f4c67b3"
+      },
+      "apps/bluefin-android/rust/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "1830e90dd40cc4e10ea4bd8fdf8fe0b9079e88a8b1d755d07abad6d58a4f6d63"
+      },
+      "apps/bluefin-apple/iroh-modern/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "e65b719fa06b2bab6b0de1e66b0ea2713d63ed54d095d5348d6c609629fd6619"
+      },
+      "apps/bluefin-apple/iroh-modern/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "98da982f7313bbaca0c26e46d13ced359ee586460b3a0b8afbc2f32d2c7c6215"
+      },
+      "apps/bluefin-apple/iroh-modern/qa/compaction-retention/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "80d78eb7f7f3f62926e9a934a68c9bc4f08115d60cb3590f86cd7eb5494186a6"
+      },
+      "apps/bluefin-apple/iroh-modern/qa/compaction-retention/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "573950de1b867a1e201e50e51a5b049c9976ff221c0d26ec36c72966c0d25626"
+      },
+      "apps/bluefin-apple/iroh-modern/vendor/netdev-0.46.3/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "22b5c895195ebac6d45a1cc1fca23961155668e2d9096a8dad7a469000ab41f5"
+      },
+      "apps/bluefin-apple/iroh-modern/vendor/netwatch-0.19.3/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "40c74abda613af27391d542d8b9deaf242c058a34fdc44c0a35f0b6c02d9b44d"
+      },
+      "apps/bluefin-apple/iroh-modern/vendor/netwatch-0.19.3/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "e14f5a27a332fbcee0dc7860768e67445bab3b4f2a9eec78586159289c1f497e"
+      },
+      "apps/bluefin-apple/iroh-modern/vendor/noq-proto-1.4.0/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "169dd0dcebed428d9e1ef9e4cda533c13db4b2aa1ad68fc0d5934f89fb3af609"
+      },
+      "apps/bluefin-apple/iroh-modern/vendor/noq-proto-1.4.0/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "db336f696489dda6431e314aeffa81aa2ac5f9ec52b1271ad10ec48253f0a5ac"
+      },
+      "apps/bluefin-apple/qa/native-connected/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "90dbb224668f55063987853a68467b0c3563e023b32c8cce77f14dbc6c2e7045"
+      },
+      "apps/bluefin-apple/qa/native-connected/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "6218b01ef5c44cf738172ca3dc2f850f5bc1c894f3ad27bc8985da290d651ec6"
+      },
+      "apps/bluefin-apple/rust/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "e6891abb8ccf10e9e70644a37295452d52dca75f1263922199f34408f7bfcbc7"
+      },
+      "apps/bluefin-apple/rust/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "42329a5ac53fcb1e320e27eeb96c813efd27ef44a52e7c1f6f0b98ae9222e648"
+      },
+      "apps/bluefin-universal/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "240cfc9bf8b3a5670873e08fba53ad19e468e2262b7475504e50e0c1245db46d"
+      },
+      "apps/bluefin-universal/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "babb6340e45f7cfbbabe02c6ab9f7e03c326c49df505bc4d1a939d024188b63c"
+      },
+      "apps/ferrofin-server/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "6a38c50352c4b36038fb1c3aaf9a1e908e670e56ab7fcffb42e74732c4d5ce0e"
+      },
+      "crates/bluefin-catalog/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "6990bf412ab7c3731afbba382d94f99d324d1447ef52d0aa0b3704540bcd3d9e"
+      },
+      "crates/bluefin-contract/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "96bd8af78e4569607a1994957e9923ffdc483ae350e9b750c7a83b8598d4d41e"
+      },
+      "crates/bluefin-discovery/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "7a63c78e0ffab8bf245489694c9d7796e706e701c4a79209d900775cc80110e6"
+      },
+      "crates/bluefin-iroh-server/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "b7b49431573427637cfaa461b579bb5a47ffe898053f88a5656a785e7f45ebc0"
+      },
+      "crates/bluefin-karaoke-engine/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "d31d41d1016c3e1b5221f20d7e3c35fb18f5bda8e63fb0078678d8636a0b9d53"
+      },
+      "crates/bluefin-karaoke-engine/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "10efe3d56ed9bc24d97a70ae1bee0f819872215fea5c8cc54d9b28f99dae2484"
+      },
+      "crates/bluefin-karaoke/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "8c2626eb77c2abd5229909c27041086ab762e126633372b07caef660e034ed9d"
+      },
+      "crates/bluefin-sync-play/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "4e937d7dae88a1d3e667c4e427a0d185e5725333cebb4b8dabaf68345732563a"
+      },
+      "crates/bluefin-tv-playback/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "652e86702fd895ddd1abafe33fe2311b4f81ef178a65c8d8168de7b5b087544a"
+      },
+      "crates/ferrofin-api/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "d9ca727ecd10b16e3e10665dd8e2d13b9c178d8039397194504c4a918cbbebe4"
+      },
+      "crates/ferrofin-chromaprint/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "296d3a15aec28edde9119bc226ca7747b5faada696ae0ba0c9456c901d7599e5"
+      },
+      "crates/ferrofin-common/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "5c185c289b65c7bc4b0cc08a8f57926610ad0d8776668f7a1c76c8e0fae2683b"
+      },
+      "crates/ferrofin-core/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "996f5f91dfeea2ec3281fd2e1ec8c551b48bfaa7b855a364ac0f56ddf0cfc11d"
+      },
+      "crates/ferrofin-db/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "3b7aad46c9d845e33b8b50cbf693044c08a87837466152bea5771cc3d6399bef"
+      },
+      "crates/ferrofin-drawing/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "2aeac292ec7900ec634f389f0aebbd00f188bfc4eb6cded6afa05f1a03006d7a"
+      },
+      "crates/ferrofin-extensions/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "4346fc9ea9cc21f428f462de5a1e99a851bf70ea5408744d7933e379ae91eaf9"
+      },
+      "crates/ferrofin-health/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "ad78f349e997870abb3f560db418cac9a6873caddae04d406972c3e2c5152b10"
+      },
+      "crates/ferrofin-hls/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "4979d1974bea809e6a1d42c49d9d1b324e7f76828cc0592191936a394e0197cd"
+      },
+      "crates/ferrofin-keyframes/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "220c4634344c958e64d97208aec8f4b6dc3c17fea8c69fabf29971a1ea205de2"
+      },
+      "crates/ferrofin-livetv/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "cb880983b618b1933bfa49667f14102e4de67e20cfe1d458fb932ca068939824"
+      },
+      "crates/ferrofin-mediaencoding/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "ea0f45f79f6a739d839e0b95a212f634b61ef0c9a1c42d0076d2170802a6a6f3"
+      },
+      "crates/ferrofin-metrics/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "0837f4b323c1b0f651a5c2999e4c9e1fb3fa52e1f7393f839f597739e040c120"
+      },
+      "crates/ferrofin-model/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "8cce6cbe3c7691a730cfe425f3d8f511054013a0d197eaaa9f7ad60503acbcb8"
+      },
+      "crates/ferrofin-naming/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "d42449b1aeac095b1e91af32c85670d49660472e85fa988ed023e8ac1fb23739"
+      },
+      "crates/ferrofin-networking/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "cfed79b999eb6ff54461d50d2ac2c0f6672adace42b5907a1eda7f800d1e51f3"
+      },
+      "crates/ferrofin-providers/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "51e0451861cb5065a58b3bbe0427ebf46a12d83f6761e8be1252ae631f997314"
+      },
+      "crates/ferrofin-traits/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "95819cc199582cf23f59813fcf9810624a4c9168e1a6e0992f0b8d2647319f9f"
+      },
+      "crates/ferrofin-util/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "3169632dfb0f343d94f86920adab879ca816c2fcbbe111faa382c8c49e3e2032"
+      },
+      "crates/ferrofin-wasm/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "b1ac18fdaf60156fc4210d1729bef92ece1e530aae8b60922ab9404fc3982f63"
+      },
+      "crates/local-assist/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "cba0c00cc7924a79839c5782ea5c804d92fe721e6a31df708f898fac82ba08f3"
+      },
+      "crates/mesh-connect/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "fdebbecc9dcca007e52065781b4cfa980383a88b43e2b1c97f675962f95d20a4"
+      },
+      "examples/wasm-hello/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "850c9f407b145818034fc434dcb16ed10404fd90601ffe7e72513d41a5439757"
+      },
+      "examples/wasm-hello/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "b5183044df4e800c05d9bc7296b3ec59d5c60c3072094e206e46147271ee41e8"
+      },
+      "examples/wasm-hello/rust-toolchain.toml": {
+        "mode": "100644",
+        "sha256": "dcfd5ef8bc6ebfbe7997c5e96d09f2682bb1f3f55a72c1604b781633b68292e3"
+      },
+      "gates/apple-legal-resources/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "9c94c9f6b64e1c94b06fb03cfc30813860755fe762752f2dc1dfed8f918193df"
+      },
+      "gates/apple-legal-resources/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "9b3e7bbe3c1f97e772ff77d62fd5a9c1d08d245532d9723b656ec3ed632d0c1e"
+      },
+      "gates/client-boundary/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "4053aa2ed80d9a8242eb63092bae247b2f2801bc9627ce8c1097fc33df3aa458"
+      },
+      "gates/client-boundary/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "c64f3bbc387fc41e7d14e906a4bea6fcc5eff1565cbedc2626afa8fa238c9e9c"
+      },
+      "rust-toolchain.toml": {
+        "mode": "100644",
+        "sha256": "ed908ee87467406017c9bc40e79be358c4eea9e96d13ff0fbeeaa7f04e7ad4d2"
+      },
+      "vendor/icu_collator/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "e1a8b89752a33b17d626b33ecbfba114b4d7453803ea06749d705519828b0038"
+      },
+      "vendor/iroh-server-1.4.1/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "6a9fdb1805cd3f98a6cb99ad06b6d03b300a55be591be5f4d55a9bbf017e500b"
+      },
+      "vendor/iroh-server-1.4.1/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "7fed94f54c74673238eedd422e7a43240f14c2685a954a5570be9cc846076878"
+      },
+      "vendor/rustls-provider-rustcrypto-pq/Cargo.lock": {
+        "mode": "100644",
+        "sha256": "729d8dcfd77dda76a1495d0600903e0a046ab7ceca53fc71b7408af031488835"
+      },
+      "vendor/rustls-provider-rustcrypto-pq/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "09ff400fdd33061cea910db4478bc3cb961704c41522f2a4304fc731e7a414f5"
+      },
+      "vendor/sqlx-sqlite/Cargo.toml": {
+        "mode": "100644",
+        "sha256": "91082489fd12ecabfb2e1722a0c547c65f081a5d1ea5683094dc7df41b497dd3"
+      }
+    },
+    "projection_sha256": "310581fc9d3e2d7730a85c259a4732293f0fff134b04f9e32c3f6b6842073707",
+    "scope": "All tracked Cargo.toml, Cargo.lock, rust-toolchain.toml and Cargo configuration files have identical modes and bytes. The passed metadata receipt retains its actual historical source identity; this does not relabel a binary or test receipt."
+  },
+  "method": {
+    "cargo": "metadata --offline --locked --format-version 1 --filter-platform aarch64-apple-ios-sim; default manifest features",
+    "traversal": "Start at resolve.root, follow only dep_kinds entries with kind=null, exclude procedural-macro targets and their private dependency branch.",
+    "scope": "Conservative normal-edge candidates from Cargo feature-resolved metadata. Root dev-dependency feature unification can retain additional normal dependencies; this is not final linker membership or simulator test evidence."
+  },
+  "resolved_packages": 360,
+  "normal_edge_candidates": 303,
+  "host_proc_macros_excluded": 26,
+  "standard_library": {
+    "version": "1.99.1",
+    "original_html": "third-party/rust-1.99.1/COPYRIGHT-library.html",
+    "sha256": "5647be074c8edf7339fd863055923a8fc80bc5610a8d4661ec3b767b9d392c27"
+  },
+  "original_text_resources": "Reuses the exact existing SHA-256 named text resources and mappings already reconciled for the identical iOS device package/version set.",
+  "index_changes": {
+    "file": "indexes/apple-aarch64-apple-ios-sim.json",
+    "added": 94,
+    "removed": 7
+  },
+  "packages": [
+    {
+      "package": "adler2",
+      "version": "2.0.1"
+    },
+    {
+      "package": "aead",
+      "version": "0.5.2"
+    },
+    {
+      "package": "aead",
+      "version": "0.6.1"
+    },
+    {
+      "package": "aes",
+      "version": "0.8.4"
+    },
+    {
+      "package": "aes",
+      "version": "0.9.4"
+    },
+    {
+      "package": "aes-gcm",
+      "version": "0.10.3"
+    },
+    {
+      "package": "aes-gcm",
+      "version": "0.11.1"
+    },
+    {
+      "package": "anyhow",
+      "version": "1.0.104"
+    },
+    {
+      "package": "arc-swap",
+      "version": "1.9.5"
+    },
+    {
+      "package": "arrayvec",
+      "version": "0.7.8"
+    },
+    {
+      "package": "asn1-rs",
+      "version": "0.7.2"
+    },
+    {
+      "package": "atomic-waker",
+      "version": "1.1.2"
+    },
+    {
+      "package": "aws-lc-rs",
+      "version": "1.19.0"
+    },
+    {
+      "package": "aws-lc-sys",
+      "version": "0.47.0"
+    },
+    {
+      "package": "backon",
+      "version": "1.6.0"
+    },
+    {
+      "package": "base16ct",
+      "version": "1.0.0"
+    },
+    {
+      "package": "base64",
+      "version": "0.22.1"
+    },
+    {
+      "package": "base64",
+      "version": "0.23.1"
+    },
+    {
+      "package": "base64ct",
+      "version": "1.8.3"
+    },
+    {
+      "package": "bit-vec",
+      "version": "0.9.1"
+    },
+    {
+      "package": "bitflags",
+      "version": "2.13.2"
+    },
+    {
+      "package": "blake3",
+      "version": "1.8.7"
+    },
+    {
+      "package": "block-buffer",
+      "version": "0.10.4"
+    },
+    {
+      "package": "block-buffer",
+      "version": "0.12.1"
+    },
+    {
+      "package": "block2",
+      "version": "0.6.2"
+    },
+    {
+      "package": "bluefin-apple-core",
+      "version": "0.1.0"
+    },
+    {
+      "package": "bluefin-catalog",
+      "version": "0.4.1"
+    },
+    {
+      "package": "bluefin-contract",
+      "version": "1.0.0"
+    },
+    {
+      "package": "bluefin-iroh-modern",
+      "version": "0.1.0"
+    },
+    {
+      "package": "bluefin-local-assist",
+      "version": "0.4.1"
+    },
+    {
+      "package": "bluefin-sync-play",
+      "version": "0.1.0"
+    },
+    {
+      "package": "bytemuck",
+      "version": "1.25.2"
+    },
+    {
+      "package": "byteorder-lite",
+      "version": "0.1.0"
+    },
+    {
+      "package": "bytes",
+      "version": "1.12.1"
+    },
+    {
+      "package": "cfg-if",
+      "version": "1.0.5"
+    },
+    {
+      "package": "chacha20",
+      "version": "0.10.2"
+    },
+    {
+      "package": "chacha20poly1305",
+      "version": "0.11.0"
+    },
+    {
+      "package": "cipher",
+      "version": "0.4.4"
+    },
+    {
+      "package": "cipher",
+      "version": "0.5.2"
+    },
+    {
+      "package": "cmov",
+      "version": "0.5.4"
+    },
+    {
+      "package": "cobs",
+      "version": "0.3.0"
+    },
+    {
+      "package": "const-oid",
+      "version": "0.10.3"
+    },
+    {
+      "package": "constant_time_eq",
+      "version": "0.4.2"
+    },
+    {
+      "package": "cordyceps",
+      "version": "0.3.5"
+    },
+    {
+      "package": "core-foundation",
+      "version": "0.10.1"
+    },
+    {
+      "package": "core-foundation-sys",
+      "version": "0.8.7"
+    },
+    {
+      "package": "cpubits",
+      "version": "0.1.1"
+    },
+    {
+      "package": "cpufeatures",
+      "version": "0.2.17"
+    },
+    {
+      "package": "cpufeatures",
+      "version": "0.3.1"
+    },
+    {
+      "package": "crc32fast",
+      "version": "1.5.5"
+    },
+    {
+      "package": "crypto-bigint",
+      "version": "0.7.11"
+    },
+    {
+      "package": "crypto-common",
+      "version": "0.1.7"
+    },
+    {
+      "package": "crypto-common",
+      "version": "0.2.2"
+    },
+    {
+      "package": "crypto-primes",
+      "version": "0.7.2"
+    },
+    {
+      "package": "ctr",
+      "version": "0.10.1"
+    },
+    {
+      "package": "ctr",
+      "version": "0.9.2"
+    },
+    {
+      "package": "ctutils",
+      "version": "0.4.8"
+    },
+    {
+      "package": "curve25519-dalek",
+      "version": "5.0.0"
+    },
+    {
+      "package": "data-encoding",
+      "version": "2.11.1"
+    },
+    {
+      "package": "data-encoding-macro",
+      "version": "0.1.21"
+    },
+    {
+      "package": "der",
+      "version": "0.8.3"
+    },
+    {
+      "package": "der-parser",
+      "version": "10.0.0"
+    },
+    {
+      "package": "deranged",
+      "version": "0.5.9"
+    },
+    {
+      "package": "derive_more",
+      "version": "2.1.1"
+    },
+    {
+      "package": "diatomic-waker",
+      "version": "0.2.3"
+    },
+    {
+      "package": "digest",
+      "version": "0.10.7"
+    },
+    {
+      "package": "digest",
+      "version": "0.11.3"
+    },
+    {
+      "package": "dispatch2",
+      "version": "0.3.1"
+    },
+    {
+      "package": "ecdsa",
+      "version": "0.17.0"
+    },
+    {
+      "package": "ed25519",
+      "version": "3.0.0"
+    },
+    {
+      "package": "ed25519-dalek",
+      "version": "3.0.0"
+    },
+    {
+      "package": "elliptic-curve",
+      "version": "0.14.3"
+    },
+    {
+      "package": "embedded-io",
+      "version": "0.4.0"
+    },
+    {
+      "package": "embedded-io",
+      "version": "0.6.1"
+    },
+    {
+      "package": "equivalent",
+      "version": "1.0.3"
+    },
+    {
+      "package": "errno",
+      "version": "0.3.14"
+    },
+    {
+      "package": "fastrand",
+      "version": "2.5.0"
+    },
+    {
+      "package": "fdeflate",
+      "version": "0.3.7"
+    },
+    {
+      "package": "ff",
+      "version": "0.14.0"
+    },
+    {
+      "package": "fixedbitset",
+      "version": "0.5.9"
+    },
+    {
+      "package": "flate2",
+      "version": "1.1.11"
+    },
+    {
+      "package": "foldhash",
+      "version": "0.2.0"
+    },
+    {
+      "package": "form_urlencoded",
+      "version": "1.2.2"
+    },
+    {
+      "package": "futures-buffered",
+      "version": "0.2.14"
+    },
+    {
+      "package": "futures-channel",
+      "version": "0.3.34"
+    },
+    {
+      "package": "futures-core",
+      "version": "0.3.34"
+    },
+    {
+      "package": "futures-io",
+      "version": "0.3.34"
+    },
+    {
+      "package": "futures-lite",
+      "version": "2.6.1"
+    },
+    {
+      "package": "futures-sink",
+      "version": "0.3.34"
+    },
+    {
+      "package": "futures-task",
+      "version": "0.3.34"
+    },
+    {
+      "package": "futures-util",
+      "version": "0.3.34"
+    },
+    {
+      "package": "g2p",
+      "version": "1.2.2"
+    },
+    {
+      "package": "g2poly",
+      "version": "1.2.2"
+    },
+    {
+      "package": "generic-array",
+      "version": "0.14.7"
+    },
+    {
+      "package": "getrandom",
+      "version": "0.2.17"
+    },
+    {
+      "package": "getrandom",
+      "version": "0.3.4"
+    },
+    {
+      "package": "getrandom",
+      "version": "0.4.3"
+    },
+    {
+      "package": "ghash",
+      "version": "0.5.1"
+    },
+    {
+      "package": "ghash",
+      "version": "0.6.0"
+    },
+    {
+      "package": "group",
+      "version": "0.14.0"
+    },
+    {
+      "package": "hashbrown",
+      "version": "0.17.1"
+    },
+    {
+      "package": "hkdf",
+      "version": "0.13.0"
+    },
+    {
+      "package": "hmac",
+      "version": "0.13.0"
+    },
+    {
+      "package": "http",
+      "version": "1.5.0"
+    },
+    {
+      "package": "http-body",
+      "version": "1.1.0"
+    },
+    {
+      "package": "http-body-util",
+      "version": "0.1.5"
+    },
+    {
+      "package": "httparse",
+      "version": "1.10.1"
+    },
+    {
+      "package": "httpdate",
+      "version": "1.0.3"
+    },
+    {
+      "package": "hybrid-array",
+      "version": "0.4.15"
+    },
+    {
+      "package": "hyper",
+      "version": "1.12.0"
+    },
+    {
+      "package": "hyper-rustls",
+      "version": "0.27.10"
+    },
+    {
+      "package": "hyper-util",
+      "version": "0.1.21"
+    },
+    {
+      "package": "icu_collections",
+      "version": "2.4.0"
+    },
+    {
+      "package": "icu_locale_core",
+      "version": "2.4.0"
+    },
+    {
+      "package": "icu_normalizer",
+      "version": "2.4.0"
+    },
+    {
+      "package": "icu_normalizer_data",
+      "version": "2.4.0"
+    },
+    {
+      "package": "icu_properties",
+      "version": "2.4.0"
+    },
+    {
+      "package": "icu_properties_data",
+      "version": "2.4.0"
+    },
+    {
+      "package": "icu_provider",
+      "version": "2.4.0"
+    },
+    {
+      "package": "identity-hash",
+      "version": "0.1.0"
+    },
+    {
+      "package": "idna",
+      "version": "1.1.0"
+    },
+    {
+      "package": "idna_adapter",
+      "version": "1.2.2"
+    },
+    {
+      "package": "image",
+      "version": "0.25.10"
+    },
+    {
+      "package": "indexmap",
+      "version": "2.14.2"
+    },
+    {
+      "package": "inout",
+      "version": "0.1.4"
+    },
+    {
+      "package": "inout",
+      "version": "0.2.6"
+    },
+    {
+      "package": "ipnet",
+      "version": "2.12.2"
+    },
+    {
+      "package": "iroh",
+      "version": "1.4.1"
+    },
+    {
+      "package": "iroh-base",
+      "version": "1.4.1"
+    },
+    {
+      "package": "iroh-dns",
+      "version": "1.4.1"
+    },
+    {
+      "package": "iroh-metrics",
+      "version": "1.0.2"
+    },
+    {
+      "package": "iroh-relay",
+      "version": "1.4.1"
+    },
+    {
+      "package": "itoa",
+      "version": "1.0.19"
+    },
+    {
+      "package": "keccak",
+      "version": "0.2.2"
+    },
+    {
+      "package": "kem",
+      "version": "0.3.0"
+    },
+    {
+      "package": "lazy_static",
+      "version": "1.5.1"
+    },
+    {
+      "package": "libc",
+      "version": "0.2.191"
+    },
+    {
+      "package": "litemap",
+      "version": "0.8.3"
+    },
+    {
+      "package": "lock_api",
+      "version": "0.4.14"
+    },
+    {
+      "package": "log",
+      "version": "0.4.35"
+    },
+    {
+      "package": "lru",
+      "version": "0.18.5"
+    },
+    {
+      "package": "lru-slab",
+      "version": "0.1.3"
+    },
+    {
+      "package": "mac-addr",
+      "version": "0.3.0"
+    },
+    {
+      "package": "memchr",
+      "version": "2.8.3"
+    },
+    {
+      "package": "mesh-connect",
+      "version": "0.1.0"
+    },
+    {
+      "package": "minimal-lexical",
+      "version": "0.2.1"
+    },
+    {
+      "package": "miniz_oxide",
+      "version": "0.8.9"
+    },
+    {
+      "package": "miniz_oxide",
+      "version": "0.9.1"
+    },
+    {
+      "package": "mio",
+      "version": "1.2.4"
+    },
+    {
+      "package": "ml-dsa",
+      "version": "0.1.1"
+    },
+    {
+      "package": "ml-kem",
+      "version": "0.3.4"
+    },
+    {
+      "package": "module-lattice",
+      "version": "0.2.4"
+    },
+    {
+      "package": "moxcms",
+      "version": "0.8.1"
+    },
+    {
+      "package": "n0-dns-resolver",
+      "version": "0.1.0"
+    },
+    {
+      "package": "n0-error",
+      "version": "1.0.3"
+    },
+    {
+      "package": "n0-future",
+      "version": "0.3.2"
+    },
+    {
+      "package": "n0-watcher",
+      "version": "1.0.1"
+    },
+    {
+      "package": "netdev",
+      "version": "0.46.3"
+    },
+    {
+      "package": "netwatch",
+      "version": "0.19.3"
+    },
+    {
+      "package": "nom",
+      "version": "7.1.3"
+    },
+    {
+      "package": "noq",
+      "version": "1.4.0"
+    },
+    {
+      "package": "noq-proto",
+      "version": "1.4.0"
+    },
+    {
+      "package": "noq-udp",
+      "version": "1.4.0"
+    },
+    {
+      "package": "num-bigint",
+      "version": "0.4.8"
+    },
+    {
+      "package": "num-conv",
+      "version": "0.2.2"
+    },
+    {
+      "package": "num-integer",
+      "version": "0.1.47"
+    },
+    {
+      "package": "num-traits",
+      "version": "0.2.19"
+    },
+    {
+      "package": "num_enum",
+      "version": "0.7.6"
+    },
+    {
+      "package": "objc2",
+      "version": "0.6.5"
+    },
+    {
+      "package": "objc2-core-foundation",
+      "version": "0.3.2"
+    },
+    {
+      "package": "objc2-encode",
+      "version": "4.1.0"
+    },
+    {
+      "package": "objc2-security",
+      "version": "0.3.2"
+    },
+    {
+      "package": "objc2-system-configuration",
+      "version": "0.3.2"
+    },
+    {
+      "package": "oid-registry",
+      "version": "0.8.1"
+    },
+    {
+      "package": "once_cell",
+      "version": "1.21.4"
+    },
+    {
+      "package": "opaque-debug",
+      "version": "0.3.1"
+    },
+    {
+      "package": "p256",
+      "version": "0.14.0"
+    },
+    {
+      "package": "p384",
+      "version": "0.14.0"
+    },
+    {
+      "package": "papaya",
+      "version": "0.2.5"
+    },
+    {
+      "package": "parking",
+      "version": "2.2.1"
+    },
+    {
+      "package": "parking_lot",
+      "version": "0.12.5"
+    },
+    {
+      "package": "parking_lot_core",
+      "version": "0.9.12"
+    },
+    {
+      "package": "pem-rfc7468",
+      "version": "1.0.0"
+    },
+    {
+      "package": "percent-encoding",
+      "version": "2.3.2"
+    },
+    {
+      "package": "pin-project",
+      "version": "1.1.13"
+    },
+    {
+      "package": "pin-project-lite",
+      "version": "0.2.17"
+    },
+    {
+      "package": "pkcs1",
+      "version": "0.8.0"
+    },
+    {
+      "package": "pkcs8",
+      "version": "0.11.0"
+    },
+    {
+      "package": "plist",
+      "version": "1.10.3"
+    },
+    {
+      "package": "png",
+      "version": "0.18.1"
+    },
+    {
+      "package": "poly1305",
+      "version": "0.9.1"
+    },
+    {
+      "package": "polyval",
+      "version": "0.6.2"
+    },
+    {
+      "package": "polyval",
+      "version": "0.7.3"
+    },
+    {
+      "package": "portable-atomic",
+      "version": "1.15.0"
+    },
+    {
+      "package": "postcard",
+      "version": "1.1.3"
+    },
+    {
+      "package": "potential_utf",
+      "version": "0.1.6"
+    },
+    {
+      "package": "powerfmt",
+      "version": "0.2.1"
+    },
+    {
+      "package": "ppv-lite86",
+      "version": "0.2.21"
+    },
+    {
+      "package": "primefield",
+      "version": "0.14.0"
+    },
+    {
+      "package": "primeorder",
+      "version": "0.14.0"
+    },
+    {
+      "package": "pxfm",
+      "version": "0.1.30"
+    },
+    {
+      "package": "qrcode",
+      "version": "0.14.1"
+    },
+    {
+      "package": "quick-xml",
+      "version": "0.42.0"
+    },
+    {
+      "package": "quinn",
+      "version": "0.11.12"
+    },
+    {
+      "package": "quinn-proto",
+      "version": "0.11.19"
+    },
+    {
+      "package": "quinn-udp",
+      "version": "0.5.16"
+    },
+    {
+      "package": "rand",
+      "version": "0.10.3"
+    },
+    {
+      "package": "rand",
+      "version": "0.9.5"
+    },
+    {
+      "package": "rand_chacha",
+      "version": "0.9.0"
+    },
+    {
+      "package": "rand_core",
+      "version": "0.10.1"
+    },
+    {
+      "package": "rand_core",
+      "version": "0.9.5"
+    },
+    {
+      "package": "rand_pcg",
+      "version": "0.10.2"
+    },
+    {
+      "package": "reqwest",
+      "version": "0.12.28"
+    },
+    {
+      "package": "reqwest",
+      "version": "0.13.5"
+    },
+    {
+      "package": "rfc6979",
+      "version": "0.6.0"
+    },
+    {
+      "package": "ring",
+      "version": "0.17.14"
+    },
+    {
+      "package": "rqrr",
+      "version": "0.11.0"
+    },
+    {
+      "package": "rsa",
+      "version": "0.10.0-rc.19"
+    },
+    {
+      "package": "rustc-hash",
+      "version": "2.1.3"
+    },
+    {
+      "package": "rusticata-macros",
+      "version": "4.1.0"
+    },
+    {
+      "package": "rustls",
+      "version": "0.23.46"
+    },
+    {
+      "package": "rustls-pki-types",
+      "version": "1.16.0"
+    },
+    {
+      "package": "rustls-platform-verifier",
+      "version": "0.7.1"
+    },
+    {
+      "package": "rustls-provider-rustcrypto-pq",
+      "version": "0.1.1"
+    },
+    {
+      "package": "rustls-webpki",
+      "version": "0.103.16"
+    },
+    {
+      "package": "ryu",
+      "version": "1.0.23"
+    },
+    {
+      "package": "scopeguard",
+      "version": "1.2.0"
+    },
+    {
+      "package": "sec1",
+      "version": "0.8.1"
+    },
+    {
+      "package": "security-framework",
+      "version": "3.7.0"
+    },
+    {
+      "package": "security-framework-sys",
+      "version": "2.17.0"
+    },
+    {
+      "package": "seize",
+      "version": "0.5.1"
+    },
+    {
+      "package": "serde",
+      "version": "1.0.229"
+    },
+    {
+      "package": "serde_bytes",
+      "version": "0.11.19"
+    },
+    {
+      "package": "serde_core",
+      "version": "1.0.229"
+    },
+    {
+      "package": "serde_json",
+      "version": "1.0.154"
+    },
+    {
+      "package": "serde_urlencoded",
+      "version": "0.7.1"
+    },
+    {
+      "package": "serdect",
+      "version": "0.4.3"
+    },
+    {
+      "package": "sha1_smol",
+      "version": "1.0.1"
+    },
+    {
+      "package": "sha2",
+      "version": "0.10.9"
+    },
+    {
+      "package": "sha2",
+      "version": "0.11.1"
+    },
+    {
+      "package": "sha3",
+      "version": "0.12.0"
+    },
+    {
+      "package": "shake",
+      "version": "0.1.0"
+    },
+    {
+      "package": "signal-hook-registry",
+      "version": "1.4.8"
+    },
+    {
+      "package": "signature",
+      "version": "3.0.0"
+    },
+    {
+      "package": "simd-adler32",
+      "version": "0.3.10"
+    },
+    {
+      "package": "simdutf8",
+      "version": "0.1.5"
+    },
+    {
+      "package": "simple-dns",
+      "version": "0.12.0"
+    },
+    {
+      "package": "slab",
+      "version": "0.4.12"
+    },
+    {
+      "package": "slotmap",
+      "version": "1.1.1"
+    },
+    {
+      "package": "smallvec",
+      "version": "1.16.5"
+    },
+    {
+      "package": "socket2",
+      "version": "0.6.5"
+    },
+    {
+      "package": "sorted-index-buffer",
+      "version": "0.2.1"
+    },
+    {
+      "package": "spin",
+      "version": "0.10.1"
+    },
+    {
+      "package": "spki",
+      "version": "0.8.1"
+    },
+    {
+      "package": "sponge-cursor",
+      "version": "0.1.0"
+    },
+    {
+      "package": "stable_deref_trait",
+      "version": "1.2.1"
+    },
+    {
+      "package": "strum",
+      "version": "0.28.0"
+    },
+    {
+      "package": "subtle",
+      "version": "2.6.1"
+    },
+    {
+      "package": "sync_wrapper",
+      "version": "1.0.2"
+    },
+    {
+      "package": "system-configuration",
+      "version": "0.8.0"
+    },
+    {
+      "package": "system-configuration-sys",
+      "version": "0.6.0"
+    },
+    {
+      "package": "thiserror",
+      "version": "2.0.21"
+    },
+    {
+      "package": "time",
+      "version": "0.3.55"
+    },
+    {
+      "package": "time-core",
+      "version": "0.1.9"
+    },
+    {
+      "package": "tinystr",
+      "version": "0.8.5"
+    },
+    {
+      "package": "tinyvec",
+      "version": "1.13.3"
+    },
+    {
+      "package": "tokio",
+      "version": "1.54.1"
+    },
+    {
+      "package": "tokio-rustls",
+      "version": "0.26.6"
+    },
+    {
+      "package": "tokio-stream",
+      "version": "0.1.19"
+    },
+    {
+      "package": "tokio-util",
+      "version": "0.7.20"
+    },
+    {
+      "package": "tokio-websockets",
+      "version": "0.13.3"
+    },
+    {
+      "package": "tower",
+      "version": "0.5.3"
+    },
+    {
+      "package": "tower-http",
+      "version": "0.6.11"
+    },
+    {
+      "package": "tower-layer",
+      "version": "0.3.3"
+    },
+    {
+      "package": "tower-service",
+      "version": "0.3.3"
+    },
+    {
+      "package": "tracing",
+      "version": "0.1.44"
+    },
+    {
+      "package": "tracing-core",
+      "version": "0.1.36"
+    },
+    {
+      "package": "try-lock",
+      "version": "0.2.5"
+    },
+    {
+      "package": "typenum",
+      "version": "1.20.1"
+    },
+    {
+      "package": "universal-hash",
+      "version": "0.5.1"
+    },
+    {
+      "package": "universal-hash",
+      "version": "0.6.1"
+    },
+    {
+      "package": "untrusted",
+      "version": "0.9.0"
+    },
+    {
+      "package": "url",
+      "version": "2.5.8"
+    },
+    {
+      "package": "utf8_iter",
+      "version": "1.1.0"
+    },
+    {
+      "package": "utf_types",
+      "version": "1.0.0"
+    },
+    {
+      "package": "uuid",
+      "version": "1.29.2"
+    },
+    {
+      "package": "want",
+      "version": "0.3.2"
+    },
+    {
+      "package": "webpki-roots",
+      "version": "1.0.12"
+    },
+    {
+      "package": "wnaf",
+      "version": "0.14.1"
+    },
+    {
+      "package": "writeable",
+      "version": "0.6.4"
+    },
+    {
+      "package": "x25519-dalek",
+      "version": "3.0.0"
+    },
+    {
+      "package": "x509-parser",
+      "version": "0.18.1"
+    },
+    {
+      "package": "yasna",
+      "version": "0.6.0"
+    },
+    {
+      "package": "yoke",
+      "version": "0.8.4"
+    },
+    {
+      "package": "zerocopy",
+      "version": "0.8.63"
+    },
+    {
+      "package": "zerofrom",
+      "version": "0.1.8"
+    },
+    {
+      "package": "zeroize",
+      "version": "1.9.1"
+    },
+    {
+      "package": "zerotrie",
+      "version": "0.2.5"
+    },
+    {
+      "package": "zerovec",
+      "version": "0.11.9"
+    },
+    {
+      "package": "zlib-rs",
+      "version": "0.6.8"
+    },
+    {
+      "package": "zmij",
+      "version": "1.0.23"
+    },
+    {
+      "package": "zune-core",
+      "version": "0.5.3"
+    },
+    {
+      "package": "zune-jpeg",
+      "version": "0.5.15"
+    }
+  ]
+}
