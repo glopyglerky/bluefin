@@ -285,3 +285,36 @@ live/infinite sources. Its Live TV view therefore explicitly offers browsing
 only; attempting live playback cannot stop an existing library player or create
 a doomed lease. A stale video bookmark beyond the returned finite duration starts
 at zero with a visible notice and restores progress reporting deterministically.
+
+## YouTube catalog destinations
+
+An exact YouTube video returned by the catalog can open in Bluefin through
+YouTube's official IFrame Player API. This is a provider player with YouTube's
+controls, branding, playback restrictions and account requirements. It does not
+feed a provider page into the library decoder or acquire a media download.
+
+The browser loads the API only after the user selects **Play in Bluefin**.
+The original exact link remains available, including when embedding is denied,
+the video is unavailable, the API fails, or the page has a file or opaque origin.
+The iframe and API script explicitly send only the embedding HTTPS origin as a
+referrer. The rest of the page retains its no-referrer policy. The player is
+destroyed on close, navigation, account change and page exit; background tabs
+pause it. Catalog refreshes do not recreate a running iframe.
+
+The main static route in `apps/ferrofin-server/src/lib.rs` uses `ServeDir`
+with transformation, cache and compression layers, without a Content-Security-Policy
+header. Separate account, passkey, mesh-link and plugin policies are unchanged.
+A deployment that adds a stricter proxy policy must permit the official YouTube
+frame and API before embedding can work; an API timeout still exposes the exact
+external link.
+
+This is an authored integration with regression coverage, not live playback
+qualification. Forge must execute the browser regression suite, followed by
+actual browser checks for a permitted video, an embed-denied video, keyboard
+focus, small-screen layout and teardown under the deployed response headers.
+
+Official contracts checked 2026-11-27:
+
+- [IFrame Player API](https://developers.google.com/youtube/iframe_api_reference)
+- [Embedded player parameters](https://developers.google.com/youtube/player_parameters)
+- [Embedded player requirements](https://developers.google.com/youtube/terms/required-minimum-functionality)

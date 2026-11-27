@@ -22,14 +22,14 @@ class Element{
 }
 function browserFailure(message){return Object.assign(Error(message),{bluefinBrowserCapability:true});}
 function setup({meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false,cookieStatus=200,cookieMalformed=false,cookieCreateStatus=200,tvAdvertisement=true,nativeHls=true,audioPlayable=true,launchCode='',engine,apiResponse,language="en-US"}={}){
- const root=new Element('div'),video=new Element('video'),labels=new Map(),events={},requests=[],pending={};
+ const root=new Element('div'),video=new Element('video'),labels=new Map(),events={},documentEvents={},requests=[],pending={};
  Object.assign(video,{paused:true,duration:60,currentTime:0,src:'',
   pause(){this.paused=true;},load(){},play(){this.paused=false;this.playCalls=(this.playCalls||0)+1;return Promise.resolve();},canPlayType(type){return (type==='audio/mpeg'?audioPlayable:nativeHls)?'probably':'';}});
  labels.set('app',root);labels.set('media',video);
  const document={baseURI:'https://bluefin.test/web/bluefin/',body:new Element('body'),head:new Element('head'),activeElement:null,
   createElement:tag=>new Element(tag),createElementNS:(_ns,tag)=>new Element(tag),createDocumentFragment:()=>new Element('fragment'),
   getElementById:id=>{if(!labels.has(id))labels.set(id,new Element('div'));return labels.get(id);},
-  querySelectorAll:()=>[],addEventListener(){}};
+  querySelectorAll:()=>[],addEventListener(name,fn){const previous=documentEvents[name];documentEvents[name]=(...args)=>{previous?.(...args);fn(...args);};}};
  const user='11111111111141118111111111111111',item={Id:'22222222222242228222222222222222',Name:'Original test tone',Type:'Audio'};
  const fetch=async(url,options={})=>{
   const u=new URL(url);requests.push({url:u.href,options});
@@ -74,9 +74,9 @@ function setup({meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false
  Object.defineProperty(context,'sessionStorage',{get(){throw Error('Default view touched sessionStorage');}});
  vm.runInContext(source('local-music.js'),context);
  vm.runInContext(source('browse-window.js'),context);
- const script=source('native-view.js').replace(/\}\)\(\);\s*$/,'globalThis.contract={enterWatchRoom,leaveWatchRoom,perform,lookupSearchFacet,artworkSource,artKey,validateSingManifest,singPcm,singLyrics,prepareSing,activateSing,retireSing,runSing,seekLyric,sportsLogo,followSportsTeam,loadLyrics,pumpArtwork,clearImages,state,connect,signIn,navigate,openItem,beginMesh,play,signOut,stopPlayback,render,nativeLeasePath,tvLeasePath,leaseRequest,issueInvite,openLocalMusic,addLocalFiles,localItems,localOwner,loadRoute,reportProgress,playbackTimeline,seekPlayback,toggleShuffle,playShuffled,startSearch,openSearch,searchCall,loadMoreSearch,loadSearchFacets,recordHomeSearch,clearHomeSearchHistory,importInvitationImage:readInvitationImage};})();');
+ const script=source('native-view.js').replace(/\}\)\(\);\s*$/,'globalThis.contract={youtubeVideoDestination,openYouTubePlayer,closeYouTubePlayer,offerRow,enterWatchRoom,leaveWatchRoom,perform,lookupSearchFacet,artworkSource,artKey,validateSingManifest,singPcm,singLyrics,prepareSing,activateSing,retireSing,runSing,seekLyric,sportsLogo,followSportsTeam,loadLyrics,pumpArtwork,clearImages,state,connect,signIn,navigate,openItem,beginMesh,play,signOut,stopPlayback,render,nativeLeasePath,tvLeasePath,leaseRequest,issueInvite,openLocalMusic,addLocalFiles,localItems,localOwner,loadRoute,reportProgress,playbackTimeline,seekPlayback,toggleShuffle,playShuffled,startSearch,openSearch,searchCall,loadMoreSearch,loadSearchFacets,recordHomeSearch,clearHomeSearchHistory,importInvitationImage:readInvitationImage};})();');
  vm.runInContext(script,context);
- return {context,ui:context.contract,root,video,requests,events,item,pending};
+ return {context,ui:context.contract,root,video,requests,events,documentEvents,item,pending};
 }
 test('ordinary HTML controls and HTTPS library work without Wasm, storage, or workers',async()=>{
  const t=setup();assert.match(t.root.textContent,/Connect with QR and passkey/);assert.equal(t.requests.length,0);
@@ -2063,4 +2063,245 @@ test('missing primary art falls back to a title thumbnail without losing the aut
  assert.equal(target.children[0].tagName,'IMG');
  t.ui.pumpArtwork();assert.equal(t.requests.filter(request=>new URL(request.url).pathname.includes('/Images/')).length,2);
  t.context.document.querySelectorAll=()=>[];t.ui.clearImages();await t.ui.signOut();
+});
+
+function fakeYouTube(t){
+ const players=[];
+ t.context.YT={Player:function(frame,options){
+  const player={frame,options,stops:0,destroys:0,pauses:0,
+   stopVideo(){this.stops++;},destroy(){this.destroys++;},pauseVideo(){this.pauses++;}};
+  players.push(player);return player;
+ }};
+ return players;
+}
+function youtubeOffer(url='https://www.youtube.com/watch?v=M7lc1UVf-VE&t=1m2s&feature=share',extra={}){
+ return {id:'youtube-fixture',identity:{kind:'movie',ids:[{source:'tmdb',id:'movie/597'}]},country:'US',
+  service:{source:'tmdb',id:'youtube-fixture',name:'YouTube'},accessType:'free',rawAccessType:'free',
+  destinations:[{kind:'player',url}],price:null,quality:'HD',
+  evidence:{source:'tmdb-watch-page',observedAt:1700000000,regionVerified:true},...extra};
+}
+test('YouTube embedding accepts only an exact video on a known HTTPS YouTube host',()=>{
+ const t=setup(),id='M7lc1UVf-VE';
+ for(const url of [
+  'https://www.youtube.com/watch?v='+id,'https://youtube.com/watch?v='+id,
+  'https://m.youtube.com/watch?v='+id,'https://music.youtube.com/watch?v='+id,
+  'https://youtu.be/'+id,'https://www.youtube.com/shorts/'+id,
+  'https://www.youtube.com/live/'+id,'https://www.youtube.com/embed/'+id,
+ ])assert.equal(t.ui.youtubeVideoDestination(url)?.videoId,id,url);
+ const source='https://youtu.be/'+id+'?t=1h2m3s&feature=share';
+ assert.equal(t.ui.youtubeVideoDestination(source).url,source);
+ assert.equal(t.ui.youtubeVideoDestination(source).start,3723);
+ for(const url of [
+  'http://www.youtube.com/watch?v='+id,'https://youtube.com.evil.example/watch?v='+id,
+  'https://www.youtube.com@evil.example/watch?v='+id,'https://evil.example@www.youtube.com/watch?v='+id,
+  'https://www.youtube.com/watch?v='+id+'&v=AAAAAAAAAAA','https://www.youtube.com/watch?v=too-short',
+  'https://www.youtube.com/playlist?list=PL123','https://www.youtube.com/@channel',
+  'https://www.youtube.com/results?search_query=fixture','https://youtu.be/'+id+'/another',
+  'https://youtu.be/'+id+'%2Fother','https://video.example/movie.mp4',
+ ])assert.equal(t.ui.youtubeVideoDestination(url),null,url);
+ assert.equal(t.requests.length,0);assert.equal(t.context.document.head.children.length,0);
+});
+test('offers keep exact external actions and load no YouTube resources before a play choice',()=>{
+ const t=setup(),source='https://www.youtube.com/watch?v=M7lc1UVf-VE&feature=share';
+ const row=t.ui.offerRow(youtubeOffer(source));
+ assert(findElement(row,e=>e.tagName==='BUTTON'&&e.textContent.includes('Play in Bluefin')));
+ assert(findElement(row,e=>e.tagName==='A'&&e.href===source));
+ for(const offer of [
+  youtubeOffer('https://www.netflix.com/watch/12345678?trackId=exact',{service:{source:'tmdb',id:'8',name:'Netflix'}}),
+  youtubeOffer('https://www.youtube.com/playlist?list=PL123'),
+  youtubeOffer(source,{accessType:'buy'}),youtubeOffer(source,{accessType:'rent'}),
+  youtubeOffer(source,{accessType:'download'}),
+ ]){
+  const entry=t.ui.offerRow(offer);assert(!findElement(entry,e=>e.tagName==='BUTTON'));
+  assert(findElement(entry,e=>e.tagName==='A'&&e.href===offer.destinations[0].url));
+ }
+ assert.equal(t.context.document.head.children.length,0);
+ assert.equal(t.context.document.body.children.length,0);assert.equal(t.requests.length,0);
+});
+test('official YouTube player stays mounted through catalog renders and never uses a media lease',async()=>{
+ const t=setup(),players=fakeYouTube(t),source='https://www.youtube.com/watch?v=M7lc1UVf-VE&t=62&feature=share';
+ await t.ui.openYouTubePlayer(source,'Public catalog video');
+ try{
+  assert.equal(players.length,1);
+  const {frame,options}=players[0],url=new URL(frame.src);
+  assert.equal(url.origin,'https://www.youtube.com');assert.equal(url.pathname,'/embed/M7lc1UVf-VE');
+  assert.equal(url.searchParams.get('enablejsapi'),'1');assert.equal(url.searchParams.get('origin'),'https://bluefin.test');
+  assert.equal(url.searchParams.get('controls'),'1');assert.equal(url.searchParams.get('autoplay'),'0');
+  assert.equal(url.searchParams.get('playsinline'),'1');assert.equal(url.searchParams.get('start'),'62');
+  assert.equal(frame.referrerPolicy,'strict-origin-when-cross-origin');assert.equal(frame.allowFullscreen,true);
+  assert.equal(frame.title,'YouTube player: Public catalog video');
+  const dialog=findElement(t.context.document.body,e=>e.id==='bluefin-provider-player');
+  assert.equal(dialog.attributes['aria-modal'],'true');assert.equal(dialog.attributes['aria-labelledby'],'bluefin-youtube-title');
+  assert.equal(dialog.attributes['aria-describedby'],'bluefin-youtube-status');
+  options.events.onReady({target:players[0]});
+  assert.match(dialog.textContent,/Use YouTube.*controls to play/);
+  t.ui.render();t.ui.render();
+  assert.equal(players.length,1);assert.equal(frame.removed,undefined);assert.equal(players[0].stops,0);
+  assert(findElement(dialog,e=>e.tagName==='A'&&e.href===source));
+  assert.equal(t.ui.state.player,null);assert.equal(t.video.src,'');assert.equal(t.video.playCalls,undefined);
+  assert.equal(t.requests.length,0);
+  t.context.document.hidden=true;t.documentEvents.visibilitychange();
+  assert.equal(players[0].pauses,1);
+  t.context.document.hidden=false;t.documentEvents.visibilitychange();
+  assert.equal(players[0].pauses,1);
+ }finally{t.ui.closeYouTubePlayer();}
+ assert.equal(players[0].stops,1);assert.equal(players[0].destroys,1);
+ assert.equal(players[0].frame.src,'about:blank');assert.equal(players[0].frame.removed,true);
+});
+test('YouTube denial and unavailable errors retire playback but keep the exact external fallback',async()=>{
+ for(const code of [2,5,100,101,150,153]){
+  const t=setup(),players=fakeYouTube(t),source='https://youtu.be/M7lc1UVf-VE?feature=share';
+  await t.ui.openYouTubePlayer(source,'Video');
+  try{
+   const player=players[0],dialog=findElement(t.context.document.body,e=>e.id==='bluefin-provider-player');
+   player.options.events.onError({data:code,target:player});
+   const status=findElement(dialog,e=>e.id==='bluefin-youtube-status'),message=status.textContent;
+   assert.equal(status.attributes.role,'alert');assert.match(message,/Open (?:it|this video) on YouTube/);
+   if(code===101||code===150)assert.match(message,/does not allow embedded playback/);
+   if(code===100)assert.match(message,/unavailable or private/);
+   if(code===153)assert.match(message,/could not verify/);
+   assert.equal(player.stops,1);assert.equal(player.destroys,1);assert.equal(player.frame.removed,true);
+   player.options.events.onReady({target:player});assert.equal(status.textContent,message);
+   const fallback=findElement(dialog,e=>e.tagName==='A'&&e.href===source);
+   assert(fallback);assert.equal(fallback.target,'_blank');assert.equal(fallback.rel,'noopener noreferrer');
+   fallback.listeners.click();assert.equal(dialog.removed,true);
+   assert.equal(t.video.src,'');assert.equal(t.requests.length,0);
+  }finally{t.ui.closeYouTubePlayer();}
+ }
+});
+test('closing a player while the official API loads cannot create a late iframe',async()=>{
+ const t=setup(),pending=t.ui.openYouTubePlayer('https://youtu.be/M7lc1UVf-VE','Video');
+ await until(()=>t.context.document.head.children.length===1);
+ const script=t.context.document.head.children[0],dialog=findElement(t.context.document.body,e=>e.id==='bluefin-provider-player');
+ assert.equal(script.src,'https://www.youtube.com/iframe_api');
+ assert.equal(script.referrerPolicy,'strict-origin-when-cross-origin');
+ t.ui.closeYouTubePlayer();assert.equal(dialog.removed,true);
+ const players=fakeYouTube(t);t.context.onYouTubeIframeAPIReady();await pending;
+ assert.equal(players.length,0);assert(!findElement(dialog,e=>e.tagName==='IFRAME'));
+ assert.equal(t.video.src,'');assert.equal(t.requests.length,0);
+});
+test('YouTube script failure and player timeout leave the exact link usable',async()=>{
+ const t=setup(),source='https://youtu.be/M7lc1UVf-VE?feature=share',pending=t.ui.openYouTubePlayer(source,'Video');
+ await until(()=>t.context.document.head.children.length===1);
+ const script=t.context.document.head.children[0];script.onerror();await pending;
+ let dialog=findElement(t.context.document.body,e=>e.id==='bluefin-provider-player');
+ assert.match(dialog.textContent,/player could not load/);assert(findElement(dialog,e=>e.href===source));
+ assert.equal(script.removed,true);t.ui.closeYouTubePlayer();
+ const deadlines=new Map();let next=1;
+ t.context.setTimeout=(callback,delay)=>{const id=next++;deadlines.set(id,{callback,delay});return id;};
+ t.context.clearTimeout=id=>deadlines.delete(id);
+ const players=fakeYouTube(t);await t.ui.openYouTubePlayer(source,'Video');
+ dialog=t.context.document.body.children.at(-1);
+ const timeout=[...deadlines.values()].find(entry=>entry.delay===15000);assert(timeout);timeout.callback();
+ assert.match(dialog.textContent,/did not become ready/);assert(findElement(dialog,e=>e.href===source));
+ assert.equal(players[0].destroys,1);t.ui.closeYouTubePlayer();
+});
+test('navigation, Escape, account exit and page exit destroy the active YouTube player',async()=>{
+ for(const exit of ['close','route','escape','signout','pagehide']){
+  const t=setup(),players=fakeYouTube(t);
+  await t.ui.openYouTubePlayer('https://youtu.be/M7lc1UVf-VE','Video');
+  const player=players[0],dialog=t.context.document.body.children.at(-1);
+  player.options.events.onReady({target:player});
+  if(exit==='close')findElement(dialog,e=>e.tagName==='BUTTON').listeners.click();
+  if(exit==='route'){t.ui.state.route={kind:'home'};await t.ui.loadRoute();t.ui.render();}
+  if(exit==='escape'){let prevented=false;t.documentEvents.keydown({key:'Escape',preventDefault(){prevented=true;}});assert(prevented);}
+  if(exit==='signout')await t.ui.signOut();
+  if(exit==='pagehide')t.events.pagehide();
+  assert.equal(player.stops,1,exit);assert.equal(player.destroys,1,exit);assert.equal(dialog.removed,true,exit);
+  assert.equal(player.frame.src,'about:blank',exit);
+  player.options.events.onReady({target:player});assert.equal(player.destroys,1,exit);
+ }
+});
+test('file and null page origins keep the exact external offer without attempting an embed',async()=>{
+ const t=setup(),source='https://youtu.be/M7lc1UVf-VE';
+ for(const page of ['file:///bluefin/index.html','data:text/html,Bluefin']){
+  t.context.location=new URL(page);
+  const row=t.ui.offerRow(youtubeOffer(source));
+  assert(!findElement(row,e=>e.tagName==='BUTTON'));assert(findElement(row,e=>e.tagName==='A'&&e.href===source));
+  await t.ui.openYouTubePlayer(source,'Video');
+ }
+ assert.equal(t.context.document.head.children.length,0);assert.equal(t.context.document.body.children.length,0);
+ t.context.location=new URL('https://bluefin.test/web/bluefin/');t.context.origin='null';
+ assert(!findElement(t.ui.offerRow(youtubeOffer(source)),e=>e.tagName==='BUTTON'));
+ await t.ui.openYouTubePlayer(source,'Video');
+ assert.equal(t.context.document.body.children.length,0);
+ assert.equal(t.requests.length,0);assert.equal(t.ui.state.player,null);
+});
+test('starting YouTube retires the existing library lease without using the provider URL as raw media',async()=>{
+ const t=setup(),players=fakeYouTube(t);
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);await t.ui.play(t.item);
+ const count=t.requests.filter(r=>r.options.method==='POST'&&new URL(r.url).pathname.endsWith('/leases')).length;
+ assert.equal(count,1);
+ await t.ui.openYouTubePlayer('https://youtu.be/M7lc1UVf-VE','Video');
+ try{
+  players[0].options.events.onReady({target:players[0]});
+  assert.equal(t.video.src,'');assert.equal(t.ui.state.player,null);
+  assert(t.requests.some(r=>r.options.method==='DELETE'&&new URL(r.url).pathname.includes('/leases/')));
+  assert.equal(t.requests.filter(r=>r.options.method==='POST'&&new URL(r.url).pathname.endsWith('/leases')).length,count);
+  assert(!t.requests.some(r=>r.url.includes('youtube.com')||r.url.includes('youtu.be')));
+  assert(!players[0].frame.src.includes('synthetic-private-bearer'));
+ }finally{t.ui.closeYouTubePlayer();await t.ui.signOut();}
+});
+
+test('YouTube offer action keeps keyboard focus inside the dialog and returns to its originating offer',async()=>{
+ const record={id:{kind:'tmdbMovie',value:597},title:'Video Fixture'},offer=youtubeOffer();
+ const t=setup({apiResponse:url=>{
+  if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[record]});
+  if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return jsonReply(record);
+  if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[{code:'US',name:'United States',services:[]}],sources:[]});
+  if(url.pathname==='/Bluefin/Catalog/Offers')return jsonReply({schemaVersion:1,identity:offer.identity,country:'US',
+   offers:[offer],sources:[{source:'tmdb-watch-page',status:'partial',scope:'regionalAvailability',coverage:'partial',attributions:[]}]});
+ }});
+ const document=t.context.document,create=document.createElement;
+ const all=element=>element.removed?[]:[element,...element.children.flatMap(all)];
+ document.createElement=tag=>{
+  const element=create(tag);
+  element.focus=()=>{document.activeElement=element;};
+  element.contains=child=>all(element).includes(child);
+  element.getClientRects=()=>element.removed?[]:[{}];
+  element.querySelectorAll=()=>all(element).filter(e=>!e.disabled&&
+   (['BUTTON','INPUT','SELECT','SUMMARY','IFRAME'].includes(e.tagName)||(e.tagName==='A'&&e.href)));
+  return element;
+ };
+ document.querySelectorAll=selector=>selector==='[data-focus-key]'?all(t.root).filter(e=>e.dataset.focusKey):[];
+ document.querySelector=selector=>[...all(t.root),...all(document.body)].find(e=>'#'+e.id===selector);
+ t.context.CSS={escape:value=>value};
+ const players=fakeYouTube(t);
+ await t.ui.openSearch();await t.ui.startSearch('Video Fixture',{scope:'movies'});
+ await findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ const key='youtube-play|youtube-fixture',start=findElement(t.root,e=>e.dataset.focusKey===key);
+ assert(start);start.focus();await start.listeners.click();
+ try{
+  assert.equal(players.length,1);players[0].options.events.onReady({target:players[0]});
+  const dialog=findElement(document.body,e=>e.id==='bluefin-provider-player'),close=findElement(dialog,e=>e.tagName==='BUTTON');
+  const fallback=findElement(dialog,e=>e.tagName==='A');
+  assert.equal(document.activeElement,close);
+  fallback.focus();let prevented=false;
+  t.documentEvents.keydown({key:'Tab',shiftKey:false,preventDefault(){prevented=true;}});
+  assert(prevented);assert.equal(document.activeElement,close);
+  t.documentEvents.keydown({key:'Tab',shiftKey:true,preventDefault(){}});
+  assert.equal(document.activeElement,fallback);
+  players[0].frame.focus();t.ui.render();assert.equal(document.activeElement,players[0].frame);
+  close.listeners.click();
+  assert.equal(document.activeElement.dataset.focusKey,key);
+  assert.equal(players[0].destroys,1);
+ }finally{t.ui.closeYouTubePlayer();}
+});
+
+test('HTTP application origins can embed the HTTPS YouTube player with their exact scheme and port',async()=>{
+ const t=setup(),players=fakeYouTube(t),source='https://youtu.be/M7lc1UVf-VE';
+ t.context.location=new URL('http://192.0.2.10:8096/web/bluefin/?view=public#detail');
+ t.context.origin='http://192.0.2.10:8096';t.context.isSecureContext=false;
+ const row=t.ui.offerRow(youtubeOffer(source));
+ assert(findElement(row,e=>e.tagName==='BUTTON'&&e.textContent.includes('Play in Bluefin')));
+ await t.ui.openYouTubePlayer(source,'Video');
+ try{
+  assert.equal(players.length,1);players[0].options.events.onReady({target:players[0]});
+  const url=new URL(players[0].frame.src);
+  assert.equal(url.origin,'https://www.youtube.com');
+  assert.equal(url.searchParams.get('origin'),'http://192.0.2.10:8096');
+  assert.equal(players[0].frame.referrerPolicy,'strict-origin-when-cross-origin');
+  assert(!players[0].frame.src.includes('view=public'));assert(!players[0].frame.src.includes('#detail'));
+  assert.equal(t.requests.length,0);assert.equal(t.video.src,'');
+ }finally{t.ui.closeYouTubePlayer();}
 });

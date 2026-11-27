@@ -701,3 +701,12 @@ svg{stroke-width:1.9}
 .guide-unavailable{display:block;padding:26px 14px;font-size:14px;color:var(--muted)}
 @media(prefers-reduced-motion:reduce){.virtual-list{scroll-behavior:auto}}
 @media(forced-colors:active){.guide-program.on-now{outline:2px solid Highlight}.guide-time-header,.guide-channel,.virtual-status{background:Canvas}}
+
+/* A provider-owned player stays mounted while catalog results refresh. */
+.youtube-dialog{box-sizing:border-box;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:20px;padding:16px;width:calc(100% - 32px);min-width:232px;max-width:960px;max-height:calc(100svh - 32px);overflow:auto;margin:auto}
+.youtube-dialog[open]{position:fixed;inset:16px;height:fit-content;z-index:50}
+.youtube-dialog::backdrop{background:#0008}
+.youtube-dialog .toolbar h2{font-size:20px;margin:0}
+.youtube-dialog .toolbar{margin-bottom:16px}
+.youtube-player-slot iframe{display:block;box-sizing:border-box;width:100%;height:auto;min-width:200px;min-height:200px;aspect-ratio:16/9;border:0}
+@media (forced-colors:active){.youtube-dialog{background:Canvas;color:CanvasText}}
