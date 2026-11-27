@@ -354,9 +354,19 @@ mod tests {
             assert_eq!(call(&Api::new(&request).unwrap(),"sportsScoreboard").unwrap_err(),"Unsupported sports league");
         }
         request["league"]=json!("nhl");
-        for id in ["","1/2","%2e%2e","１２３","123?x=1"] {
-            request["eventId"]=json!(id);
-            assert_eq!(call(&Api::new(&request).unwrap(),"sportsEvent").unwrap_err(),"Invalid sports event");
+        for (id, expected) in [
+            ("", "Invalid eventId"),
+            ("1/2", "Invalid sports event"),
+            ("%2e%2e", "Invalid sports event"),
+            ("１２３", "Invalid sports event"),
+            ("123?x=1", "Invalid sports event"),
+            ("123456789012345678901", "Invalid sports event"),
+        ] {
+            request["eventId"] = json!(id);
+            assert_eq!(
+                call(&Api::new(&request).unwrap(), "sportsEvent").unwrap_err(),
+                expected
+            );
         }
     }
 

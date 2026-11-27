@@ -1028,11 +1028,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn cache_walk_accepts_search_only_ancestors_without_following_links() {
         use std::os::unix::fs::{symlink, PermissionsExt};
-        assert_ne!(
-            unsafe { libc::geteuid() },
-            0,
-            "requires an unprivileged test user"
-        );
+        // A user namespace can map this process to UID 0 while removing all
+        // DAC capabilities. Prove the permission boundary with the read-denial
+        // assertion below instead of treating the numeric UID as privilege.
         let p = root();
         let ancestor = p.join("search-only");
         let cache = ancestor.join("cache");
@@ -1049,7 +1047,9 @@ mod tests {
         let _cleanup = Cleanup(p.clone(), ancestor.clone());
         std::fs::set_permissions(&ancestor, std::fs::Permissions::from_mode(0o111)).unwrap();
         assert_eq!(
-            File::open(&ancestor).unwrap_err().kind(),
+            File::open(&ancestor)
+                .expect_err("search-only ancestor must deny directory reads")
+                .kind(),
             std::io::ErrorKind::PermissionDenied
         );
         let d = Dir::root(cache.to_str().unwrap()).unwrap();
