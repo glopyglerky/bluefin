@@ -1850,40 +1850,14 @@ struct PublicMusicDetailView: View {
     @StateObject private var libraryMatches = CatalogLibraryModel()
     var body: some View {
         List {
-            Section {
-                HStack(alignment: .top, spacing: 16) {
-                    AsyncImage(url: item.artwork) { image in image.resizable().scaledToFit() }
-                        placeholder: { Image(systemName: item.identity.kind == "artist" ? "person.crop.square" : "music.note") }
-                        .frame(width: 120, height: 120).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 6) { Text(item.title).font(.title2); Text(item.subtitle).foregroundStyle(.secondary) }
-                }
-                if let credit = item.artworkCredit {
-                    Link(credit.author, destination: credit.url)
-                    if let license = credit.licenseUrl { Link(credit.license, destination: license) }
-                } else if item.artwork != nil {
-                    Link("Cover Art Archive", destination: URL(string: "https://coverartarchive.org/")!)
-                }
-                if let description = detail?.description, !description.isEmpty { Text(description) }
-                ForEach(detail?.facts ?? []) { fact in LabeledContent(fact.label, value: fact.value) }
-                if detail == nil && !failed { ProgressView("Loading music details") }
-                if failed { Button("Retry music details") { attempt += 1 } }
-            }
-            CatalogLibrarySection(identity: item.identity, model: libraryMatches)
-            PublicCatalogAccessSection(identity: item.identity)
-            if let tracks = detail?.tracks, !tracks.isEmpty { trackSection(tracks) }
-            if let related = detail?.related, !related.isEmpty {
-                Section("Related music") {
-                    ForEach(related) { relatedItem in
-                        NavigationLink { PublicMusicDetailView(initial: relatedItem) } label: {
-                            VStack(alignment: .leading) { Text(relatedItem.title); Text(relatedItem.subtitle).font(.caption).foregroundStyle(.secondary) }
-                        }
-                    }
-                }
-            }
-            Section("Catalog source") {
-                Link("View on MusicBrainz", destination: item.sourceUrl)
-                if let detail { PublicCatalogCoverage(sources: detail.sources) }
-            }
+            TupleView((
+                metadataSection,
+                CatalogLibrarySection(identity: item.identity, model: libraryMatches),
+                PublicCatalogAccessSection(identity: item.identity),
+                tracks,
+                relatedMusic,
+                sourceSection
+            ))
         }
         .navigationTitle(item.title)
         .task(id: initial.id + ":" + String(attempt)) {
@@ -1898,6 +1872,81 @@ struct PublicMusicDetailView: View {
                 guard !Task.isCancelled else { return }
                 failed = true
             }
+        }
+    }
+
+    private var metadataSection: some View {
+        Section {
+            TupleView((
+                musicHeading,
+                artworkCredit,
+                musicDescription,
+                ForEach(detail?.facts ?? []) { fact in
+                    HStack {
+                        Text(fact.label)
+                        Spacer()
+                        Text(fact.value).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                },
+                loadingStatus
+            ))
+        }
+    }
+
+    private var musicHeading: some View {
+        HStack(alignment: .top, spacing: 16) {
+            AsyncImage(url: item.artwork) { image in image.resizable().scaledToFit() }
+                placeholder: { Image(systemName: item.identity.kind == "artist" ? "person.crop.square" : "music.note") }
+                .frame(width: 120, height: 120).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.title).font(.title2)
+                Text(item.subtitle).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var artworkCredit: some View {
+        if let credit = item.artworkCredit {
+            Link(credit.author, destination: credit.url)
+            if let license = credit.licenseUrl { Link(credit.license, destination: license) }
+        } else if item.artwork != nil {
+            Link("Cover Art Archive", destination: URL(string: "https://coverartarchive.org/")!)
+        }
+    }
+
+    @ViewBuilder private var loadingStatus: some View {
+        if failed { Button("Retry music details") { attempt += 1 } }
+        else if detail == nil { ProgressView("Loading music details") }
+    }
+
+    @ViewBuilder private var musicDescription: some View {
+        if let description = detail?.description, !description.isEmpty { Text(description) }
+    }
+
+    @ViewBuilder private var tracks: some View {
+        if let tracks = detail?.tracks, !tracks.isEmpty { trackSection(tracks) }
+    }
+
+    @ViewBuilder private var relatedMusic: some View {
+        if let related = detail?.related, !related.isEmpty {
+            Section("Related music") {
+                ForEach(related) { relatedItem in
+                    NavigationLink { PublicMusicDetailView(initial: relatedItem) } label: {
+                        VStack(alignment: .leading) {
+                            Text(relatedItem.title)
+                            Text(relatedItem.subtitle).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var sourceSection: some View {
+        Section("Catalog source") {
+            Link("View on MusicBrainz", destination: item.sourceUrl)
+            if let detail { PublicCatalogCoverage(sources: detail.sources) }
         }
     }
 
