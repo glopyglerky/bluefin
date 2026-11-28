@@ -194,3 +194,14 @@ test('retired entity activity is pruned locally after a library refresh',async t
  assert.deepEqual(JSON.parse(f.persisted.getItem(f.model.historyKey)).entries,[]);
  assert.equal(f.model.historyEnabled,true);
 });
+
+test('partial indexing retains history for source pages that have not arrived yet',async t=>{
+ const f=fixture(t,{personal:async({kind,offset})=>kind==='track'?
+  {Items:Array.from({length:offset?1:100},(_,i)=>({Id:'song'+(offset+i),Type:'Audio',Name:'Song '+(offset+i)})),TotalRecordCount:101}:{Items:[],TotalRecordCount:0}});
+ await f.model.prepare();assert.equal(f.model.incomplete,true);
+ f.engine.webMusicLibraryRecommend=()=>JSON.stringify({items:[],reasons:[],ignoredSignalIds:['future-song']});
+ f.model.setHistory(true);f.model.remember({id:'future-song'});
+ assert.equal(f.model.signals.has('future-song'),true);
+ await f.model.loadMore();assert.equal(f.model.incomplete,false);
+ assert.equal(f.model.signals.has('future-song'),false);
+});

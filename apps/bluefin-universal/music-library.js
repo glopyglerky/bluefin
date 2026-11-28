@@ -303,7 +303,7 @@ class Controller{
    const reply=this.call('Recommend',{context:this.contextKey,revision:this.revision,signals:Array.from(this.signals.values()),nowDay:nowDay(),limit:8});
    if(Array.isArray(reply?.items)&&reply.items.length<=50)this.recommended=reply.items;
    for(const item of reply?.reasons||[])this.reasons.set(item.id,clean(item.reason,240));
-   if(Array.isArray(reply?.ignoredSignalIds)){
+   if(!this.incomplete&&this.skipped===0&&Array.isArray(reply?.ignoredSignalIds)){
     let changed=false;
     for(const id of reply.ignoredSignalIds)if(typeof id==='string'&&this.signals.delete(id))changed=true;
     if(changed)this.saveHistory();
