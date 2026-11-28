@@ -77,4 +77,34 @@ final class UnifiedMusicTests: XCTestCase {
         let prepared = try JSONDecoder().decode(LocalAssistancePrepared.self, from: JSONSerialization.data(withJSONObject: music))
         XCTAssertEqual(prepared.response_format, "music_intent")
     }
+    func testProviderIdentitiesDescribeOnlyTheActualEntityKind() {
+        let recording = "22222222-2222-4222-8222-222222222222"
+        let release = "33333333-3333-4333-8333-333333333333"
+        let input = ["MusicBrainzTrack": "11111111-1111-4111-8111-111111111111",
+            "MusicBrainzRecording": recording, "MusicBrainzAlbum": release,
+            "MusicBrainzArtist": "44444444-4444-4444-8444-444444444444"]
+        let tracks = UnifiedMusicLibraryModel.personalIdentities(input, kind: "track")
+        XCTAssertEqual(tracks.map(\.namespace), ["musicbrainzRecording"])
+        XCTAssertEqual(tracks.map(\.id), [recording])
+        let albums = UnifiedMusicLibraryModel.personalIdentities(input, kind: "album")
+        XCTAssertEqual(albums.map(\.namespace), ["musicbrainzRelease"])
+        XCTAssertEqual(albums.map(\.id), [release])
+        XCTAssertTrue(UnifiedMusicLibraryModel.personalIdentities(input, kind: "playlist").isEmpty)
+        XCTAssertTrue(UnifiedMusicLibraryModel.personalIdentities(["MusicBrainzTrack": recording], kind: "track").isEmpty)
+        var value = observation()
+        value.identities = [UnifiedMusicIdentity(namespace: "musicbrainzArtist", id: recording)]
+        XCTAssertFalse(UnifiedMusicLibraryModel.validObservation(value))
+        value.identities = tracks
+        XCTAssertTrue(UnifiedMusicLibraryModel.validObservation(value))
+    }
+
+    func testRecommendationReplySupportsAbsentAndExplicitStaleSignalIDs() throws {
+        let prior = try JSONDecoder().decode(UnifiedMusicRecommendations.self,
+            from: Data(#"{"items":[],"reasons":[]}"#.utf8))
+        XCTAssertEqual(prior.ignoredSignalIds ?? [], [])
+        let current = try JSONDecoder().decode(UnifiedMusicRecommendations.self,
+            from: Data(#"{"items":[],"reasons":[],"ignoredSignalIds":["removed-entity"]}"#.utf8))
+        XCTAssertEqual(current.ignoredSignalIds, ["removed-entity"])
+    }
+
 }

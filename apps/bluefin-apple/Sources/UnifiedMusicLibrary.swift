@@ -60,10 +60,11 @@ private struct UnifiedMusicPage: Decodable, Sendable {
     let hasMore: Bool
     let needsInterpretation: Bool?
 }
-private struct UnifiedMusicRecommendations: Decodable, Sendable {
+struct UnifiedMusicRecommendations: Decodable, Sendable {
     struct Reason: Decodable, Sendable { let id: String; let reason: String }
     let items: [UnifiedMusicEntity]
     let reasons: [Reason]
+    let ignoredSignalIds: [String]?
 }
 private struct UnifiedMusicPreferences: Codable {
     var personalize = false
@@ -126,6 +127,7 @@ enum UnifiedMusicAction {
     private var currentQuery = ""
     private var currentKind: String?
     private var capped = false
+    private var refreshWasPaused = false
     private let observationLimit = 10_000
 
     private static func key(kind: String, source: UnifiedMusicSource) -> String {
@@ -152,7 +154,7 @@ enum UnifiedMusicAction {
             if personalize {
                 signals = try MusicServicesVault.load([String: UnifiedMusicSignal].self, namespace: next, item: "unified-activity") ?? [:]
             }
-        } catch { personalize = false; understandQueries = false; signals = [:]; problem = "Saved music preferences could not be read. Personalization is off." }
+        } catch { preferences = UnifiedMusicPreferences(); personalize = false; understandQueries = false; signals = [:]; problem = "Saved music preferences could not be read. Personalization is off." }
         appleObserver = Publishers.CombineLatest(store.appleMusic.$contentEpoch, store.appleMusic.$connected).dropFirst().sink { [weak self, weak store] _ in
             Task { @MainActor in if let self, let store { self.bind(to: store) } }
         }
@@ -178,7 +180,8 @@ enum UnifiedMusicAction {
         stagedObservations = [:]; stagedActions = [:]; signals = [:]
         counts = .empty; total = 0; revision = nil; hasMore = false; loading = false; searching = false
         progress = ""; notices = []; problem = nil; appliedIntent = nil; needsInterpretation = false
-        personalize = false; understandQueries = false; currentQuery = ""; currentKind = nil
+        preferences = UnifiedMusicPreferences()
+        personalize = false; understandQueries = false; currentQuery = ""; currentKind = nil; refreshWasPaused = false
     }
 
     private func check(_ epoch: UUID) throws {
@@ -189,7 +192,7 @@ enum UnifiedMusicAction {
     func refresh() {
         guard current, !loading, let store else { return }
         let epoch = generation
-        loading = true; problem = nil; notices = []; capped = false
+        loading = true; problem = nil; notices = []; capped = false; refreshWasPaused = false
         stagedObservations = observations; stagedActions = actions
         seedKnownItems(store)
         work = Task { [weak self, weak store] in
@@ -222,7 +225,20 @@ enum UnifiedMusicAction {
         }
     }
 
-    func pauseRefresh() { work?.cancel() }
+    func pauseRefresh() {
+        refreshWasPaused = loading
+        work?.cancel()
+    }
+
+    func resumeRefresh() {
+        guard refreshWasPaused else { return }
+        let epoch = generation, previousWork = work
+        Task {
+            await previousWork?.value
+            guard generation == epoch, current, refreshWasPaused else { return }
+            refresh()
+        }
+    }
 
     private func seedKnownItems(_ store: LibraryStore) {
         if store.appleMusic.connected, store.appleMusic.source == .library,
@@ -368,20 +384,41 @@ enum UnifiedMusicAction {
         row.year = item.ProductionYear.flatMap { (1000...3000).contains($0) ? $0 : nil }
         row.genres = Self.genres(item.Genres ?? [])
         row.durationMs = item.RunTimeTicks.flatMap { $0 >= 10_000 && $0 <= 864_000_000_000 ? Int($0 / 10_000) : nil }
-        for (key, value) in item.ProviderIds ?? [:] {
-            let name = key.lowercased()
-            let namespace = ["musicbrainzartist": "musicbrainzArtist", "musicbrainzrecording": "musicbrainzRecording",
-                "musicbrainztrack": "musicbrainzRecording", "musicbrainzalbum": "musicbrainzRelease",
-                "musicbrainzrelease": "musicbrainzRelease", "musicbrainzreleasegroup": "musicbrainzReleaseGroup"][name]
-            if let namespace, let uuid = UUID(uuidString: value) { if uuid.uuidString != "00000000-0000-0000-0000-000000000000" {
-                    row.identities.append(UnifiedMusicIdentity(namespace: namespace, id: uuid.uuidString.lowercased()))
-                } }
-            if name == "isrc" { row.isrc = Self.isrc(value) }
-            if ["applemusic", "applemusiccatalog"].contains(name), Self.numericID(value) {
-                row.identities.append(UnifiedMusicIdentity(namespace: "appleMusicCatalog", id: value))
-            }
+        row.identities = Self.personalIdentities(item.ProviderIds ?? [:], kind: kind)
+        if kind == "track" {
+            row.isrc = (item.ProviderIds ?? [:]).first(where: { $0.key.lowercased() == "isrc" }).flatMap { Self.isrc($0.value) }
         }
         return (row, .library(item))
+    }
+
+    /// Provider identity keys describe different entity kinds. In particular,
+    /// MusicBrainzTrack identifies a release track, not a MusicBrainz recording.
+    nonisolated static func personalIdentities(_ values: [String: String], kind: String) -> [UnifiedMusicIdentity] {
+        let namespaces: [String: String]
+        switch kind {
+        case "artist": namespaces = ["musicbrainzartist": "musicbrainzArtist"]
+        case "track": namespaces = ["musicbrainzrecording": "musicbrainzRecording"]
+        case "album": namespaces = ["musicbrainzalbum": "musicbrainzRelease",
+            "musicbrainzrelease": "musicbrainzRelease", "musicbrainzreleasegroup": "musicbrainzReleaseGroup"]
+        default: return []
+        }
+        var result: [UnifiedMusicIdentity] = []
+        for key in values.keys.sorted() {
+            guard let value = values[key] else { continue }
+            let name = key.lowercased()
+            let identity: UnifiedMusicIdentity?
+            if let namespace = namespaces[name], let uuid = UUID(uuidString: value),
+               uuid.uuidString != "00000000-0000-0000-0000-000000000000" {
+                identity = UnifiedMusicIdentity(namespace: namespace, id: uuid.uuidString.lowercased())
+            } else if ["applemusic", "applemusiccatalog"].contains(name), numericID(value) {
+                identity = UnifiedMusicIdentity(namespace: "appleMusicCatalog", id: value)
+            } else { identity = nil }
+            if let identity, !result.contains(where: { $0.namespace == identity.namespace && $0.id == identity.id }) {
+                // Conflicting aliases stay visible to validation; never choose an arbitrary identity.
+                result.append(identity)
+            }
+        }
+        return result
     }
 
     nonisolated static func numericID(_ value: String) -> Bool {
@@ -422,6 +459,8 @@ enum UnifiedMusicAction {
         guard ["artist", "album", "track", "playlist"].contains(value.kind),
               ["appleMusic", "personalLibrary", "fileImport"].contains(value.source.provider),
               text(value.source.account, maximum: 512), text(value.source.id, maximum: 256),
+              value.source.account == value.source.account.trimmingCharacters(in: .whitespacesAndNewlines),
+              value.source.id == value.source.id.trimmingCharacters(in: .whitespacesAndNewlines),
               text(value.title, maximum: 1024), value.artists.count <= 16,
               value.artists.allSatisfy({ text($0, maximum: 512) }),
               value.genres.count <= 32, value.genres.allSatisfy({ text($0, maximum: 128) }),
@@ -431,6 +470,24 @@ enum UnifiedMusicAction {
         if let version = value.version, !text(version, maximum: 1024) { return false }
         if let duration = value.durationMs, !(1...86_400_000).contains(duration) { return false }
         if let year = value.year, !(1000...3000).contains(year) { return false }
+        let namespaces: Set<String>
+        switch value.kind {
+        case "artist": namespaces = ["musicbrainzArtist", "appleMusicCatalog"]
+        case "album": namespaces = ["musicbrainzRelease", "musicbrainzReleaseGroup", "appleMusicCatalog"]
+        case "track": namespaces = ["musicbrainzRecording", "appleMusicCatalog"]
+        default: namespaces = []
+        }
+        for identity in value.identities {
+            guard namespaces.contains(identity.namespace) else { return false }
+            if identity.namespace == "appleMusicCatalog" {
+                guard (1...128).contains(identity.id.utf8.count),
+                      identity.id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0) }) else { return false }
+            } else {
+                guard let uuid = UUID(uuidString: identity.id),
+                      uuid.uuidString != "00000000-0000-0000-0000-000000000000" else { return false }
+            }
+        }
+        if let code = value.isrc, value.kind != "track" || isrc(code) == nil { return false }
         return true
     }
     nonisolated private static func isrc(_ value: String?) -> String? {
@@ -445,7 +502,7 @@ enum UnifiedMusicAction {
         date.map { Calendar(identifier: .gregorian).component(.year, from: $0) }.flatMap { (1000...3000).contains($0) ? $0 : nil }
     }
     nonisolated private static func genres(_ values: [String]) -> [String] {
-        Array(values.filter { !$0.isEmpty && $0.utf8.count <= 128 }.prefix(32))
+        values
     }
     nonisolated static func kindTitle(_ kind: String) -> String {
         ["artist": "artists", "album": "albums", "track": "songs", "playlist": "playlists"][kind] ?? "items"
@@ -534,10 +591,12 @@ enum UnifiedMusicAction {
         guard current, let namespace else { return }
         personalize = enabled; preferences.personalize = enabled
         if !enabled { signals = [:]; recommendations = []; recommendationReasons = [:]; recommendationGeneration = UUID() }
-        do {
-            try MusicServicesVault.save(preferences, namespace: namespace, item: "unified-preferences")
-            if !enabled { try MusicServicesVault.remove(namespace: namespace, item: "unified-activity") }
-        } catch { personalize = false; preferences.personalize = false; problem = "The music privacy preference could not be saved. Personalization is off for this session." }
+        if !enabled {
+            do { try MusicServicesVault.remove(namespace: namespace, item: "unified-activity") }
+            catch { problem = "Personalization is off, but saved selection history could not be removed from this device." }
+        }
+        do { try MusicServicesVault.save(preferences, namespace: namespace, item: "unified-preferences") }
+        catch { personalize = false; preferences.personalize = false; problem = "The music privacy preference could not be saved. Personalization is off for this session." }
         if personalize { Task { await loadRecommendations() } }
     }
     func setUnderstandQueries(_ enabled: Bool) {
@@ -551,7 +610,7 @@ enum UnifiedMusicAction {
         guard current, personalize, let namespace else { return }
         let day = UInt32(max(0, min(Double(UInt32.max), floor(Date().timeIntervalSince1970 / 86400))))
         var value = signals[entity.id] ?? UnifiedMusicSignal(id: entity.id, selectedCount: 0, liked: false, lastSelectedDay: nil)
-        value.selectedCount = min(1_000_000, value.selectedCount + 1); value.lastSelectedDay = day
+        value.selectedCount = min(999_999, value.selectedCount) + 1; value.lastSelectedDay = day
         value.liked = entity.sources.contains { source in
             if case .library(let item)? = action(for: source, kind: entity.kind) { return item.UserData?.IsFavorite == true }
             return false
@@ -576,6 +635,11 @@ enum UnifiedMusicAction {
                 fields: ["context": context, "revision": revision, "signals": encoded, "nowDay": day, "limit": 12])
             try check(epoch)
             guard recommendationGeneration == request, self.revision == revision, personalize else { return }
+            if let namespace, let ignored = result.ignoredSignalIds, !ignored.isEmpty {
+                for id in ignored { signals.removeValue(forKey: id) }
+                do { try MusicServicesVault.save(signals, namespace: namespace, item: "unified-activity") }
+                catch { problem = "Removed music could not be cleared from local selection history." }
+            }
             recommendations = result.items
             recommendationReasons = Dictionary(result.reasons.map { ($0.id, $0.reason) }, uniquingKeysWith: { first, _ in first })
         } catch { if recommendationGeneration == request && generation == epoch { recommendations = [] } }

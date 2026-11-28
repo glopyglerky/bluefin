@@ -144,7 +144,7 @@ struct UnifiedMusicLibraryView: View {
         .onChange(of: scenePhase) {
             if $0 != .active { assistance.cancel() }
             if $0 == .background { model.pauseRefresh() }
-            if $0 == .active { model.bind(to: store); store.appleMusic.refreshIfConnected() }
+            if $0 == .active { model.bind(to: store); model.resumeRefresh(); store.appleMusic.refreshIfConnected() }
         }
         .onDisappear { assistance.cancel() }
     }
@@ -259,9 +259,12 @@ private struct UnifiedMusicEntityView: View {
 
     @ViewBuilder private func sourceRow(_ source: UnifiedMusicSource, action: UnifiedMusicAction) -> some View {
         switch action {
-        case .song, .device:
+        case .song(let song):
             Button { model.play(entity, source: source) } label: { Label("Play from \(source.label)", systemImage: "play.fill") }
-                .disabled(!entity.available || store.startingPlayback)
+                .disabled(song.playParameters == nil || !store.appleMusic.canPlay || store.startingPlayback)
+        case .device:
+            Button { model.play(entity, source: source) } label: { Label("Play from \(source.label)", systemImage: "play.fill") }
+                .disabled(store.startingPlayback)
         case .album, .artist, .playlist:
             NavigationLink(destination: AppleMusicUnifiedDestination(model: store.appleMusic, item: action, epoch: store.appleMusic.contentEpoch)) {
                 Label(source.label, systemImage: "music.note")
