@@ -125,11 +125,12 @@ test('identity-bearing text is never truncated into a false duplicate',()=>{
  ])assert.equal(personalObservation(changed,'listener'),null);
  assert.equal(appleObservation({id:'i.one',type:'library-songs',attributes:{name:'X'.repeat(1025),artistName:'Artist'}},'apple'),null);
 });
-test('recording identity aliases agree or are excluded as contradictory source metadata',()=>{
- const first='11111111-1111-4111-8111-111111111111',second='22222222-2222-4222-8222-222222222222';
- const source={Id:'one',Type:'Audio',Name:'Song',ProviderIds:{MusicBrainzTrack:first}};
- assert.deepEqual(personalObservation(source,'listener').identities,[{namespace:'musicbrainzRecording',id:first}]);
- assert.equal(personalObservation({...source,ProviderIds:{MusicBrainzTrack:first,MusicBrainzRecording:second}},'listener'),null);
+test('release-track IDs never become recording identities',()=>{
+ const track='11111111-1111-4111-8111-111111111111',recording='22222222-2222-4222-8222-222222222222';
+ const source={Id:'one',Type:'Audio',Name:'Song',ProviderIds:{MusicBrainzTrack:track}};
+ assert.deepEqual(personalObservation(source,'listener').identities,[]);
+ assert.deepEqual(personalObservation({...source,ProviderIds:{MusicBrainzTrack:track,MusicBrainzRecording:recording}},'listener').identities,
+  [{namespace:'musicbrainzRecording',id:recording}]);
 });
 test('visible music loads remaining pages progressively and stops when leaving the page',async t=>{
  const queued=[],canceled=new Set();

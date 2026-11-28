@@ -47,7 +47,7 @@ function personalObservation(item,account){
   if(!kind||!validId(item?.Id))return null;
   if(kind==='playlist'&&item.MediaType!=='Audio'&&item.PlaylistMediaType!=='Audio')return null;
   const ids=new Map(Object.entries(item.ProviderIds||{}).map(([key,value])=>[key.toLowerCase(),value])),identities=[];
-  const permitted={artist:[['musicbrainzArtist',['musicbrainzartist']]],album:[['musicbrainzRelease',['musicbrainzalbum']],['musicbrainzReleaseGroup',['musicbrainzreleasegroup']]],track:[['musicbrainzRecording',['musicbrainzrecording','musicbrainztrack']]],playlist:[]};
+  const permitted={artist:[['musicbrainzArtist',['musicbrainzartist']]],album:[['musicbrainzRelease',['musicbrainzalbum']],['musicbrainzReleaseGroup',['musicbrainzreleasegroup']]],track:[['musicbrainzRecording',['musicbrainzrecording']]],playlist:[]};
   for(const [namespace,keys]of permitted[kind]){
    const values=Array.from(new Set(keys.map(key=>ids.get(key)).filter(uuid).map(value=>value.toLowerCase())));
    if(values.length>1)return null;
