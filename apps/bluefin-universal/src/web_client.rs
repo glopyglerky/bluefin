@@ -295,3 +295,75 @@ pub fn room_projection(observation: &str) -> Result<String, JsValue> {
         "paused":target.paused, "seek":target.seek,
     })))
 }
+
+/// Pure metadata matching works before any account, player or GPU initialization.
+#[wasm_bindgen(js_name = webMusicServicesMatch)]
+pub fn music_services_match(request: &str) -> Result<String, JsValue> {
+    if request.len() > bluefin_contract::music_services::MAX_REQUEST_BYTES {
+        return Err(JsValue::from_str("Music request limit exceeded."));
+    }
+    let request = serde_json::from_str(request)
+        .map_err(|_| JsValue::from_str("Invalid music match request."))?;
+    let result = bluefin_contract::music_services::match_track(&request)
+        .map_err(JsValue::from_str)?;
+    serde_json::to_string(&result).map_err(|_| JsValue::from_str("Could not encode music match."))
+}
+
+/// Compares complete source order to retained successful occurrence high-water history.
+#[wasm_bindgen(js_name = webMusicServicesAdditions)]
+pub fn music_services_additions(request: &str) -> Result<String, JsValue> {
+    if request.len() > bluefin_contract::music_services::MAX_REQUEST_BYTES {
+        return Err(JsValue::from_str("Music request limit exceeded."));
+    }
+    let request = serde_json::from_str(request)
+        .map_err(|_| JsValue::from_str("Invalid playlist additions request."))?;
+    let result = bluefin_contract::music_services::additions(&request)
+        .map_err(JsValue::from_str)?;
+    serde_json::to_string(&result).map_err(|_| JsValue::from_str("Could not encode playlist additions."))
+}
+
+/// Parses a bounded user-selected export without a service or filesystem request.
+#[wasm_bindgen(js_name = webMusicServicesImport)]
+pub fn music_services_import(request: &str) -> Result<String, JsValue> {
+    if request.len() > bluefin_contract::music_services::MAX_REQUEST_BYTES {
+        return Err(JsValue::from_str("Music request limit exceeded."));
+    }
+    let request = serde_json::from_str(request)
+        .map_err(|_| JsValue::from_str("Invalid playlist import request."))?;
+    let result = bluefin_contract::music_services::import_playlist(&request)
+        .map_err(JsValue::from_str)?;
+    serde_json::to_string(&result).map_err(|_| JsValue::from_str("Could not encode imported playlist."))
+}
+
+
+// This cache is independent of the renderer/player and never reaches the server.
+thread_local! {
+    static MUSIC_LIBRARY: RefCell<bluefin_contract::unified_music::LibraryCache> =
+        RefCell::new(bluefin_contract::unified_music::LibraryCache::default());
+}
+fn music_library_call(operation: &str, request: &str) -> Result<String, JsValue> {
+    MUSIC_LIBRARY.with(|cell| {
+        let mut cache=cell.try_borrow_mut().map_err(|_|JsValue::from_str("Local library is busy."))?;
+        cache.execute(operation,request).map_err(JsValue::from_str)
+    })
+}
+#[wasm_bindgen(js_name = webMusicLibraryReplace)]
+pub fn music_library_replace(request: &str) -> Result<String, JsValue> {
+    music_library_call("musicLibraryReplace",request)
+}
+#[wasm_bindgen(js_name = webMusicLibraryPage)]
+pub fn music_library_page(request: &str) -> Result<String, JsValue> {
+    music_library_call("musicLibraryPage",request)
+}
+#[wasm_bindgen(js_name = webMusicLibrarySearch)]
+pub fn music_library_search(request: &str) -> Result<String, JsValue> {
+    music_library_call("musicLibrarySearch",request)
+}
+#[wasm_bindgen(js_name = webMusicLibraryRecommend)]
+pub fn music_library_recommend(request: &str) -> Result<String, JsValue> {
+    music_library_call("musicLibraryRecommend",request)
+}
+#[wasm_bindgen(js_name = webMusicLibraryClear)]
+pub fn music_library_clear(request: &str) -> Result<String, JsValue> {
+    music_library_call("musicLibraryClear",request)
+}

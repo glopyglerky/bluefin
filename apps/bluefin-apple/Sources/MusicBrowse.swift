@@ -6,14 +6,23 @@ private enum MusicDestination: String, CaseIterable, Identifiable {
 }
 
 private enum MusicSource: String, CaseIterable, Identifiable {
-    case appleMusic = "Apple Music", library = "Your library"
+    case unified = "Your music", appleMusic = "Apple Music", library = "Library"
     var id: String { rawValue }
 }
 
 /// Provider music has the same top-level home as connected-library music.
 struct MusicHubView: View {
     @EnvironmentObject private var store: LibraryStore
-    var body: some View { MusicSourcesView(appleMusic: store.appleMusic) }
+    var body: some View {
+        MusicSourcesView(appleMusic: store.appleMusic)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink(destination: MusicServicesView()) {
+                        Label("Music services", systemImage: "person.crop.circle.badge.plus")
+                    }.accessibilityIdentifier("musicServices")
+                }
+            }
+    }
 }
 
 private struct MusicSourcesView: View {
@@ -24,13 +33,15 @@ private struct MusicSourcesView: View {
 
     private var selection: Binding<MusicSource> {
         Binding(get: {
-            source ?? (store.preview ? .library : appleMusic.connected || !store.signedIn ? .appleMusic : .library)
+            source ?? (store.preview ? .library : .unified)
         }, set: { source = $0 })
     }
 
     var body: some View {
         Group {
-            if selection.wrappedValue == .appleMusic {
+            if selection.wrappedValue == .unified {
+                UnifiedMusicLibraryView()
+            } else if selection.wrappedValue == .appleMusic {
                 AppleMusicView(isRoot: true)
             } else if store.signedIn {
                 libraryDestination
@@ -57,7 +68,7 @@ private struct MusicSourcesView: View {
             .background(BluefinStyle.background, ignoresSafeAreaEdges: [])
         }
         .onChange(of: appleMusic.connected) { connected in
-            if connected { source = .appleMusic }
+            if connected { source = .unified }
         }
         .onChange(of: store.accountContext) { _ in
             source = nil

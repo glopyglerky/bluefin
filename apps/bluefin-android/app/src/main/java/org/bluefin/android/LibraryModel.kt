@@ -60,6 +60,16 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     )
     private val previousShelves = ArrayDeque<Shelf>()
     val canGoBack: Boolean get() = selected != null || parentId != null || section != "Home"
+    val unifiedMusicRoot: Boolean get() = section == "Music" && selected == null && parentId == null && artistId == null
+    private var localMusic: AndroidMusicLibrary? = null
+    internal fun localMusicLibrary(): AndroidMusicLibrary {
+        val owner = checkNotNull(core.account)
+        localMusic?.takeIf { it.owner == owner }?.let { return it }
+        localMusic?.retire()
+        return AndroidMusicLibrary(core, owner, viewModelScope).also { localMusic = it }
+    }
+    private fun retireLocalMusic() { localMusic?.retire(); localMusic = null }
+    override fun onCleared() { retireLocalMusic(); super.onCleared() }
 
     fun openSection(name: String) {
         if (name == "Search") {
@@ -270,6 +280,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     }
     fun accountReady(done: () -> Unit) {
         val destination = section.takeIf { it in setOf("Home", "Sports", "TV Shows", "Movies", "Live TV", "Music", "Search", "Library") } ?: "Home"
+        retireLocalMusic()
         demo = false
         queue = emptyList()
         searchFilters = MediaSearchFilters(); searchFacets = MediaSearchFacets(); facetsOwner = null; homeHistoryGeneration = null
@@ -293,6 +304,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signOut() {
+        retireLocalMusic()
         job?.cancel(); ++generation; busy = true
         viewModelScope.launch {
             val result = runCatching { core.logout() }

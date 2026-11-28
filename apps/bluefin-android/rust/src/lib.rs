@@ -10,21 +10,42 @@ use std::{
     sync::Mutex,
 };
 const MAX_INPUT: usize = 65536;
+const MAX_LOCAL_REPLACE: usize = 8 * 1024 * 1024;
+fn local_music_operation(op: &str) -> bool {
+    matches!(
+        op,
+        "musicLibraryReplace"
+            | "musicLibraryPage"
+            | "musicLibrarySearch"
+            | "musicLibraryRecommend"
+            | "musicLibraryClear"
+    )
+}
 const MAX_OUTPUT: usize = 8 * 1024 * 1024;
 static CALL: Mutex<()> = Mutex::new(());
 fn dispatch(input: &str) -> Value {
     let result = (|| -> Result<Value, String> {
-        if input.len() > MAX_INPUT {
+        if input.len() > MAX_LOCAL_REPLACE {
             return Err("Request too large".into());
         }
         let mut v: Value = serde_json::from_str(input).map_err(|_| "Invalid JSON")?;
         if !v.is_object() {
             return Err("Invalid request object".into());
         }
+        let operation = v["operation"].as_str().unwrap_or("").to_owned();
+        if input.len() > MAX_INPUT && operation != "musicLibraryReplace" {
+            return Err("Request too large".into());
+        }
         if v.get("clientPlatform").is_some_and(|p| p != "android") {
             return Err("Android identity cannot be overridden".into());
         }
         v["clientPlatform"] = json!("android");
+        // The exact pure-library allowlist has its own Rust cache mutex and no Api,
+        // session, runtime or network work. Cached queries must not wait for HTTP.
+        if local_music_operation(&operation) {
+            return bluefin_apple_core::call(&v);
+        }
+        let _guard = CALL.lock().map_err(|_| "Bridge unavailable")?;
         // The current core has Apple identity/profiles. Require an explicit parent-owned
         // capability contract before making ANY server request on Android.
         let support = bluefin_apple_core::call(&json!({"operation":"androidSupport"}));
@@ -55,7 +76,6 @@ pub extern "system" fn Java_org_bluefin_android_NativeCore_invoke(
     input: JString,
 ) -> jstring {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        let _guard = CALL.lock().map_err(|_| "Bridge unavailable")?;
         let raw: String = env
             .get_string(&input)
             .map_err(|_| "Invalid JNI string")?
@@ -83,6 +103,20 @@ mod tests {
     fn rejects_large_and_invalid_input() {
         assert_eq!(dispatch(&"x".repeat(MAX_INPUT + 1))["ok"], false);
         assert_eq!(dispatch("{")["ok"], false);
+    }
+    #[test]
+    fn large_input_allowance_is_only_for_exact_local_replace() {
+        for operation in ["items", "musicLibrarySearch", "musicLibraryReplaceTypo"] {
+            let request = json!({"operation": operation, "padding": "x".repeat(MAX_INPUT)}).to_string();
+            assert_eq!(dispatch(&request)["error"], "Request too large");
+        }
+        assert_eq!(
+            dispatch(&"x".repeat(MAX_LOCAL_REPLACE + 1))["error"],
+            "Request too large"
+        );
+        assert!(!local_music_operation("items"));
+        assert!(!local_music_operation("musicLibraryReplaceTypo"));
+        assert!(local_music_operation("musicLibrarySearch"));
     }
     #[test]
     fn bridge_admission_is_target_specific_and_identity_cannot_be_overridden() {

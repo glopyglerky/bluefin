@@ -168,3 +168,111 @@ fn download_progress_cannot_claim_offline_availability_or_exceed_one_hundred() {
         "task": "download", "status": "failed", "error": "private local log"
     })).is_err());
 }
+
+
+#[test]
+fn music_search_sends_query_only_and_returns_typed_local_filters() {
+    let mut owner = AssistanceController::default();
+    let prepared = owner.prepare("account-lifetime-a", AssistanceInput::MusicIntent {
+        query: "Studio jazz albums from the 1990s, clean versions".into(),
+    }, 100).unwrap();
+    assert_eq!(prepared.response_format, ResponseFormat::MusicIntent);
+    let prompt: Value = serde_json::from_str(&prepared.prompt).unwrap();
+    assert_eq!(prompt.as_object().unwrap().len(), 2);
+    assert_eq!(prompt["task"], "music_intent");
+    assert!(!prepared.prompt.contains("account-lifetime-a"));
+    assert!(!prepared.prompt.contains("candidates"));
+    let result = complete(&mut owner, prepared.ticket,
+        r#"{"music_intent":{"genre":" jazz ","yearMin":1990,"yearMax":1999,"excludeLive":true,"explicit":false}}"#).unwrap();
+    let intent = result.music_intent.as_ref().unwrap();
+    assert_eq!(intent.genre.as_deref(), Some("jazz"));
+    assert_eq!((intent.year_min, intent.year_max), (Some(1990), Some(1999)));
+    assert_eq!(intent.exclude_live, Some(true));
+    assert_eq!(intent.explicit, Some(false));
+    assert!(result.items.is_empty() && result.excerpts.is_empty() && result.source_item_id.is_none());
+    assert!(result.provenance.on_device && result.provenance.ephemeral && result.provenance.no_tools);
+    assert_eq!(result.authorize_use(ResultPurpose::ModelTrainingOrImprovement), Err(AssistError::ProhibitedUse));
+}
+
+#[test]
+fn music_interpretation_cannot_accept_effects_ids_catalog_data_or_other_output_formats() {
+    for output in [
+        r#"{"music_intent":{"terms":"jazz","play":true}}"#,
+        r#"{"music_intent":{"id":"arbitrary-catalog-id"}}"#,
+        r#"{"music_intent":{"artist":"https://example.invalid"}}"#,
+        r#"{"music_intent":{"terms":"credential=private"}}"#,
+        r#"{"music_intent":{"yearMin":2000,"yearMax":1999}}"#,
+        r#"{"music_intent":{"yearMin":999}}"#,
+        r#"{"music_intent":{"yearMax":3001}}"#,
+        r#"{"music_intent":{"terms":" "}}"#,
+        r#"{"music_intent":{}}"#,
+        r#"{"music_intent":{"explicit":"false"}}"#,
+        r#"{"music_intent":{"artist":"Björk"},"items":[]}"#,
+        r#"{"items":["item_0000"],"sentences":[]}"#,
+        r#"{"music_intent":{"terms":"jazz"},"music_intent":{"terms":"rock"}}"#,
+    ] {
+        let mut owner = AssistanceController::default();
+        let prepared = owner.prepare("account-lifetime-a",
+            AssistanceInput::MusicIntent { query: "find quiet music".into() }, 100).unwrap();
+        assert_eq!(complete(&mut owner, prepared.ticket, output), Err(AssistError::InvalidOutput), "{output}");
+        assert_eq!(complete(&mut owner, prepared.ticket, output), Err(AssistError::Stale));
+    }
+    for forbidden in ["items", "history", "spotify", "account", "url", "token"] {
+        let mut input = json!({"task":"music_intent","query":"jazz"});
+        input[forbidden] = json!("private data");
+        assert!(serde_json::from_value::<AssistanceInput>(input).is_err(), "{forbidden}");
+    }
+}
+
+#[test]
+fn music_search_bounds_query_and_each_generated_filter_and_preserves_unicode() {
+    for query in [" ".into(), "x".repeat(1025), "access_token=private".into()] {
+        let mut owner = AssistanceController::default();
+        assert!(owner.prepare("account-lifetime-a", AssistanceInput::MusicIntent { query }, 100).is_err());
+    }
+    for (field, count) in [("terms", 513), ("artist", 257), ("album", 257), ("genre", 129)] {
+        let mut owner = AssistanceController::default();
+        let prepared = owner.prepare("account-lifetime-a",
+            AssistanceInput::MusicIntent { query: "find music".into() }, 100).unwrap();
+        // Short separate words avoid the existing credential-shaped-token check.
+        let long = "a ".repeat(count / 2 + 1);
+        let output = json!({"music_intent":{field:long}}).to_string();
+        assert_eq!(complete(&mut owner, prepared.ticket, &output), Err(AssistError::InvalidOutput));
+    }
+    let mut owner = AssistanceController::default();
+    let prepared = owner.prepare("account-lifetime-a",
+        AssistanceInput::MusicIntent { query: "Björk and 坂本龍一".into() }, 100).unwrap();
+    let result = complete(&mut owner, prepared.ticket,
+        r#"{"music_intent":{"terms":"Björk 坂本龍一"}}"#).unwrap();
+    assert_eq!(result.music_intent.unwrap().terms.as_deref(), Some("Björk 坂本龍一"));
+}
+
+#[test]
+fn music_interpretation_uses_existing_cancel_epoch_deadline_and_single_completion_fences() {
+    let input = || AssistanceInput::MusicIntent { query: "quiet studio albums".into() };
+    let output = br#"{"music_intent":{"terms":"quiet","excludeLive":true}}"#;
+    let mut owner = AssistanceController::default();
+    let cancelled = owner.prepare("account-lifetime-a", input(), 100).unwrap();
+    owner.cancel("account-lifetime-a", cancelled.ticket).unwrap();
+    assert_eq!(owner.complete("account-lifetime-a", cancelled.ticket, output, 101), Err(AssistError::Stale));
+    let expired = owner.prepare("account-lifetime-a", input(), 102).unwrap();
+    assert_eq!(owner.complete("account-lifetime-a", expired.ticket, output, 102 + DEADLINE_MS), Err(AssistError::Expired));
+    let old = owner.prepare("account-lifetime-a", input(), 30_000).unwrap();
+    let current = owner.prepare("account-lifetime-b", input(), 30_001).unwrap();
+    assert_eq!(owner.complete("account-lifetime-a", old.ticket, output, 30_002), Err(AssistError::Stale));
+    assert!(owner.complete("account-lifetime-b", current.ticket, output, 30_003).is_ok());
+    assert_eq!(owner.complete("account-lifetime-b", current.ticket, output, 30_004), Err(AssistError::Stale));
+}
+
+#[test]
+fn existing_selection_schema_stays_distinct_and_omits_music_intent() {
+    let mut owner = AssistanceController::default();
+    let prepared = owner.prepare("account-lifetime-a", catalog(), 100).unwrap();
+    assert_eq!(prepared.response_format, ResponseFormat::Selection);
+    let result = complete(&mut owner, prepared.ticket, r#"{"items":[],"sentences":[]}"#).unwrap();
+    assert!(result.music_intent.is_none());
+    assert!(serde_json::to_value(result).unwrap().get("music_intent").is_none());
+    let prepared = owner.prepare("account-lifetime-a", catalog(), 120).unwrap();
+    assert_eq!(owner.complete("account-lifetime-a", prepared.ticket,
+        br#"{"music_intent":{"genre":"jazz"}}"#, 121), Err(AssistError::InvalidOutput));
+}

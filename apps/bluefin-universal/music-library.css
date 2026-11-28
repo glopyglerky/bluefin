@@ -1,0 +1,19 @@
+/* The unified library inherits Bluefin's system type, accent and platform controls. */
+.unified-music-panel{display:grid;gap:1rem;margin-block:1rem 2rem}
+.unified-music-heading{display:flex;align-items:center;gap:1rem}
+.unified-music-heading h2{margin:0}.unified-music-heading p{margin:.3rem 0}
+.unified-music-search{display:flex}.unified-music-search input{width:100%;font:inherit}
+.unified-music-categories{display:flex;gap:.4rem;overflow-x:auto;padding:.15rem 0 .4rem}
+.unified-music-categories button{flex:0 0 auto;min-height:44px;padding:.5rem .85rem;border-radius:999px}
+.unified-music-categories [aria-pressed="true"]{background:var(--accent);color:var(--on-accent,#fff)}
+.unified-music-results,.unified-music-recommendations{display:grid;gap:0;border-radius:var(--radius,16px);overflow:hidden}
+.unified-music-row{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;padding:.85rem .2rem;border-bottom:1px solid var(--separator,rgba(127,127,127,.24))}
+.unified-music-row .grow{min-width:0}.unified-music-row small{display:block;overflow-wrap:anywhere;margin-block:.15rem}
+.unified-music-title{font-weight:600;text-align:start;min-height:44px;padding:.3rem 0;max-width:100%;overflow-wrap:anywhere}
+.unified-source-choices{display:flex;flex-wrap:wrap;gap:.5rem;width:100%;padding-block:.3rem}
+.unified-music-preferences{padding-block:.5rem}.unified-music-preferences label{display:flex;gap:.65rem;align-items:flex-start;line-height:1.5}
+.unified-music-preferences input[type="checkbox"]{flex:0 0 auto;min-width:20px;min-height:20px;margin-top:.2rem;accent-color:var(--accent)}
+.unified-music-panel summary,.music-source-browser summary{cursor:pointer;min-height:44px;align-content:center;font-weight:600}
+.music-source-browser{margin-block:1rem}.music-source-browser .music-browse{margin-top:.5rem}
+@media(max-width:520px){.unified-music-heading{align-items:flex-start;flex-wrap:wrap}.unified-music-heading .grow{flex-basis:65%}}
+@media(forced-colors:active){.unified-music-categories [aria-pressed="true"]{outline:2px solid Highlight}.unified-music-row{border-color:CanvasText}}

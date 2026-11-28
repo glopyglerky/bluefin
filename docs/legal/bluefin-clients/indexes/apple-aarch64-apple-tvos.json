@@ -2697,6 +2697,14 @@
         "../third-party/texts/d201d14804d3bcd3b944147173175e4abfbd838b7c8069b6bd3452496bf13e6c.txt"
       ],
       "reference": "https://crates.io/crates/zune-jpeg/0.5.15"
+    },
+    {
+      "package": "T3 Code LS Unicode search module",
+      "version": "git-32fc114a",
+      "texts": [
+        "../third-party/texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt"
+      ],
+      "reference": "https://github.com/glopyglerky/t3code-ls"
     }
   ]
 }

@@ -3401,6 +3401,14 @@
         "../third-party/texts/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt"
       ],
       "reference": "https://repo.maven.apache.org/maven2/com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/"
+    },
+    {
+      "package": "T3 Code LS Unicode search module",
+      "version": "git-32fc114a",
+      "texts": [
+        "../third-party/texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt"
+      ],
+      "reference": "https://github.com/glopyglerky/t3code-ls"
     }
   ]
 }
