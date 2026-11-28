@@ -165,7 +165,7 @@ private fun AssetManager.legalText(path: String) = open("legal/$path").bufferedR
             settings.domStorageEnabled = false
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
-            settings.textZoom = (100 * context.resources.configuration.fontScale).toInt().coerceAtLeast(100)
+            settings.textZoom = (100 * context.resources.configuration.fontScale).toInt().coerceAtLeast(1)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     // Only explicit in-document anchors may navigate. Source URLs remain displayed text.
