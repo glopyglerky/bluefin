@@ -334,3 +334,36 @@ pub fn music_services_import(request: &str) -> Result<String, JsValue> {
         .map_err(JsValue::from_str)?;
     serde_json::to_string(&result).map_err(|_| JsValue::from_str("Could not encode imported playlist."))
 }
+
+
+// This cache is independent of the renderer/player and never reaches the server.
+thread_local! {
+    static MUSIC_LIBRARY: RefCell<bluefin_contract::unified_music::LibraryCache> =
+        RefCell::new(bluefin_contract::unified_music::LibraryCache::default());
+}
+fn music_library_call(operation: &str, request: &str) -> Result<String, JsValue> {
+    MUSIC_LIBRARY.with(|cell| {
+        let mut cache=cell.try_borrow_mut().map_err(|_|JsValue::from_str("Local library is busy."))?;
+        cache.execute(operation,request).map_err(JsValue::from_str)
+    })
+}
+#[wasm_bindgen(js_name = webMusicLibraryReplace)]
+pub fn music_library_replace(request: &str) -> Result<String, JsValue> {
+    music_library_call("musicLibraryReplace",request)
+}
+#[wasm_bindgen(js_name = webMusicLibraryPage)]
+pub fn music_library_page(request: &str) -> Result<String, JsValue> {
+    music_library_call("musicLibraryPage",request)
+}
+#[wasm_bindgen(js_name = webMusicLibrarySearch)]
+pub fn music_library_search(request: &str) -> Result<String, JsValue> {
+    music_library_call("musicLibrarySearch",request)
+}
+#[wasm_bindgen(js_name = webMusicLibraryRecommend)]
+pub fn music_library_recommend(request: &str) -> Result<String, JsValue> {
+    music_library_call("musicLibraryRecommend",request)
+}
+#[wasm_bindgen(js_name = webMusicLibraryClear)]
+pub fn music_library_clear(request: &str) -> Result<String, JsValue> {
+    music_library_call("musicLibraryClear",request)
+}

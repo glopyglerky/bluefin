@@ -1,6 +1,6 @@
 use super::*;
 use std::{net::TcpListener, thread};
-static FFI_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static FFI_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn ffi(value: Value) -> Value {
     let input = CString::new(value.to_string()).unwrap();
     unsafe {
@@ -664,4 +664,21 @@ fn catalog_library_item_detail_keeps_valid_provider_identity() {
     }));
     assert!(!result.to_string().contains("secret"));
     assert!(!result.to_string().contains("/private/media"));
+}
+
+#[test]
+fn music_projection_requests_typed_ids_without_broadening_music_kinds() {
+    for operation in ["items","musicItems"] {
+        let (server, worker) = mock("200 OK", r#"{"Items":[{"Id":"track","Type":"Audio","ProviderIds":{"MusicBrainzRecording":"9235e22e-afbd-48f7-b329-21dae6da2810"}}],"TotalRecordCount":1}"#);
+        let result = call(&json!({"operation":operation,"server":server,"allowLocalHttp":true,
+            "token":"viewer-token","userId":"viewer","kind":"songs","includeItemTypes":"Audio",
+            "musicLibraryFields":true})).unwrap();
+        let request = worker.join().unwrap();
+        let target=request.lines().next().unwrap().split_whitespace().nth(1).unwrap();
+        let url=Url::parse(&format!("http://fixture{target}")).unwrap();
+        let query:std::collections::HashMap<_,_>=url.query_pairs().map(|(k,v)|(k.to_ascii_lowercase(),v.into_owned())).collect();
+        assert_eq!(query["includeitemtypes"],"Audio");
+        assert!(query["fields"].split(',').any(|field|field=="ProviderIds"));
+        assert_eq!(result["Items"][0]["ProviderIds"]["MusicBrainzRecording"],"9235e22e-afbd-48f7-b329-21dae6da2810");
+    }
 }

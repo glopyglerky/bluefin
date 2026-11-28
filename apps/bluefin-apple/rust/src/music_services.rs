@@ -9,6 +9,7 @@ pub fn call(value: &Value, operation: &str) -> Result<Value> {
     // The native presentation bridge supplies this transport context even for
     // local calls. It has no role in comparisons and is never passed to a service.
     fields.remove("relayAllowlist");
+    fields.remove("clientPlatform");
     let fields = Value::Object(fields);
     if fields.to_string().len() > bluefin_contract::music_services::MAX_REQUEST_BYTES {
         return Err(err("Music request limit exceeded."));
@@ -51,6 +52,7 @@ mod tests {
     }
     #[test]
     fn enlarged_input_bound_applies_only_to_pure_music_metadata_operations() {
+        let _ffi = crate::tests::FFI_TEST_LOCK.lock().unwrap();
         let large = vec!["a".repeat(24); 2000];
         let input = serde_json::to_vec(&json!({"operation":"musicServicesAdditions",
             "previous":large,"current":large})).unwrap();

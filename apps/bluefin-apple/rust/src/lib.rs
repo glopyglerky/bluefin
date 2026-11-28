@@ -16,6 +16,7 @@ mod home_assistant;
 mod home;
 mod music_assistant;
 mod music_services;
+mod music_library;
 mod iroh_transport;
 mod mesh_onboarding;
 mod mesh_browser;
@@ -46,6 +47,7 @@ mod youtube;
 pub use bluefin_sync_play as sync_play;
 const INPUT_MAX: usize = 65536;
 const MUSIC_INPUT_MAX: usize = bluefin_contract::music_services::MAX_REQUEST_BYTES;
+const LIBRARY_INPUT_MAX: usize = bluefin_contract::unified_music::MAX_REQUEST_BYTES;
 const RESPONSE_MAX: usize = 8 * 1024 * 1024;
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static HTTP_CLIENT: OnceLock<Result<Client>> = OnceLock::new();
@@ -553,6 +555,9 @@ pub fn call(v: &Value) -> Result<Value> {
     if matches!(op, "musicServicesMatch" | "musicServicesAdditions" | "musicServicesImport") {
         return music_services::call(v, op);
     }
+    if matches!(op, "musicLibraryReplace" | "musicLibraryPage" | "musicLibrarySearch" | "musicLibraryRecommend" | "musicLibraryClear") {
+        return music_library::call(v, op);
+    }
     if op == "syncPlay" { return room_requests::call(v); }
     if op == "syncPlayProjection" { return room_projection::call(v); }
     if op == "publicTvSearch" {
@@ -790,6 +795,10 @@ pub fn call(v: &Value) -> Result<Value> {
             api.get(&["Persons"], query)
         }
         "items" => {
+            let music_fields = match v.get("musicLibraryFields") {
+                None => false,
+                Some(value) => value.as_bool().ok_or_else(||err("Invalid music library fields flag."))?,
+            };
             let user = text(v, "userId")?;
             let mut q = vec![
                 (
@@ -798,7 +807,7 @@ pub fn call(v: &Value) -> Result<Value> {
                 ),
                 ("Limit", count(v, "limit", 50, 200)?.to_string()),
                 ("Recursive", "true".into()),
-                ("Fields", if v.get("searchScope").and_then(Value::as_str).is_some() {
+                ("Fields", if music_fields || v.get("searchScope").and_then(Value::as_str).is_some() {
                     "PrimaryImageAspectRatio,Overview,Genres,DateCreated,ProviderIds"
                 } else {
                     "PrimaryImageAspectRatio,Overview,Genres,DateCreated"
@@ -971,15 +980,16 @@ impl Drop for Lease {
 #[allow(deprecated)] // fetch_update supports Apple stable and NAS toolchains.
 fn envelope(input: &[u8]) -> Value {
     let r = (|| {
-        if input.len() > MUSIC_INPUT_MAX { return Err(err("Input too large")); }
+        if input.len() > LIBRARY_INPUT_MAX { return Err(err("Input too large")); }
         let v: Value = serde_json::from_slice(input).map_err(|_| {
             err(if input.len() > INPUT_MAX { "Input too large" } else { "Invalid input JSON" })
         })?;
-        if input.len() > INPUT_MAX
-            && !matches!(v["operation"].as_str(), Some("musicServicesMatch" | "musicServicesAdditions" | "musicServicesImport"))
-        {
-            return Err(err("Input too large"));
-        }
+        let input_limit = match v["operation"].as_str() {
+            Some("musicLibraryReplace") => LIBRARY_INPUT_MAX,
+            Some("musicServicesMatch" | "musicServicesAdditions" | "musicServicesImport" | "musicLibraryRecommend") => MUSIC_INPUT_MAX,
+            _ => INPUT_MAX,
+        };
+        if input.len() > input_limit { return Err(err("Input too large")); }
         // Local cancellation is bounded by the two existing proxy slots and never
         // waits for ordinary network-call admission.
         if matches!(
@@ -1053,7 +1063,7 @@ pub unsafe extern "C" fn bluefin_decode_qr_image(input: *const u8, len: usize) -
     CString::new(result.to_string()).unwrap_or_default().into_raw()
 }
 /// # Safety
-/// `input` must be readable through its NUL terminator, at most MUSIC_INPUT_MAX+1 bytes.
+/// `input` must be readable through its NUL terminator, at most LIBRARY_INPUT_MAX+1 bytes.
 /// Existing network operations retain their separate 64 KiB envelope limit.
 #[no_mangle]
 pub unsafe extern "C" fn bluefin_call(input: *const c_char) -> *mut c_char {
@@ -1062,13 +1072,13 @@ pub unsafe extern "C" fn bluefin_call(input: *const c_char) -> *mut c_char {
             return json!({"ok":false,"error":"Null input"});
         }
         let mut n = 0;
-        while n <= MUSIC_INPUT_MAX {
+        while n <= LIBRARY_INPUT_MAX {
             if unsafe { *input.add(n) } == 0 {
                 break;
             }
             n += 1;
         }
-        if n > MUSIC_INPUT_MAX {
+        if n > LIBRARY_INPUT_MAX {
             return json!({"ok":false,"error":"Input too large"});
         }
         envelope(unsafe { std::slice::from_raw_parts(input.cast::<u8>(), n) })
