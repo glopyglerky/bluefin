@@ -178,7 +178,7 @@ fn finish(
 }
 
 /// Projects country availability only. TMDB's link is a catalog page, not a provider deep link.
-/// A host using a compatible Seerr response must preserve/verify its exact TMDB ID before projection.
+/// Callers must preserve and verify the response's exact TMDB ID before projection.
 pub fn project_tmdb_watch_providers(
     request: &LookupRequest,
     body: &Value,

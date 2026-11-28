@@ -480,7 +480,25 @@ fn stop_cancels_active_upstream_and_all_four_streams() {
         sockets.push(s);
     }
     wait.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(fetch(&url, "GET", "").starts_with("HTTP/1.1 503"));
+    // At capacity, the proxy rejects on accept before reading a request. A
+    // request write can race that early close; observe its response directly.
+    let busy = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                let mut rejected =
+                    TcpStream::connect(("127.0.0.1", u.port().unwrap())).await?;
+                let mut response = String::new();
+                rejected.read_to_string(&mut response).await?;
+                Ok::<_, std::io::Error>(response)
+            })
+            .await
+            .expect("over-capacity admission did not close promptly")
+            .expect("over-capacity admission response was unreadable")
+        });
+    assert!(busy.starts_with("HTTP/1.1 503"), "{busy}");
     let now = std::time::Instant::now();
     stop(&id).unwrap();
     assert!(now.elapsed() < Duration::from_secs(2));

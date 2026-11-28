@@ -127,8 +127,10 @@
 		487AB037E5F03E465ED917B6 /* WatchCompanionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F593F80CA8D70A19A7254966 /* WatchCompanionTests.swift */; };
 		49446A73FFA372F97BFBE6AC /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DE689159E4853343AA651D0 /* LibraryStore.swift */; };
 		4A58F62C6B48576492A01C3F /* UnifiedSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */; };
+		E0E9957824A9337A3C5692C6 /* CatalogLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40E193B1E2DC2F5325E52A4 /* CatalogLibrary.swift */; };
 		4ACCA5EAB0065404A04759B1 /* NativeShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85C15446CBCC5BD594B4205 /* NativeShortcuts.swift */; };
 		4C534668F133F0AC756F0B40 /* UnifiedSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD4BCBF72AAF97F87A0DEA95 /* UnifiedSearchTests.swift */; };
+		C700D4220426FB90A8968FAA /* CatalogLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA97551F27E6883F1F505B4B /* CatalogLibraryTests.swift */; };
 		4C6EF304387A8BEDB8B0F050 /* KaraokePreparationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1832D15539C2E2EA3C2B1EF /* KaraokePreparationModels.swift */; };
 		4D356FC048126FD9D57FD2A5 /* PagedMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A0761B9530242844AD8AB6 /* PagedMedia.swift */; };
 		4EEBA461B9406FBE8DB42F51 /* TVTopShelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = 204622CF419E90AE72B82059 /* TVTopShelf.swift */; };
@@ -140,6 +142,7 @@
 		517C93A7C21DC3B3E7AC45CF /* PreviewArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28DA06E996BD91035921718F /* PreviewArtwork.swift */; };
 		523A62C9B65E59BEA6223868 /* BluefinApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCB87ECD3A2D26C375F3D55C /* BluefinApp.swift */; };
 		5246175DF89AEFA224A98A23 /* UnifiedSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */; };
+		D8B735E6F5AF4BBE2092685F /* CatalogLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40E193B1E2DC2F5325E52A4 /* CatalogLibrary.swift */; };
 		5277E282FEE3812FB8EDCEDC /* NoticeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA793EB36B1D8E01F4C255B1 /* NoticeViews.swift */; };
 		539F083F5F00E44C00AF4998 /* NativeAssetAdmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9079883C6976008F4733D1BC /* NativeAssetAdmission.swift */; };
 		554191D9BB4AA117CF5055A3 /* ProviderHandoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D64C602C6429167CD4DF0ACF /* ProviderHandoffTests.swift */; };
@@ -206,6 +209,7 @@
 		7CA672BF438B0E67B72A6048 /* MusicDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = C161B9D616DEA7BA78CA3269 /* MusicDesign.swift */; };
 		7E799819B217F195785088F6 /* NativeIntegrationActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B503551C38AD609E7BD07089 /* NativeIntegrationActions.swift */; };
 		7F7550C29AC6A32B5CCEF21B /* UnifiedSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD4BCBF72AAF97F87A0DEA95 /* UnifiedSearchTests.swift */; };
+		5BE8C04DFB2A67E1FB04BDF5 /* CatalogLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA97551F27E6883F1F505B4B /* CatalogLibraryTests.swift */; };
 		7FAE2FCB3478F8FAD198D2E4 /* AudioQuality.swift in Sources */ = {isa = PBXBuildFile; fileRef = B28593266A15D0DCF100B3A1 /* AudioQuality.swift */; };
 		80FE81E140F8A435232585A1 /* KaraokeContinuityControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EA9373F7B92D2D2534278D6 /* KaraokeContinuityControls.swift */; };
 		81659B8868361E21922E6110 /* LocalAssistance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A355A07E26EF8E23A3141F8 /* LocalAssistance.swift */; };
@@ -234,6 +238,7 @@
 		936DE71483ABA894ABB2721A /* ArtworkPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D59C4B2DFE4275279AF06F4 /* ArtworkPlan.swift */; };
 		93A052358E73D0E7124DFCE3 /* PlaybackLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26DED8DE60C9EF16484D7401 /* PlaybackLifecycle.swift */; };
 		93A0A563ED11661A5C8EE3EF /* UnifiedSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */; };
+		F9DC43B9352387DA34B7D4D1 /* CatalogLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40E193B1E2DC2F5325E52A4 /* CatalogLibrary.swift */; };
 		943CF056E3E493E06A74EF76 /* WidgetRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2D742B2E28DA043D85885BF /* WidgetRoute.swift */; };
 		9520C094B98B6F252705D22E /* SportsScores.swift in Sources */ = {isa = PBXBuildFile; fileRef = A36875178264392C752B6455 /* SportsScores.swift */; };
 		95C86639FC62D51296F1D460 /* LocalAssistanceViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A611B442B2A0E01834E3E28 /* LocalAssistanceViews.swift */; };
@@ -303,6 +308,7 @@
 		BA74C7B1C1D6F671A2F451CE /* NoticeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA793EB36B1D8E01F4C255B1 /* NoticeViews.swift */; };
 		BA860347136C540387259ECE /* NativeAudioDSP.swift in Sources */ = {isa = PBXBuildFile; fileRef = E88CF800F2A3D9B8F0779C5B /* NativeAudioDSP.swift */; };
 		BC43E1A9FB934E909DC6942E /* UnifiedSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */; };
+		6B1D3A3C18DA6BE23A06E617 /* CatalogLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40E193B1E2DC2F5325E52A4 /* CatalogLibrary.swift */; };
 		BCCE5089AE9C13D7D2DF8CEE /* KaraokeContinuityAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7322B01463782B4656C7DD /* KaraokeContinuityAudio.swift */; };
 		BEEF40A7258BA8E88F13E2D0 /* VideoOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8408F8A6A7152DBA9996513 /* VideoOptions.swift */; };
 		BF388CE84B598A54CB331044 /* ManagedPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CE27F3EB6C348614EEBDCB4 /* ManagedPairing.swift */; };
@@ -587,8 +593,10 @@
 		A4E81221A54AEF54BBBE5571 /* KaraokeTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaraokeTimeline.swift; sourceTree = "<group>"; };
 		A869924D1D322649B8E44112 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		AD4BCBF72AAF97F87A0DEA95 /* UnifiedSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedSearchTests.swift; sourceTree = "<group>"; };
+		DA97551F27E6883F1F505B4B /* CatalogLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogLibraryTests.swift; sourceTree = "<group>"; };
 		AFF2309B1CA75DF4B84355FB /* LiveGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveGuide.swift; sourceTree = "<group>"; };
 		B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedSearch.swift; sourceTree = "<group>"; };
+		F40E193B1E2DC2F5325E52A4 /* CatalogLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogLibrary.swift; sourceTree = "<group>"; };
 		B1832D15539C2E2EA3C2B1EF /* KaraokePreparationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaraokePreparationModels.swift; sourceTree = "<group>"; };
 		B28593266A15D0DCF100B3A1 /* AudioQuality.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioQuality.swift; sourceTree = "<group>"; };
 		B49DB857C424585BC6F92237 /* IrohSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IrohSettings.swift; sourceTree = "<group>"; };
@@ -740,6 +748,7 @@
 				E92A57ECD46DFF66059C2CC2 /* SportsStoreTests.swift */,
 				F5FAAF9EEEE8712CF7973FC1 /* TrailersTests.swift */,
 				AD4BCBF72AAF97F87A0DEA95 /* UnifiedSearchTests.swift */,
+				DA97551F27E6883F1F505B4B /* CatalogLibraryTests.swift */,
 				F593F80CA8D70A19A7254966 /* WatchCompanionTests.swift */,
 			);
 			path = Tests;
@@ -837,6 +846,7 @@
 				8B9BE6359C39645FC464E057 /* TrailersViews.swift */,
 				204622CF419E90AE72B82059 /* TVTopShelf.swift */,
 				B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */,
+				F40E193B1E2DC2F5325E52A4 /* CatalogLibrary.swift */,
 				C8408F8A6A7152DBA9996513 /* VideoOptions.swift */,
 				2CDC2273B593A8B10A260DF0 /* Integrations */,
 				2CE3C5FB7B07F1761318F874 /* Legal */,
@@ -1402,6 +1412,7 @@
 				9C93FE807E1337C6C0D5C099 /* TrailersModels.swift in Sources */,
 				984F9003FFC31C5D04466613 /* TrailersViews.swift in Sources */,
 				4A58F62C6B48576492A01C3F /* UnifiedSearch.swift in Sources */,
+				E0E9957824A9337A3C5692C6 /* CatalogLibrary.swift in Sources */,
 				08CE6F886C4971B999717F53 /* VideoOptions.swift in Sources */,
 				A15FC18F81D614B23AEB0758 /* WatchCompanion.swift in Sources */,
 			);
@@ -1490,6 +1501,7 @@
 				9E67CE5847954A10F491E5C2 /* TrailersModels.swift in Sources */,
 				A2E2F4A4C3B7455C7088F0FC /* TrailersViews.swift in Sources */,
 				BC43E1A9FB934E909DC6942E /* UnifiedSearch.swift in Sources */,
+				6B1D3A3C18DA6BE23A06E617 /* CatalogLibrary.swift in Sources */,
 				BEEF40A7258BA8E88F13E2D0 /* VideoOptions.swift in Sources */,
 				DE008E2D960E024E262F8937 /* WatchCompanion.swift in Sources */,
 			);
@@ -1577,6 +1589,7 @@
 				D90FE5AFC3B955F226538467 /* TrailersModels.swift in Sources */,
 				CD9C48DF9B74677F7337E21D /* TrailersViews.swift in Sources */,
 				93A0A563ED11661A5C8EE3EF /* UnifiedSearch.swift in Sources */,
+				F9DC43B9352387DA34B7D4D1 /* CatalogLibrary.swift in Sources */,
 				0945C116129C4BEBBC0D143C /* VideoOptions.swift in Sources */,
 				5B99817265569E81DC5C041D /* VisionPlatform.swift in Sources */,
 				D6CBD7EA980B10B476D7542F /* WatchCompanion.swift in Sources */,
@@ -1611,6 +1624,7 @@
 				C6C5113C0D4CEEE467771A49 /* SportsStoreTests.swift in Sources */,
 				86FF5C2F89EAE5C62CC23125 /* TrailersTests.swift in Sources */,
 				4C534668F133F0AC756F0B40 /* UnifiedSearchTests.swift in Sources */,
+				C700D4220426FB90A8968FAA /* CatalogLibraryTests.swift in Sources */,
 				487AB037E5F03E465ED917B6 /* WatchCompanionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1697,6 +1711,7 @@
 				4F0446970A6D23B95BDC2E2B /* TrailersModels.swift in Sources */,
 				1B2C5ED960F256AB3E6052BB /* TrailersViews.swift in Sources */,
 				5246175DF89AEFA224A98A23 /* UnifiedSearch.swift in Sources */,
+				D8B735E6F5AF4BBE2092685F /* CatalogLibrary.swift in Sources */,
 				39C8E62F36F70A6FA975D184 /* VideoOptions.swift in Sources */,
 				70BB1BFA18EB02A031CD67B9 /* WatchAPI.swift in Sources */,
 				DA9A166AED07EB84DB14BA76 /* WatchCompanion.swift in Sources */,
@@ -1732,6 +1747,7 @@
 				0D1768BA01A3BE5B2913C054 /* SportsStoreTests.swift in Sources */,
 				DCDE9E29569A8E8BE797D593 /* TrailersTests.swift in Sources */,
 				7F7550C29AC6A32B5CCEF21B /* UnifiedSearchTests.swift in Sources */,
+				5BE8C04DFB2A67E1FB04BDF5 /* CatalogLibraryTests.swift in Sources */,
 				57B6BBA24BBD37A1DD8204E8 /* WatchCompanionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub mod discovery;
+pub mod library_identity;
 pub mod owned_library;
 pub mod public_catalog;
 pub mod search;

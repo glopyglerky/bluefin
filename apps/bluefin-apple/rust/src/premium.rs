@@ -1,5 +1,5 @@
 use super::*;
-pub(super) const FIELDS: &str = "PrimaryImageAspectRatio,Overview,Genres,DateCreated,MediaStreams,Chapters,MediaSources,AlbumNormalizationGain";
+pub(super) const FIELDS: &str = "PrimaryImageAspectRatio,Overview,Genres,DateCreated,ProviderIds,MediaStreams,Chapters,MediaSources,AlbumNormalizationGain";
 fn optional(
     v: &Value,
     q: &mut Vec<(&'static str, String)>,
@@ -107,6 +107,9 @@ pub(super) fn project(v: &Value) -> Value {
         if let Some(x) = v.get(k) {
             out[k] = x.clone();
         }
+    }
+    if v.get("ProviderIds").is_some() {
+        out["ProviderIds"] = catalog_library::provider_ids(&v["ProviderIds"]);
     }
     for (key, fields) in [
         ("Chapters", &["Name", "StartPositionTicks", "ImageTag"][..]),

@@ -600,3 +600,68 @@ fn full_video_timeline_keeps_native_resume_position() {
     assert_eq!(planned["startTicks"], 123_000_000);
     stream::stop(planned["proxyId"].as_str().unwrap()).unwrap();
 }
+
+
+#[test]
+fn catalog_library_lookup_uses_authenticated_provider_filter_before_paging() {
+    for (identity, item_type, expected) in [
+        (json!({"kind":"movie","ids":[{"source":"tmdb","id":"movie/603"},{"source":"imdb","id":"tt0133093"}]}),
+         "Movie", "Tmdb.603,Imdb.tt0133093"),
+        (json!({"kind":"series","ids":[{"source":"tmdb","id":"tv/1396"}]}),
+         "Series", "Tmdb.1396"),
+        (json!({"kind":"recording","ids":[{"source":"musicbrainz","id":"9235e22e-afbd-48f7-b329-21dae6da2810"}]}),
+         "Audio", "MusicBrainzRecording.9235e22e-afbd-48f7-b329-21dae6da2810"),
+        (json!({"kind":"release","ids":[{"source":"musicbrainz","id":"9235e22e-afbd-48f7-b329-21dae6da2810"}]}),
+         "MusicAlbum", "MusicBrainzAlbum.9235e22e-afbd-48f7-b329-21dae6da2810"),
+        (json!({"kind":"releaseGroup","ids":[{"source":"musicbrainz","id":"9235e22e-afbd-48f7-b329-21dae6da2810"}]}),
+         "MusicAlbum", "MusicBrainzReleaseGroup.9235e22e-afbd-48f7-b329-21dae6da2810"),
+        (json!({"kind":"artist","ids":[{"source":"musicbrainz","id":"9235e22e-afbd-48f7-b329-21dae6da2810"}]}),
+         "MusicArtist", "MusicBrainzArtist.9235e22e-afbd-48f7-b329-21dae6da2810"),
+    ] {
+        let (server, worker) = mock("200 OK", r#"{"Items":[],"TotalRecordCount":0}"#);
+        call(&json!({"operation":"items","server":server,"allowLocalHttp":true,
+            "token":"viewer-token","userId":"viewer","startIndex":60,"limit":60,
+            "catalogIdentity":identity})).unwrap();
+        let request = worker.join().unwrap();
+        let target = request.lines().next().unwrap().split_whitespace().nth(1).unwrap();
+        let url = Url::parse(&format!("http://fixture{target}")).unwrap();
+        let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(url.path(), "/jellyfin/Users/viewer/Items");
+        assert_eq!(query.get("AnyProviderIdEquals").map(String::as_str), Some(expected));
+        assert_eq!(query.get("IncludeItemTypes").map(String::as_str), Some(item_type));
+        assert_eq!(query.get("CollapseBoxSetItems").map(String::as_str), Some("false"));
+        assert_eq!(query.get("StartIndex").map(String::as_str), Some("60"));
+        assert_eq!(query.get("Limit").map(String::as_str), Some("60"));
+        assert!(query.get("Fields").unwrap().split(',').any(|field| field == "ProviderIds"));
+        assert!(!query.contains_key("SearchTerm"), "catalog joins never fall back to title search");
+        assert!(request.contains("Token=\"viewer-token\""));
+        assert!(!target.contains("viewer-token"));
+    }
+}
+
+#[test]
+fn catalog_library_item_detail_keeps_valid_provider_identity() {
+    let (server, worker) = mock("200 OK", &json!({
+        "Id":"movie", "Name":"The Matrix", "Type":"Movie",
+        "ProviderIds":{
+            "Tmdb":"603", "Imdb":"tt0133093",
+            "MusicBrainzRecording":"9235e22e-afbd-48f7-b329-21dae6da2810",
+            "PrivateSource":"https://private.invalid/path?token=secret",
+            "Tvdb":"https://private.invalid/path?token=secret"
+        },
+        "Path":"/private/media", "MediaSources":[{"Path":"https://private.invalid/path?token=secret"}]
+    }).to_string());
+    let result = call(&json!({"operation":"item","server":server,"allowLocalHttp":true,
+        "token":"viewer-token","userId":"viewer","itemId":"movie"})).unwrap();
+    let request = worker.join().unwrap();
+    let target = request.lines().next().unwrap().split_whitespace().nth(1).unwrap();
+    let url = Url::parse(&format!("http://fixture{target}")).unwrap();
+    let fields = url.query_pairs().find(|(key, _)| key.eq_ignore_ascii_case("fields")).unwrap().1;
+    assert!(fields.split(',').any(|field| field == "ProviderIds"));
+    assert_eq!(result["ProviderIds"], json!({
+        "Tmdb":"603","Imdb":"tt0133093",
+        "MusicBrainzRecording":"9235e22e-afbd-48f7-b329-21dae6da2810"
+    }));
+    assert!(!result.to_string().contains("secret"));
+    assert!(!result.to_string().contains("/private/media"));
+}

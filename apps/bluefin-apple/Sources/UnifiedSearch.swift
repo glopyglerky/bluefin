@@ -421,13 +421,13 @@ struct UnifiedSearchResults: View {
                         PublicTitleSearchSection(query: query, catalog: .television)
                     }
                     if filters.scope == .all || filters.scope == .movies {
-                        PublicTitleSearchSection(query: query, catalog: .film, library: current ? model.items : [])
+                        PublicTitleSearchSection(query: query, catalog: .film)
                     }
                 }
                 if !store.preview && !filters.libraryOnly && filters.scope.includesArtists {
-                    PublicMusicSearchSection(query: query, kind: "artist", library: current ? model.items : [])
-                    PublicMusicSearchSection(query: query, kind: "releaseGroup", library: current ? model.items : [])
-                    PublicMusicSearchSection(query: query, kind: "recording", library: current ? model.items : [])
+                    PublicMusicSearchSection(query: query, kind: "artist")
+                    PublicMusicSearchSection(query: query, kind: "releaseGroup")
+                    PublicMusicSearchSection(query: query, kind: "recording")
                 }
                 if current {
                     ForEach(UnifiedSearchLane.allCases, id: \.self) { lane in
@@ -627,7 +627,6 @@ private struct PublicTitleSearchSection: View {
 
     let query: String
     let catalog: PublicTitleCatalog
-    var library: [MediaItem] = []
     @State private var page: Page?
     @State private var failed = false
     @State private var completedQuery = ""
@@ -656,8 +655,7 @@ private struct PublicTitleSearchSection: View {
                                 artworkCredit: item.artworkCredit,
                                 overview: item.description,
                                 initialLinks: item.links ?? [],
-                                icon: catalog.icon,
-                                library: library
+                                icon: catalog.icon
                                 )
                             } label: {
                                 HStack(spacing: 14) {
@@ -701,10 +699,18 @@ private struct PublicTitleSearchSection: View {
 private struct PublicTitleProviderChoices: View {
     struct Result: Decodable, Sendable {
         let links: [Destination]
-        let imdbIds: [String]
         let description: String?
         let credits: [Credit]?
-        let catalogIdentity: PublicCatalogIdentity?
+        let libraryEvidence: CatalogLibraryTitleEvidence
+        var catalogIdentity: PublicCatalogIdentity? { libraryEvidence.catalogIdentity }
+        private enum CodingKeys: String, CodingKey { case links, description, credits }
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            links = try values.decode([Destination].self, forKey: .links)
+            description = try values.decodeIfPresent(String.self, forKey: .description)
+            credits = try values.decodeIfPresent([Credit].self, forKey: .credits)
+            libraryEvidence = try CatalogLibraryTitleEvidence(from: decoder)
+        }
     }
     struct Credit: Decodable, Sendable, Hashable { let name: String; let role: String }
     struct ArtworkCredit: Decodable, Sendable { let author: String; let url: URL; let license: String; let licenseUrl: URL? }
@@ -726,24 +732,25 @@ private struct PublicTitleProviderChoices: View {
     let overview: String?
     let initialLinks: [Destination]
     let icon: String
-    let library: [MediaItem]
     @EnvironmentObject private var store: LibraryStore
     @State private var attempt = 1
     @State private var completed = 0
-    @State private var result: Result?
+    @State private var loadedResult: Result?
+    @State private var resultKey: String?
+    private var selectionKey: String { kind + ":" + catalogID }
+    private var result: Result? { resultKey == selectionKey ? loadedResult : nil }
     private var destinations: [Destination] {
         var seen = Set<URL>()
         return ((result?.links ?? []) + initialLinks).filter { seen.insert($0.url).inserted }
     }
 
-    private var playableLibraryItems: [MediaItem] {
-        guard kind == "movie" else { return [] }
-        return library.filter { media in
-            guard media.Type == "Movie", let id = media.ProviderIds?["Imdb"] ?? media.ProviderIds?["IMDb"] else {
-                return false
-            }
-            return id == imdbId || result?.imdbIds.contains(id) == true
-        }
+    @StateObject private var libraryMatches = CatalogLibraryModel()
+    private var initialLibraryIdentity: PublicCatalogIdentity? {
+        CatalogLibraryTitleEvidence.initial(kind: kind, imdbID: imdbId)
+    }
+    private var libraryIdentity: PublicCatalogIdentity? {
+        if let result { return result.libraryEvidence.libraryIdentity(kind: kind, initialImdbID: imdbId) }
+        return initialLibraryIdentity
     }
 
     var body: some View {
@@ -767,14 +774,8 @@ private struct PublicTitleProviderChoices: View {
                     if let license = artworkCredit.licenseUrl { Link(artworkCredit.license, destination: license) }
                 }
             }
-            if !playableLibraryItems.isEmpty {
-                Section {
-                    ForEach(playableLibraryItems) { media in
-                        Button(media.resumeTicks > 0 ? "Resume in Bluefin" : "Play in Bluefin") {
-                            Task { await store.play(media) }
-                        }
-                    }
-                }
+            if let identity = libraryIdentity {
+                CatalogLibrarySection(identity: identity, model: libraryMatches)
             }
             if let identity = result?.catalogIdentity,
                let reference = CatalogOfferReference(identity: identity) {
@@ -793,7 +794,7 @@ private struct PublicTitleProviderChoices: View {
                 ForEach(destinations) { destination in
                     Link(destination.action, destination: destination.url)
                 }
-                if attempt > completed { ProgressView("Looking up providers") }
+                if resultKey != selectionKey || attempt > completed { ProgressView("Looking up providers") }
                 else if result == nil { Button("Retry provider lookup") { attempt += 1 } }
                 else if destinations.isEmpty { Text("No direct provider destinations found.").foregroundStyle(.secondary) }
             }
@@ -809,7 +810,7 @@ private struct PublicTitleProviderChoices: View {
             }
         }
         .navigationTitle(title)
-        .task(id: attempt) {
+        .task(id: selectionKey + ":" + String(attempt)) {
             let request = attempt
             guard request > 0 else { return }
             var fields = ["id": catalogID, "kind": kind]
@@ -817,11 +818,16 @@ private struct PublicTitleProviderChoices: View {
             do {
                 let response: Result = try await RustBridge.call("publicTitleSources", fields: fields)
                 try Task.checkCancellation()
-                result = response
+                let nextIdentity = response.libraryEvidence.libraryIdentity(kind: kind, initialImdbID: imdbId)
+                if libraryIdentity != nextIdentity { libraryMatches.cancel() }
+                loadedResult = response
+                resultKey = selectionKey
                 completed = request
             } catch is CancellationError {} catch {
                 guard !Task.isCancelled else { return }
-                result = nil
+                if libraryIdentity != initialLibraryIdentity { libraryMatches.cancel() }
+                loadedResult = nil
+                resultKey = selectionKey
                 completed = request
             }
         }
@@ -1751,7 +1757,6 @@ struct PublicMusicDetail: Decodable, Sendable {
 struct PublicMusicSearchSection: View {
     let query: String
     let kind: String
-    var library: [MediaItem] = []
     @State private var items: [PublicMusicItem] = []
     @State private var total = 0
     @State private var offset = 0
@@ -1768,7 +1773,7 @@ struct PublicMusicSearchSection: View {
                     if completedQuery != term || loading { ProgressView("Searching \(heading.lowercased())") }
                     if completedQuery == term {
                         ForEach(items) { item in
-                            NavigationLink { PublicMusicDetailView(initial: item, library: library) } label: {
+                            NavigationLink { PublicMusicDetailView(initial: item) } label: {
                                 HStack(spacing: 12) {
                                     AsyncImage(url: item.artwork) { image in image.resizable().scaledToFill() }
                                         placeholder: { Image(systemName: kind == "artist" ? "person.crop.square" : "music.note") }
@@ -1812,16 +1817,14 @@ struct PublicMusicSearchSection: View {
 }
 struct PublicMusicDetailView: View {
     let initial: PublicMusicItem
-    var library: [MediaItem] = []
     @EnvironmentObject private var store: LibraryStore
-    @State private var detail: PublicMusicDetail?
+    @State private var loadedDetail: PublicMusicDetail?
+    @State private var detailKey: String?
+    private var detail: PublicMusicDetail? { detailKey == initial.id ? loadedDetail : nil }
     @State private var failed = false
     @State private var attempt = 0
     private var item: PublicMusicItem { detail?.item ?? initial }
-    private var playable: [MediaItem] {
-        guard item.identity.kind == "recording", let id = item.identity.ids.first(where: { $0.source == "musicbrainz" })?.id else { return [] }
-        return library.filter { $0.Type == "Audio" && ($0.ProviderIds?["MusicBrainzTrack"] == id || $0.ProviderIds?["MusicBrainzRecording"] == id) }
-    }
+    @StateObject private var libraryMatches = CatalogLibraryModel()
     var body: some View {
         List {
             Section {
@@ -1842,18 +1845,14 @@ struct PublicMusicDetailView: View {
                 if detail == nil && !failed { ProgressView("Loading music details") }
                 if failed { Button("Retry music details") { attempt += 1 } }
             }
-            if !playable.isEmpty {
-                Section {
-                    ForEach(playable) { media in Button(media.resumeTicks > 0 ? "Resume in Bluefin" : "Play in Bluefin") { Task { await store.play(media) } } }
-                }
-            }
+            CatalogLibrarySection(identity: item.identity, model: libraryMatches)
             PublicCatalogAccessSection(identity: item.identity)
             if let tracks = detail?.tracks, !tracks.isEmpty {
                 Section("Tracks") {
                     if let edition = detail?.trackEdition { Text("Edition: " + edition.title + " · " + edition.subtitle).font(.caption).foregroundStyle(.secondary) }
                     ForEach(tracks.indices, id: \.self) { index in
                         let track = tracks[index]
-                        NavigationLink { PublicMusicDetailView(initial: track, library: library) } label: {
+                        NavigationLink { PublicMusicDetailView(initial: track) } label: {
                             Text([track.number, track.title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                         }
                     }
@@ -1862,7 +1861,7 @@ struct PublicMusicDetailView: View {
             if let related = detail?.related, !related.isEmpty {
                 Section("Related music") {
                     ForEach(related) { relatedItem in
-                        NavigationLink { PublicMusicDetailView(initial: relatedItem, library: library) } label: {
+                        NavigationLink { PublicMusicDetailView(initial: relatedItem) } label: {
                             VStack(alignment: .leading) { Text(relatedItem.title); Text(relatedItem.subtitle).font(.caption).foregroundStyle(.secondary) }
                         }
                     }
@@ -1878,7 +1877,9 @@ struct PublicMusicDetailView: View {
             do {
                 let result: PublicMusicDetail = try await RustBridge.call("publicMusicDetail", fields: ["identity": initial.identity.fields])
                 try Task.checkCancellation()
-                detail = result
+                if item.identity != (result.item?.identity ?? initial.identity) { libraryMatches.cancel() }
+                loadedDetail = result
+                detailKey = initial.id
                 failed = result.item == nil
             } catch is CancellationError {} catch {
                 guard !Task.isCancelled else { return }
