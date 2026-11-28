@@ -1560,7 +1560,7 @@ async function openAppleMusicPage(showPlayer=false){
  const route=state.route;render();
  await appleMusic.prepare().catch(()=>{});
  if(showPlayer&&!pageRetired&&state.route===route){
-  const player=root.querySelector?.('.apple-music-player');
+  const player=app.querySelector?.('.apple-music-player');
   if(player){player.tabIndex=-1;player.setAttribute('aria-label','Apple Music Now Playing');player.focus?.({preventScroll:true});player.scrollIntoView?.({block:'start'});}
  }
 }
