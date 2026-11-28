@@ -65,17 +65,14 @@ struct RootView: View {
             if #available(iOS 16.0, *) { BluefinAppShortcuts.updateAppShortcutParameters() }
             #endif
         }
-        .sheet(isPresented: Binding(get: { store.meshInvitationCode != nil }, set: { if !$0 { store.meshInvitationCode = nil } })) {
-            MeshPairingView(initialCode: store.meshInvitationCode).environmentObject(store).environmentObject(nearby)
+        .sheet(item: $store.meshPairing) { pairing in
+            MeshPairingView(initialCode: pairing.code, reconnectTarget: pairing.target, reconnectContext: pairing.context)
+                .environmentObject(store).environmentObject(nearby)
         }
         .onOpenURL { url in
             guard url.scheme == "bluefin", url.host == "connect" else { return }
-            guard !store.signedIn else {
-                store.error = "Sign out before connecting another account."
-                return
-            }
             // The shared Rust parser validates the complete URL before any effect.
-            store.meshInvitationCode = url.absoluteString
+            store.openMeshPairing(code: url.absoluteString)
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active { nearby.start(); Task { await MeshRevocationQueue.shared.retry() } }
@@ -577,6 +574,10 @@ struct HomeView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(issue).font(.callout).foregroundStyle(.secondary)
                         Button("Refresh library") { Task { await store.refresh() } }.disabled(store.loading)
+                        if let session = store.session, MeshReconnectTarget(session: session) != nil {
+                            Button("Connect through Iroh") { store.openMeshPairing() }
+                                .disabled(store.signingOut)
+                        }
                     }.padding(.horizontal, 24)
                 }
                 if store.home.latest.isEmpty && store.home.resume.isEmpty && store.home.nextUp.isEmpty {
