@@ -842,9 +842,12 @@ test('typed regional offers use real countries, dynamic services, evidence and e
  const future=offer('new',service('future','Future Service Fixture'),'other',[{kind:'title',url:'https://future.example/title/597'}],
   {rawAccessType:'membership-pass'});
  const countries=[{code:'US',name:'United States',services:[]},{code:'GB',name:'United Kingdom',services:[]}];
+ let finishDetails;
  const t=setup({apiResponse:url=>{
   if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
-  if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return jsonReply(movie);
+  if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return new Promise(resolve=>{
+   finishDetails=()=>resolve(jsonReply(movie));
+  });
   if(url.pathname==='/Bluefin/Catalog/Providers'){
    assert.equal(url.searchParams.get('kind'),'movie');assert.equal(url.searchParams.get('source'),'tmdb');
    assert.equal(url.searchParams.get('id'),'movie/597');
@@ -863,12 +866,15 @@ test('typed regional offers use real countries, dynamic services, evidence and e
   }
  }});
  await t.ui.openSearch();await t.ui.startSearch('Film Fixture',{scope:'movies'});
- await findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ const detail=findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ try{
+  await until(()=>finishDetails&&findElement(t.root,e=>e.href==='https://www.netflix.com/watch/12345678'));
+ }finally{finishDetails?.();await detail;}
  assert.equal(t.ui.state.session,null);
- assert(!t.requests.some(row=>new URL(row.url).pathname==='/Bluefin/Catalog/Offers'));
+ const initialLookups=t.requests.filter(row=>new URL(row.url).pathname==='/Bluefin/Catalog/Offers');
+ assert.deepEqual(initialLookups.map(row=>new URL(row.url).searchParams.get('country')),['US']);
  let country=findElement(t.root,e=>e.tagName==='SELECT'&&e.id==='search-offer-country');
- assert.equal(country.value,'choose');
- country.value='US';await country.onchange();
+ assert.equal(country.value,'US');
  assert(findElement(t.root,e=>e.href==='https://www.netflix.com/watch/12345678'));
  assert(!findElement(t.root,e=>e.href==='https://www.netflix.com/title/12345678'));
  assert(findElement(t.root,e=>e.href==='https://independent.example/title/597'));

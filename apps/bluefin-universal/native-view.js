@@ -1506,6 +1506,8 @@ async function loadPublicDetail(route,signal,current){
  if(item.catalogRef){
   const {kind,value}=item.catalogRef;
   const url=new URL('/Bluefin/Catalog/Details/'+kind+'/'+value,document.baseURI);
+  const availability=catalogOfferIdentity(item)
+   ?loadRegionalOffers(route,route.offerCountry??(item.kind?defaultCountry():''),signal):null;
   try{
    const response=await publicCatalogJson(url,signal);current();
    const details=specialistRecord(response);
@@ -1516,7 +1518,7 @@ async function loadPublicDetail(route,signal,current){
     return related?[{...related,role:catalogText(credit.role,120)}]:[];
    });
   }catch{current();route.detailUnavailable=true;}
-  if(catalogOfferIdentity(item))await loadRegionalOffers(route,route.offerCountry??'',signal);
+  await availability;
   return;
  }
  const jobs=[];
