@@ -42,6 +42,50 @@ final class ProviderHandoffTests: XCTestCase {
         }
     }
 
+    func testYouTubeDestinationsKeepExactVideoAndSeparateMusicStore() throws {
+        for raw in [
+            "https://www.youtube.com/watch?v=abcdefghijk&t=1m30s",
+            "https://youtube.com/shorts/abcdefghijk",
+            "https://m.youtube.com/watch?v=abcdefghijk&list=PLexample&index=2",
+            "https://youtu.be/abcdefghijk?si=shareContext"
+        ] {
+            let destination = try XCTUnwrap(ProviderDestination.validated(name: "YouTube", rawURL: raw))
+            XCTAssertEqual(destination.url.absoluteString, raw)
+            XCTAssertEqual(destination.storeID, "544007664")
+        }
+        let music = try XCTUnwrap(ProviderDestination.validated(name: "YouTube Music",
+            rawURL: "https://music.youtube.com/watch?v=abcdefghijk"))
+        XCTAssertEqual(music.storeID, "1017492454")
+        for raw in [
+            "https://www.youtube.com/watch?v=abcdefghijk&token=secret",
+            "https://www.youtube.com/watch?v=abcdefghijk&v=another",
+            "https://youtu.be/abcdefghijk?t=30&start=40",
+            "https://www.youtube.com.evil.invalid/watch?v=abcdefghijk"
+        ] {
+            XCTAssertNil(ProviderDestination.validated(name: "YouTube", rawURL: raw), raw)
+        }
+    }
+
+    @MainActor
+    func testYouTubeFailedAppOpenOffersItsStoreAndExactWebsite() async throws {
+        let raw = "https://www.youtube.com/watch?v=abcdefghijk&t=30"
+        let destination = try XCTUnwrap(ProviderDestination.validated(name: "YouTube", rawURL: raw))
+        var attempts: [(URL, Bool)] = []
+        let model = ProviderHandoffModel { url, appOnly in
+            attempts.append((url, appOnly))
+            return !appOnly
+        }
+        await model.openApp(destination).value
+        XCTAssertEqual(model.phase, .needsFallback)
+        XCTAssertTrue(model.needsFallback)
+        XCTAssertEqual(destination.storeURL?.absoluteString, "https://apps.apple.com/app/id544007664")
+        await model.openWebsite(destination).value
+        XCTAssertEqual(model.phase, .openedWebsite)
+        XCTAssertFalse(model.needsFallback)
+        XCTAssertEqual(attempts.map { $0.0.absoluteString }, [raw, raw])
+        XCTAssertEqual(attempts.map { $0.1 }, [true, false])
+    }
+
     func testStorePurchaseURLDoesNotOfferMusicAppInstallation() throws {
         let url = try XCTUnwrap(URL(string: "https://music.apple.com/us/album/example/100?i=200"))
         let destination = PublicCatalogOffer.Destination(kind: "title", url: url)

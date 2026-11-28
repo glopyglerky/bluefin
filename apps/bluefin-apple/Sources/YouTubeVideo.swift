@@ -51,27 +51,29 @@ struct YouTubeVideoButton: View {
     }
 
     var body: some View {
-        Button {
-            guard canOpen(), Self.supports(url: url) else { unavailable = true; return }
+        Group {
             #if os(iOS)
-            presented = true
+            Button {
+                guard canOpen(), Self.supports(url: url) else { unavailable = true; return }
+                presented = true
+            } label: {
+                Label("Play with YouTube", systemImage: "play.rectangle")
+            }
+            .sheet(isPresented: $presented) {
+                YouTubeVideoSheet(url: url, title: title, canOpen: canOpen)
+            }
             #else
-            UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in
-                Task { @MainActor in unavailable = !opened }
+            if Self.supports(url: url),
+               let destination = ProviderDestination.validated(name: "YouTube", rawURL: url.absoluteString) {
+                ProviderHandoffButton(destination: destination, label: "Open on YouTube",
+                                      canOpen: { canOpen() && Self.supports(url: url) })
+            } else {
+                Button { unavailable = true } label: {
+                    Label("Open on YouTube", systemImage: "arrow.up.forward.app")
+                }
             }
             #endif
-        } label: {
-            #if os(iOS)
-            Label("Play with YouTube", systemImage: "play.rectangle")
-            #else
-            Label("Open on YouTube", systemImage: "arrow.up.forward.app")
-            #endif
         }
-        #if os(iOS)
-        .sheet(isPresented: $presented) {
-            YouTubeVideoSheet(url: url, title: title, canOpen: canOpen)
-        }
-        #endif
         .alert("YouTube video unavailable", isPresented: $unavailable) {
             Button("OK", role: .cancel) {}
         } message: {

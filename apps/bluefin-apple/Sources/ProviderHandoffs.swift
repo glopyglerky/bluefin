@@ -21,6 +21,8 @@ struct ProviderDestination: Identifiable, Sendable {
         "www.qobuz.com": "946429340", "qobuz.com": "946429340",
         "www.deezer.com": "292738169", "deezer.com": "292738169",
         "soundcloud.com": "336353151", "www.soundcloud.com": "336353151", "music.youtube.com": "1017492454",
+        "youtube.com": "544007664", "www.youtube.com": "544007664",
+        "m.youtube.com": "544007664", "youtu.be": "544007664",
         "music.amazon.co.uk": "510855668", "music.amazon.de": "510855668", "music.amazon.fr": "510855668",
         "music.amazon.it": "510855668", "music.amazon.es": "510855668", "music.amazon.co.jp": "510855668",
         "music.amazon.com.au": "510855668", "music.amazon.ca": "510855668", "music.amazon.in": "510855668",
@@ -63,6 +65,20 @@ struct ProviderDestination: Identifiable, Sendable {
                       Set(query.map(\.name)).count == query.count,
                       query.allSatisfy({ item in
                           ["v", "list"].contains(item.name) && item.value.map {
+                              !$0.isEmpty && $0.count <= 128 &&
+                              $0.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) ||
+                                  (97...122).contains($0) || $0 == 45 || $0 == 95 }
+                          } == true
+                      }) else { return nil }
+            } else if ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"].contains(host) {
+                // Keep ordinary video selectors and share-link context intact.
+                // Credential parameters and ambiguous duplicate selectors fail closed.
+                guard !query.isEmpty, query.count <= 7,
+                      Set(query.map(\.name)).count == query.count,
+                      !(query.contains { $0.name == "t" } && query.contains { $0.name == "start" }),
+                      query.allSatisfy({ item in
+                          ["v", "t", "start", "list", "index", "si", "feature"].contains(item.name) &&
+                          item.value.map {
                               !$0.isEmpty && $0.count <= 128 &&
                               $0.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) ||
                                   (97...122).contains($0) || $0 == 45 || $0 == 95 }
