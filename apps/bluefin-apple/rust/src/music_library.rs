@@ -26,6 +26,7 @@ mod tests {
     }
     #[test]
     fn local_library_cache_needs_no_server_or_gpu() {
+        let _serial=crate::tests::FFI_TEST_LOCK.lock().unwrap();
         let result=call(&json!({"operation":"musicLibraryReplace","context":"test-library",
             "observations":[],"relayAllowlist":[]}),"musicLibraryReplace").unwrap();
         assert_eq!(result["total"],0);
