@@ -33,7 +33,7 @@ const appleMusic=window.BluefinAppleMusic?.create({
  changed:()=>{if(!pageRetired)render();},
  beforePlay:async()=>{if(watchRoom)await leaveWatchRoom();await stopPlayback();},
  broadcast:beginExternalPlayback,
- open:()=>{state.sheet='appleMusic';state.expanded=false;render();}
+ open:()=>openAppleMusicPage()
 });
 window.addEventListener('bluefin-external-playback',event=>{
  if(event.detail?.provider==='appleMusic'||!appleMusic)return;
