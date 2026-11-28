@@ -2522,3 +2522,62 @@ test('late conflicting detail identity removes a library action and retires its 
  assert(!t.requests.some(row=>row.options.method==='POST'&&new URL(row.url).pathname==='/Bluefin/Web/v1/leases'));
  finishLookup();await opening;assert(!ready());
 });
+
+
+test('catalog identity validation rejects malformed values and preserves normalized IMDb IDs',async()=>{
+ for(const [imdbId,valid] of [['not-an-imdb-id',false],['',false],[597,false],['TT0120338',true]]){
+  const movie={id:{kind:'tmdbMovie',value:597},title:'Malformed identity fixture',imdbId};
+  const t=setup({language:'en',apiResponse:url=>{
+   if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
+   if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return jsonReply(movie);
+   if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+   if(url.pathname.startsWith('/Users/')&&url.pathname.endsWith('/Items'))return jsonReply({Items:[],TotalRecordCount:0});
+  }});
+  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+  await t.ui.startSearch(movie.title,{scope:'movies'});
+  await findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+  assert.equal(t.ui.state.route.kind,'public-detail');
+  const queries=t.requests.filter(row=>new URL(row.url).searchParams.has('AnyProviderIdEquals'));
+  assert.equal(queries.length,valid?1:0);
+  if(valid)assert(new URL(queries[0].url).searchParams.get('AnyProviderIdEquals').includes('Imdb.tt0120338'));
+  assert(!findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Play in Bluefin'));
+ }
+});
+
+test('invalid enriched identity clears old library pagination while retaining public details',async()=>{
+ const movie={id:{kind:'tmdbMovie',value:597},title:'Invalid enrichment fixture'};let finish;
+ const copy={Id:'66666666666646668666666666666666',Name:movie.title,Type:'Movie',ProviderIds:{Tmdb:'597'}};
+ const t=setup({language:'en',apiResponse:url=>{
+  if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
+  if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return new Promise(resolve=>finish=()=>resolve(jsonReply({...movie,imdbId:'invalid'})));
+  if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+  if(url.pathname.startsWith('/Users/')&&url.pathname.endsWith('/Items'))return jsonReply({
+   Items:url.searchParams.has('AnyProviderIdEquals')?[copy]:[],TotalRecordCount:url.searchParams.has('AnyProviderIdEquals')?2:0});
+ }});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ await t.ui.startSearch(movie.title,{scope:'movies'});
+ const opening=findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ await until(()=>finish&&findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Load more library copies'));
+ finish();await opening;
+ assert.equal(t.ui.state.route.kind,'public-detail');assert.equal(t.ui.state.route.libraryNext,null);
+ assert.equal(t.ui.state.route.libraryLoading,false);assert.equal(t.ui.state.route.libraryMore,null);
+ assert(!findElement(t.root,e=>e.tagName==='BUTTON'&&['Play in Bluefin','Load more library copies','Retry library lookup'].includes(e.textContent.trim())));
+});
+
+test('a server ignoring the exact library filter reports unsupported matching instead of absence',async()=>{
+ const movie={id:{kind:'tmdbMovie',value:597},title:'Old server fixture'};
+ const t=setup({language:'en',apiResponse:url=>{
+  if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
+  if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return jsonReply(movie);
+  if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+  if(url.pathname.startsWith('/Users/')&&url.pathname.endsWith('/Items'))return jsonReply({Items:url.searchParams.has('AnyProviderIdEquals')?[
+   {Id:'66666666666646668666666666666666',Name:movie.title,Type:'Movie',ProviderIds:{Tmdb:'598'}}]:[],TotalRecordCount:1});
+ }});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ await t.ui.startSearch(movie.title,{scope:'movies'});
+ await findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ assert(t.root.textContent.includes('This server cannot match catalog titles to your library.'));
+ assert(findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Retry library lookup'));
+ assert(!findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Play in Bluefin'));
+ assert.equal(t.ui.state.route.libraryNext,null);
+});

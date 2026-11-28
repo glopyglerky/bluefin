@@ -626,13 +626,15 @@ function specialistRecord(record){
  const value=String(id.value);
  if(!(id.kind.startsWith('tmdb')?/^[1-9][0-9]{0,14}$/:uuidText).test(value))return null;
  const source=id.kind.startsWith('tmdb')?'TMDB':'MusicBrainz';
+ const imdbId=normalizeLibraryProviderId('Imdb',record.imdbId);
  const image=record.artwork?.url,creditUrl=record.artwork?.sourceUrl;
  const assets=typeof image==='string'&&/^https:\/\/(?:image\.tmdb\.org\/t\/p\/w342\/|coverartarchive\.org\/release(?:-group)?\/)/.test(image)&&
   typeof creditUrl==='string'&&/^https:\/\/(?:www\.themoviedb\.org|musicbrainz\.org)\//.test(creditUrl)?
   {art:image,credit:catalogText(record.artwork.credit,120)||source,creditUrl}:{};
  return {catalogRef:{kind:kind[0],value},id:id.kind+':'+value,category:kind[1],kind:kind[2],name:title,
   artist:kind[0]==='artist',source,year:Number.isInteger(record.year)?String(record.year):'',
-  description:catalogText(record.summary,4000),imdbId:typeof record.imdbId==='string'&&filmId.test(record.imdbId)?record.imdbId:null,...assets};
+  description:catalogText(record.summary,4000),imdbId,
+  identityUnavailable:record.imdbId!==undefined&&record.imdbId!==null&&!imdbId,...assets};
 }
 async function specialistSearch(kind,query,signal,page=1){
  const url=new URL('/Bluefin/Catalog/Search',document.baseURI);
@@ -1516,7 +1518,8 @@ async function loadPublicDetail(route,signal,current){
     const details=specialistRecord(response);
     if(!details||details.id!==item.id)throw Error('Invalid catalog identity');
     for(const [key,value] of Object.entries(details))if(value!==null&&value!=='')item[key]=value;
-    route.owned=(route.owned||[]).filter(media=>catalogLibraryMatch(item,media));render();
+    if(catalogLibraryIdentity(item))route.owned=(route.owned||[]).filter(media=>catalogLibraryMatch(item,media));
+    else clearPublicLibraryLookup(route);render();
     route.credits=(Array.isArray(response.credits)?response.credits:[]).slice(0,36).flatMap(credit=>{
      const related=specialistRecord({id:credit.id,title:credit.name});
      return related?[{...related,role:catalogText(credit.role,120)}]:[];
@@ -2094,12 +2097,14 @@ async function openPublicTitle(item){
 }
 async function backFromPublicTitle(){state.route=state.back.pop()||{kind:'search'};await loadRoute();render();}
 function catalogLibraryIdentity(item){
+ if(item.identityUnavailable)return null;
  const ref=item.catalogRef||item.offerRef,kind=ref?.kind||item.kind;
  const type={movie:'Movie',series:'Series',artist:'MusicArtist',album:'MusicAlbum',releaseGroup:'MusicAlbum',release:'MusicAlbum',recording:'Audio'}[kind];
  if(!type)return null;
- const ids=[];let ambiguous=false;
+ const ids=[];let ambiguous=false,invalid=false;
  const add=(key,raw)=>{
-  const value=normalizeLibraryProviderId(key,raw);if(!value)return;
+  if(raw===undefined||raw===null)return;
+  const value=normalizeLibraryProviderId(key,raw);if(!value){invalid=true;return;}
   const previous=ids.find(([name])=>name===key);
   if(previous&&previous[1]!==value)ambiguous=true;
   else if(!previous)ids.push([key,value]);
@@ -2116,7 +2121,7 @@ function catalogLibraryIdentity(item){
   if(item.catalogRef)add(provider,item.catalogRef.value);
   else if(ref?.source==='musicbrainz')add(provider,ref.id);
  }
- return !ambiguous&&ids.length?{type,ids:ids.slice(0,8)}:null;
+ return !ambiguous&&!invalid&&ids.length?{type,ids:ids.slice(0,8)}:null;
 }
 function normalizeLibraryProviderId(key,raw){
  if(typeof raw!=='string'||raw!==raw.trim())return null;
@@ -2125,37 +2130,46 @@ function normalizeLibraryProviderId(key,raw){
  if(key.toLowerCase()==='imdb')return filmId.test(value)?value:null;
  return uuidText.test(value)&&uuid(value)?value:null;
 }
-function catalogLibraryMatch(item,media){
+function classifyCatalogLibraryMatch(item,media){
  const identity=catalogLibraryIdentity(item);
- if(!identity||media.Type!==identity.type||!uuid(media.Id))return false;
- let matched=false;
- for(const [key,raw] of Object.entries(media.ProviderIds||{})){
+ if(!identity||media.Type!==identity.type||!uuid(media.Id))return 'unrelated';
+ const providers=Object.entries(media.ProviderIds||{});if(providers.length>64)return 'unrelated';
+ let matched=false,conflict=false;
+ for(const [key,raw] of providers){
   const expected=identity.ids.filter(([name])=>name.toLowerCase()===key.toLowerCase());
   if(!expected.length)continue;
   const value=normalizeLibraryProviderId(key,raw);
-  if(!value||!expected.some(([,id])=>id===value))return false;
-  matched=true;
+  if(!value||!expected.some(([,id])=>id===value))conflict=true;
+  else matched=true;
  }
- return matched;
+ return !matched?'unrelated':conflict?'conflict':'exact';
+}
+function catalogLibraryMatch(item,media){return classifyCatalogLibraryMatch(item,media)==='exact';}
+function clearPublicLibraryLookup(route){
+ route.owned=[];route.libraryLoading=false;route.libraryUnavailable=false;route.libraryProblem='';
+ route.libraryNext=null;route.libraryMore=null;
 }
 async function loadPublicLibrary(route,signal,current,start=0){
- const session=state.session,identity=catalogLibraryIdentity(route.item);
- if(!session||!identity)return;
- current();route.libraryLoading=true;route.libraryUnavailable=false;
+ const session=state.session,identity=catalogLibraryIdentity(route.item);current();
+ if(!session||!identity){clearPublicLibraryLookup(route);render();return;}
+ route.libraryLoading=true;route.libraryUnavailable=false;route.libraryProblem='';
  const query=[['Recursive',true],['IncludeItemTypes',identity.type],
   ['AnyProviderIdEquals',identity.ids.map(([key,value])=>key+'.'+value).join(',')],
   ['Fields','Overview,PrimaryImageAspectRatio,ProviderIds'],['StartIndex',start],['Limit',60]];
  try{
   const result=await api('Users/'+session.user+'/Items','GET',undefined,query,signal);current();
-  const received=items(result),copies=new Map();
+  if(!catalogLibraryIdentity(route.item)){clearPublicLibraryLookup(route);return;}
+  const received=items(result),copies=new Map(),count=Array.isArray(result)?result.length:result.Items.length;
+  if(received.length!==count||received.some(media=>classifyCatalogLibraryMatch(route.item,media)==='unrelated'))
+   throw Object.assign(Error('The server did not honor the exact library identity filter.'),{bluefinLibraryMatchUnsupported:true});
   for(const media of [...(route.owned||[]),...received])if(catalogLibraryMatch(route.item,media))copies.set(id(media.Id),media);
   route.owned=[...copies.values()];
-  const count=Array.isArray(result)?result.length:result.Items.length;
   const next=start+count,total=Number.isSafeInteger(result?.TotalRecordCount)?result.TotalRecordCount:null;
   route.libraryNext=count&&(total===null?count===60:next<total)?next:null;
   route.libraryMore=()=>loadPublicLibrary(route,signal,current,route.libraryNext||0);
  }catch(error){
-  current();route.libraryUnavailable=true;
+  current();route.libraryUnavailable=true;route.libraryNext=null;route.libraryMore=null;
+  route.libraryProblem=error.bluefinLibraryMatchUnsupported?'This server cannot match catalog titles to your library.':'Your library could not be checked.';
  }finally{
   if(state.route===route&&state.session===session&&!signal.aborted){route.libraryLoading=false;render();}
  }
@@ -2239,7 +2253,7 @@ function publicTitleDetail(main,route){
   availability.append(node('h2',item.category==='music'?'Where to listen':'Where to watch'),
    publicTitleActions(item,route.owned,false));
   if(route.libraryLoading)availability.append(node('p','Checking your library…','loading'));
-  if(route.libraryUnavailable)availability.append(node('p','Your library could not be checked.','secondary'),action('Retry library lookup',()=>loadRoute()));
+  if(route.libraryUnavailable)availability.append(node('p',route.libraryProblem||'Your library could not be checked.','secondary'),action('Retry library lookup',()=>loadRoute()));
   else if(route.libraryNext!==null&&route.libraryNext!==undefined)availability.append(action('Load more library copies',route.libraryMore));
   if(catalogOfferIdentity(item))availability.append(offersView(route));
   else availability.append(node('p','Regional availability is unknown for this title.','secondary'));
