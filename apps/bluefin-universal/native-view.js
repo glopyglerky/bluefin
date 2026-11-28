@@ -1983,7 +1983,9 @@ async function openYouTubePlayer(value,title,returnFocusKey){
    // No Bluefin analytics or history are collected for any embedded player,
    // including madeForKids=true. The provider owns media, ads and controls.
    if(document.hidden){fail('Return to this page and reopen the player to watch.');return;}
-   window.dispatchEvent?.(new CustomEvent('bluefin-external-playback',{detail:{provider:'youtube'}}));
+   await beginExternalPlayback('youtube');
+   if(!current())return;
+   if(document.hidden){fail('Return to this page and reopen the player to watch.');return;}
    message.textContent='Loading YouTube’s player…';
    const yt=await youtubeApi();if(!current())return;
    if(!youtubeAdmission(eligibility,destination.videoId)||document.hidden){fail('Playback eligibility expired. Reopen the player or open this video on YouTube.');return;}
