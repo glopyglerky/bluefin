@@ -2330,3 +2330,144 @@ test('HTTP application origins can embed the HTTPS YouTube player with their exa
   assert.equal(t.requests.length,0);assert.equal(t.video.src,'');
  }finally{t.ui.closeYouTubePlayer();}
 });
+
+
+test('specialist movie detail offers Bluefin playback for an exact TMDB library identity',async()=>{
+ const movie={id:{kind:'tmdbMovie',value:597},title:'Library match fixture'};
+ const t=setup({language:'en',apiResponse:url=>{
+  if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
+  if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return jsonReply(movie);
+  if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+  if(url.pathname.startsWith('/Users/')&&url.pathname.endsWith('/Items')&&url.searchParams.has('SearchTerm'))return jsonReply({Items:[
+   {Id:'66666666666646668666666666666666',Name:movie.title,Type:'Movie',ProviderIds:{Tmdb:'597'}},
+   {Id:'77777777777747778777777777777777',Name:movie.title,Type:'Movie',ProviderIds:{Tmdb:'598'}},
+   {Id:'88888888888848888888888888888888',Name:movie.title,Type:'Series',ProviderIds:{Tmdb:'597'}}
+  ],TotalRecordCount:3});
+ }});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ await t.ui.startSearch(movie.title,{scope:'movies'});
+ await findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ const play=findElement(t.root,e=>e.dataset.focusKey==='film-play|66666666666646668666666666666666');
+ assert(play,'An exact authorized TMDB movie copy should have Play in Bluefin');
+ assert(!findElement(t.root,e=>e.dataset.focusKey==='film-play|77777777777747778777777777777777'));
+ assert(!findElement(t.root,e=>e.dataset.focusKey==='film-play|88888888888848888888888888888888'));
+ await play.listeners.click();
+ assert.equal(t.video.paused,false);
+ assert.match(t.video.src,/\/Bluefin\/Web\/v1\/media\//);
+});
+
+
+test('public title details find an authorized library movie outside the loaded search page',async()=>{
+ const movie={id:{kind:'tmdbMovie',value:597},title:'Off-page movie fixture',imdbId:'tt0120338'};
+ const copy={Id:'66666666666646668666666666666666',Name:movie.title,Type:'Movie',ProviderIds:{TMDB:'597',IMDb:'tt0120338'}};
+ const t=setup({language:'en',apiResponse:(url,options)=>{
+  if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
+  if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return jsonReply(movie);
+  if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+  if(url.pathname.startsWith('/Users/')&&url.pathname.endsWith('/Items')){
+   if(url.searchParams.has('AnyProviderIdEquals')){
+    assert.deepEqual(url.searchParams.get('AnyProviderIdEquals').split(',').sort(),['Imdb.tt0120338','Tmdb.597']);
+    assert.equal(url.searchParams.get('IncludeItemTypes'),'Movie');
+    assert.equal(url.searchParams.get('Recursive'),'true');assert(!url.searchParams.has('SearchTerm'));
+    assert(url.searchParams.get('Fields').includes('ProviderIds'));
+    assert(options.headers.Authorization||options.headers['X-Emby-Authorization']);
+    return jsonReply({Items:[copy,{...copy,Id:'77777777777747778777777777777777',ProviderIds:{Tmdb:'597',Imdb:'tt9999999'}}],TotalRecordCount:2});
+   }
+   if(url.searchParams.has('SearchTerm'))return jsonReply({Items:[],TotalRecordCount:120});
+  }
+ }});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ await t.ui.startSearch(movie.title,{scope:'movies'});
+ await findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ assert(t.requests.some(row=>new URL(row.url).searchParams.has('AnyProviderIdEquals')));
+ const play=findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Play in Bluefin');assert(play);
+ assert(!findElement(t.root,e=>e.dataset.focusKey==='film-play|77777777777747778777777777777777'));
+ await play.listeners.click();assert.equal(t.video.paused,false);
+ assert.match(t.video.src,/\/Bluefin\/Web\/v1\/media\//);
+});
+
+test('public series and music details open exact library collections and recordings in Bluefin',async()=>{
+ const mbid='b168aa16-81a2-43cb-99de-54d940ab4541';
+ for(const [catalogKind,refKind,scope,type,provider,value,target] of [
+  ['tmdbSeries','series','tvShows','Series','Tmdb','597','collection'],
+  ['musicBrainzArtist','artist','music','MusicArtist','MusicBrainzArtist',mbid,'collection'],
+  ['musicBrainzReleaseGroup','album','music','MusicAlbum','MusicBrainzReleaseGroup',mbid,'collection'],
+  ['musicBrainzRelease','release','music','MusicAlbum','MusicBrainzAlbum',mbid,'collection'],
+  ['musicBrainzRecording','recording','music','Audio','MusicBrainzRecording',mbid,'play']]){
+  const record={id:{kind:catalogKind,value:catalogKind.startsWith('tmdb')?Number(value):value},title:'Exact library '+type};
+  const copy={Id:'66666666666646668666666666666666',Name:record.title,Type:type,ProviderIds:{[provider]:value}};
+  const t=setup({language:'en',apiResponse:url=>{
+   if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:url.searchParams.get('kind')===(refKind==='release'?'album':refKind)?[record]:[]});
+   if(url.pathname==='/Bluefin/Catalog/Details/'+refKind+'/'+value)return jsonReply(record);
+   if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+   if(url.pathname==='/Bluefin/Catalog/Offers')return jsonReply({schemaVersion:1,identity:{kind:refKind,ids:[]},country:null,offers:[],sources:[]});
+   if(url.hostname==='api.tvmaze.com')return jsonReply([]);
+   if(url.hostname==='www.wikidata.org')return jsonReply({search:[],query:{search:[]}});
+   if(url.pathname.startsWith('/Users/')&&url.pathname.endsWith('/Items')){
+    if(url.searchParams.has('AnyProviderIdEquals')){
+     assert.equal(url.searchParams.get('AnyProviderIdEquals'),provider+'.'+value);
+     assert.equal(url.searchParams.get('IncludeItemTypes'),type);
+     return jsonReply({Items:[copy],TotalRecordCount:1});
+    }
+    return jsonReply({Items:[],TotalRecordCount:0});
+   }
+  }});
+  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+  await t.ui.startSearch(record.title,{scope});
+  const selection=findElement(t.root,e=>e.dataset.focusKey==='public-title|'+(refKind==='series'?'series':'music')+'|'+catalogKind+':'+value);
+  assert(selection,'Public result should remain inside Bluefin');await selection.listeners.click();
+  const action=findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()===(target==='play'?'Play in Bluefin':'Open in Bluefin'));
+  assert(action,'Exact '+type+' should offer its library action');await action.listeners.click();
+  if(target==='play')assert.equal(t.video.paused,false);
+  else{
+   assert.equal(t.ui.state.route.kind,'collection');
+   assert.equal(type==='MusicArtist'?t.ui.state.route.artist:t.ui.state.route.parent,copy.Id);
+   assert.equal(t.video.paused,true);
+  }
+ }
+});
+
+test('a library identity lookup completing after sign-out cannot restore private title actions',async()=>{
+ const movie={id:{kind:'tmdbMovie',value:597},title:'Private lookup fixture'};let finish;
+ const copy={Id:'66666666666646668666666666666666',Name:movie.title,Type:'Movie',ProviderIds:{Tmdb:'597'}};
+ const t=setup({language:'en',apiResponse:url=>{
+  if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
+  if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return jsonReply(movie);
+  if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+  if(url.pathname.startsWith('/Users/')&&url.pathname.endsWith('/Items')){
+   if(url.searchParams.has('AnyProviderIdEquals'))return new Promise(resolve=>finish=()=>resolve(jsonReply({Items:[copy],TotalRecordCount:1})));
+   if(url.searchParams.has('SearchTerm'))return jsonReply({Items:[],TotalRecordCount:0});
+  }
+ }});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ await t.ui.startSearch(movie.title,{scope:'movies'});
+ const opening=findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ const retired=assert.rejects(opening,/page or account changed|search or library view changed/);
+ await until(()=>finish);await t.ui.signOut();t.ui.render();finish();await retired;
+ assert.equal(t.ui.state.session,null);assert.equal(t.video.paused,true);
+ assert(!t.root.textContent.includes('Play in Bluefin'));assert(!t.root.textContent.includes(copy.Name));
+});
+
+
+test('catalog detail identity enrichment finds an IMDb-only library copy without its TMDB id',async()=>{
+ const movie={id:{kind:'tmdbMovie',value:597},title:'Enriched identity fixture'};let finish;
+ const copy={Id:'66666666666646668666666666666666',Name:movie.title,Type:'Movie',ProviderIds:{Imdb:'tt0120338'}};
+ const t=setup({language:'en',apiResponse:url=>{
+  if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
+  if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return new Promise(resolve=>finish=()=>resolve(jsonReply({...movie,imdbId:'tt0120338'})));
+  if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+  if(url.pathname.startsWith('/Users/')&&url.pathname.endsWith('/Items')){
+   const providerIds=url.searchParams.get('AnyProviderIdEquals');
+   if(providerIds)return jsonReply({Items:providerIds.includes('Imdb.tt0120338')?[copy]:[],TotalRecordCount:providerIds.includes('Imdb.tt0120338')?1:0});
+   if(url.searchParams.has('SearchTerm'))return jsonReply({Items:[],TotalRecordCount:0});
+  }
+ }});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ await t.ui.startSearch(movie.title,{scope:'movies'});
+ const opening=findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ await until(()=>finish&&t.requests.some(row=>new URL(row.url).searchParams.get('AnyProviderIdEquals')==='Tmdb.597'));
+ finish();await opening;
+ assert(findElement(t.root,e=>e.dataset.focusKey==='film-play|66666666666646668666666666666666'));
+ const lookups=t.requests.map(row=>new URL(row.url).searchParams.get('AnyProviderIdEquals')).filter(Boolean);
+ assert.equal(lookups.length,2);assert(lookups[1].includes('Imdb.tt0120338'));
+});
