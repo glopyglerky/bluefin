@@ -76,6 +76,7 @@ targets:
         UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        BluefinPublicCatalogOrigin: "$(BLUEFIN_PUBLIC_CATALOG_ORIGIN)"
         NSAppleMusicUsageDescription: Connect Apple Music to show your library and play the music you choose in Bluefin.
         NSLocalNetworkUsageDescription: Connect to the media server you choose on your home network.
         NSBonjourServices: ["_bluefin-mesh._udp."]
@@ -152,6 +153,7 @@ targets:
             CFBundleURLSchemes: [bluefin]
           - CFBundleURLName: Bluefin Top Shelf
             CFBundleURLSchemes: [bluefin-shelf]
+        BluefinPublicCatalogOrigin: "$(BLUEFIN_PUBLIC_CATALOG_ORIGIN)"
         NSAppleMusicUsageDescription: Connect Apple Music to show your library and play the music you choose in Bluefin.
         NSLocalNetworkUsageDescription: Connect to the media server you choose on your home network.
         NSBonjourServices: ["_bluefin-mesh._udp."]
@@ -237,6 +239,7 @@ targets:
         CFBundleName: Bluefin
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        BluefinPublicCatalogOrigin: "$(BLUEFIN_PUBLIC_CATALOG_ORIGIN)"
         NSAppleMusicUsageDescription: Connect Apple Music to show your library and play the music you choose in Bluefin.
         NSLocalNetworkUsageDescription: Connect to your chosen media server.
         NSBonjourServices: ["_bluefin-mesh._udp."]
@@ -288,6 +291,7 @@ targets:
         CFBundleName: Bluefin
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        BluefinPublicCatalogOrigin: "$(BLUEFIN_PUBLIC_CATALOG_ORIGIN)"
         NSAppleMusicUsageDescription: Connect Apple Music to show your library and play the music you choose in Bluefin.
         NSLocalNetworkUsageDescription: Connect to your chosen media server.
         NSBonjourServices: ["_bluefin-mesh._udp."]
