@@ -2442,3 +2442,27 @@ test('a library identity lookup completing after sign-out cannot restore private
  assert.equal(t.ui.state.session,null);assert.equal(t.video.paused,true);
  assert(!t.root.textContent.includes('Play in Bluefin'));assert(!t.root.textContent.includes(copy.Name));
 });
+
+
+test('catalog detail identity enrichment finds an IMDb-only library copy without its TMDB id',async()=>{
+ const movie={id:{kind:'tmdbMovie',value:597},title:'Enriched identity fixture'};let finish;
+ const copy={Id:'66666666666646668666666666666666',Name:movie.title,Type:'Movie',ProviderIds:{Imdb:'tt0120338'}};
+ const t=setup({language:'en',apiResponse:url=>{
+  if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
+  if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return new Promise(resolve=>finish=()=>resolve(jsonReply({...movie,imdbId:'tt0120338'})));
+  if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+  if(url.pathname.startsWith('/Users/')&&url.pathname.endsWith('/Items')){
+   const providerIds=url.searchParams.get('AnyProviderIdEquals');
+   if(providerIds)return jsonReply({Items:providerIds.includes('Imdb.tt0120338')?[copy]:[],TotalRecordCount:providerIds.includes('Imdb.tt0120338')?1:0});
+   if(url.searchParams.has('SearchTerm'))return jsonReply({Items:[],TotalRecordCount:0});
+  }
+ }});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ await t.ui.startSearch(movie.title,{scope:'movies'});
+ const opening=findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ await until(()=>finish&&t.requests.some(row=>new URL(row.url).searchParams.get('AnyProviderIdEquals')==='Tmdb.597'));
+ finish();await opening;
+ assert(findElement(t.root,e=>e.dataset.focusKey==='film-play|66666666666646668666666666666666'));
+ const lookups=t.requests.map(row=>new URL(row.url).searchParams.get('AnyProviderIdEquals')).filter(Boolean);
+ assert.equal(lookups.length,2);assert(lookups[1].includes('Imdb.tt0120338'));
+});

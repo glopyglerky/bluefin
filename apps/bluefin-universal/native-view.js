@@ -1508,6 +1508,8 @@ async function loadPublicDetail(route,signal,current){
   const url=new URL('/Bluefin/Catalog/Details/'+kind+'/'+value,document.baseURI);
   const availability=catalogOfferIdentity(item)
    ?loadRegionalOffers(route,route.offerCountry??(item.kind?defaultCountry():''),signal):null;
+  const initialIds=JSON.stringify(catalogLibraryIdentity(item)?.ids);
+  const library=loadPublicLibrary(route,signal,current);
   const details=(async()=>{
    try{
     const response=await publicCatalogJson(url,signal);current();
@@ -1520,7 +1522,10 @@ async function loadPublicDetail(route,signal,current){
     });
    }catch{current();route.detailUnavailable=true;}
   })();
-  await Promise.all([details,availability,loadPublicLibrary(route,signal,current)]);current();
+  const matches=Promise.all([details,library]).then(async()=>{
+   current();if(JSON.stringify(catalogLibraryIdentity(item)?.ids)!==initialIds)await loadPublicLibrary(route,signal,current);
+  });
+  await Promise.all([matches,availability]);current();
   return;
  }
  const jobs=[];
@@ -2142,8 +2147,9 @@ async function loadPublicLibrary(route,signal,current,start=0){
   const received=items(result),copies=new Map();
   for(const media of [...(route.owned||[]),...received])if(catalogLibraryMatch(route.item,media))copies.set(id(media.Id),media);
   route.owned=[...copies.values()];
-  const next=start+received.length,total=Number.isSafeInteger(result?.TotalRecordCount)?result.TotalRecordCount:null;
-  route.libraryNext=received.length&&(total===null?received.length===60:next<total)?next:null;
+  const count=Array.isArray(result)?result.length:result.Items.length;
+  const next=start+count,total=Number.isSafeInteger(result?.TotalRecordCount)?result.TotalRecordCount:null;
+  route.libraryNext=count&&(total===null?count===60:next<total)?next:null;
   route.libraryMore=()=>loadPublicLibrary(route,signal,current,route.libraryNext||0);
  }catch(error){
   current();route.libraryUnavailable=true;
