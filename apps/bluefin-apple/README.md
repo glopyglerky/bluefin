@@ -168,7 +168,7 @@ copied or that Bluefin has reached parity:
 | Reference | Useful behavior | Bluefin status |
 | --- | --- | --- |
 | [Swiftfin](https://github.com/jellyfin/Swiftfin) and its [player comparison](https://github.com/jellyfin/Swiftfin/blob/main/Documentation/players.md) | Native Apple navigation, AVPlayer integration, system AirPlay, frame-rate matching tradeoffs | Native shell implemented; physical playback/system-feature acceptance pending |
-| [Streamyfin](https://github.com/streamyfin/streamyfin) | Downloads, intro/credits skipping, trickplay, Seerr requests | Verified audio-download implementation; intro/credits and trickplay remain gaps. Provider discovery stays server/web only; native clients consume authorized generic results. |
+| [Streamyfin](https://github.com/streamyfin/streamyfin) | Downloads, intro/credits skipping, trickplay, request workflows | Verified audio-download implementation; intro/credits and trickplay remain gaps. Provider discovery stays server/web only; native clients consume authorized generic results. |
 | [Moonfin](https://github.com/Moonfin-Client/Moonfin-Core) | Household profiles, discovery, synchronized settings, watch together | Reviewed; server-specific integration and authorization remain unqualified |
 | [Finamp](https://github.com/jmshrv/finamp) | Gapless music, offline queue/progress, ReplayGain, CarPlay | Dedicated music, verified offline audio, queue preloading and metadata gain implemented. Acoustic gapless and provisioned CarPlay journeys remain unqualified. |
 | [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/) | Native navigation, focus, accessibility, motion and platform controls | System controls used; Dynamic Type, VoiceOver, remote focus and Reduce Motion require device QA |

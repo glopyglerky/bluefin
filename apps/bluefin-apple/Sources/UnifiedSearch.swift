@@ -1341,6 +1341,19 @@ struct PublicCatalogSource: Decodable, Sendable {
     let attributions: [PublicCatalogAttribution]
     var interrupted: Bool { ["unavailable", "rateLimited", "denied", "invalidResponse", "identityMismatch"].contains(status) }
 
+    var displayName: String {
+        switch source {
+        case "tmdb": "TMDB"
+        case "tmdb-watch-page": "TMDB / JustWatch"
+        case "musicbrainz": "MusicBrainz"
+        case "itunes": "iTunes Store"
+        case "apple": "Apple Music"
+        case "movie-of-the-night": "Streaming Availability"
+        case "catalog": "Catalog"
+        default: "Custom source"
+        }
+    }
+
     /// Pass only sources from offer responses. Registry sources can reuse the same scope.
     /// An absent response cannot establish that there are no offers.
     static func confirmsNoOffers(in sources: [Self]) -> Bool {
@@ -1392,6 +1405,15 @@ struct PublicCatalogOffer: Decodable, Identifiable, Sendable {
         return evidence.regionVerified && country.utf8.count == 2
             && country.utf8.allSatisfy { (65...90).contains($0) }
             && (requestedCountry == nil || country == requestedCountry)
+    }
+    func appDestination(for destination: Destination) -> ProviderDestination? {
+        // A store purchase listing can use an Apple Music URL without being a
+        // Music subscription offer. Keep its exact outbound URL, without a
+        // Music app install fallback.
+        let appleMusicURL = destination.url.host?.lowercased() == "music.apple.com"
+        guard service.source.caseInsensitiveCompare("itunes") != .orderedSame,
+              !(appleMusicURL && ["buy", "rent", "download"].contains(accessType)) else { return nil }
+        return ProviderDestination.validated(name: service.name, rawURL: destination.url.absoluteString)
     }
     var accessLabel: String {
         switch accessType {
@@ -1630,7 +1652,7 @@ struct PublicCatalogCoverage: View {
         ForEach(sources.indices, id: \.self) { index in
             let source = sources[index]
             VStack(alignment: .leading, spacing: 4) {
-                Text(source.source + " · " + source.description).font(.caption)
+                Text(source.displayName + " · " + source.description).font(.caption)
                 if source.observedAt > 0 {
                     Text("Checked " + Date(timeIntervalSince1970: TimeInterval(source.observedAt)).formatted(date: .abbreviated, time: .shortened))
                         .font(.caption2).foregroundStyle(.secondary)
@@ -1688,10 +1710,27 @@ struct PublicCatalogAccessSection: View {
                             Text(reason).font(.caption).foregroundStyle(.secondary)
                         } else {
                             ForEach(offer.destinations) { destination in
-                                Button((destination.kind == "player" ? "Open player on " : "Open on ") + offer.service.name) {
-                                    // Recheck at the click boundary even if the row's clock has not refreshed.
-                                    guard offer.unavailableReason(at: .now) == nil else { return }
-                                    openURL(destination.url)
+                                if destination.kind != "download",
+                                   offer.service.name.caseInsensitiveCompare("Apple Music") == .orderedSame,
+                                   !["buy", "rent", "download"].contains(offer.accessType) {
+                                    AppleMusicOfferButton(url: destination.url,
+                                        canOpen: { offer.unavailableReason(at: .now) == nil })
+                                }
+                                if destination.kind != "download",
+                                   !["buy", "rent", "download"].contains(offer.accessType),
+                                   YouTubeVideoButton.supports(url: destination.url) {
+                                    YouTubeVideoButton(url: destination.url, title: offer.service.name,
+                                        canOpen: { offer.unavailableReason(at: .now) == nil })
+                                }
+                                if let provider = offer.appDestination(for: destination) {
+                                    ProviderHandoffButton(destination: provider, label: "Open on " + offer.service.name,
+                                        canOpen: { offer.unavailableReason(at: .now) == nil })
+                                } else {
+                                    Button("Open on " + offer.service.name) {
+                                        // Recheck at the click boundary even if the row's clock has not refreshed.
+                                        guard offer.unavailableReason(at: .now) == nil else { return }
+                                        openURL(destination.url)
+                                    }
                                 }
                             }
                             if offer.destinations.isEmpty { Text("Source reports availability without a direct destination.").font(.caption) }

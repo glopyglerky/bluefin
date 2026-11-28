@@ -14,6 +14,102 @@ final class ProviderHandoffTests: XCTestCase {
             XCTAssertNil(ProviderDestination.validated(name: "Provider", rawURL: url))
         }
     }
+    func testStreamingDirectoriesHaveStoreFallbacksWithoutAccountClaims() throws {
+        XCTAssertEqual(ProviderDestination.music.count, 8)
+        XCTAssertEqual(ProviderDestination.video.count, 8)
+        XCTAssertTrue((ProviderDestination.music + ProviderDestination.video).allSatisfy { $0.storeURL != nil })
+        let current = try XCTUnwrap(ProviderDestination.validated(name: "HBO Max", rawURL: "https://play.hbomax.com/movie/example"))
+        XCTAssertEqual(current.storeID, "1666653815")
+        let regional = try XCTUnwrap(ProviderDestination.validated(name: "Amazon Music", rawURL: "https://music.amazon.co.uk/albums/example"))
+        XCTAssertEqual(regional.storeID, "510855668")
+    }
+
+    func testExactTrackSelectorsSurviveHandoffButCredentialQueriesDoNot() throws {
+        let track = "https://music.apple.com/us/album/example/100?i=200"
+        let destination = try XCTUnwrap(ProviderDestination.validated(name: "Apple Music", rawURL: track))
+        XCTAssertEqual(destination.url.absoluteString, track)
+        XCTAssertNotNil(ProviderDestination.validated(name: "YouTube Music", rawURL: "https://music.youtube.com/watch?v=abcdefghijk&list=PLexample"))
+        XCTAssertNotNil(ProviderDestination.validated(name: "YouTube Music", rawURL: "https://music.youtube.com/playlist?list=PLexample"))
+        for url in [
+            "https://music.apple.com/us/album/example/100?i=200&i=201",
+            "https://music.apple.com/us/album/example/100?i=200&token=secret",
+            "https://music.apple.com/us/album/example/100#token=secret",
+            "https://music.youtube.com/watch?list=PLexample",
+            "https://music.youtube.com/watch?v=abcdefghijk&token=secret",
+            "https://music.youtube.com/watch?v=abcdefghijk&v=another"
+        ] {
+            XCTAssertNil(ProviderDestination.validated(name: "Music", rawURL: url), url)
+        }
+    }
+
+    func testStorePurchaseURLDoesNotOfferMusicAppInstallation() throws {
+        let url = try XCTUnwrap(URL(string: "https://music.apple.com/us/album/example/100?i=200"))
+        let destination = PublicCatalogOffer.Destination(kind: "title", url: url)
+        func offer(source: String, access: String) -> PublicCatalogOffer {
+            PublicCatalogOffer(id: "offer", identity: .init(kind: "recording", ids: []),
+                country: "US", service: .init(source: source, id: "apple", name: "Apple Music"),
+                accessType: access, rawAccessType: nil, addon: nil,
+                destinations: [destination], price: nil, quality: nil,
+                evidence: .init(source: source, observedAt: 1, availableSince: nil,
+                    expiresAt: nil, expiresSoon: false, regionVerified: true))
+        }
+        XCTAssertNil(offer(source: "itunes", access: "buy").appDestination(for: destination))
+        XCTAssertNil(offer(source: "domain", access: "buy").appDestination(for: destination))
+        XCTAssertEqual(offer(source: "domain", access: "other").appDestination(for: destination)?.url, url)
+    }
+
+    @MainActor
+    func testAppHandoffUsesActualOpenResultAndKeepsExactDestination() async throws {
+        let destination = try XCTUnwrap(ProviderDestination.validated(name: "Spotify", rawURL: "https://open.spotify.com/track/example"))
+        var attempts: [(URL, Bool)] = []
+        let model = ProviderHandoffModel { url, appOnly in
+            attempts.append((url, appOnly))
+            return true
+        }
+        await model.openApp(destination)
+        XCTAssertEqual(attempts.count, 1)
+        XCTAssertEqual(attempts.first?.0, destination.url)
+        XCTAssertEqual(attempts.first?.1, true)
+        XCTAssertEqual(model.phase, .openedApp)
+        XCTAssertFalse(model.needsFallback)
+    }
+
+    @MainActor
+    func testFailedAppOpenOffersExplicitWebsiteAndWebsiteFailureStaysVisible() async throws {
+        let destination = try XCTUnwrap(ProviderDestination.validated(name: "TIDAL", rawURL: "https://listen.tidal.com/album/123"))
+        var modes: [Bool] = []
+        var responses = [false, false, true]
+        let model = ProviderHandoffModel { _, appOnly in
+            modes.append(appOnly)
+            return responses.removeFirst()
+        }
+        await model.openApp(destination)
+        XCTAssertEqual(model.phase, .needsFallback)
+        XCTAssertTrue(model.needsFallback)
+        await model.openWebsite(destination)
+        XCTAssertEqual(model.phase, .websiteUnavailable)
+        XCTAssertTrue(model.needsFallback)
+        await model.openWebsite(destination)
+        XCTAssertEqual(model.phase, .openedWebsite)
+        XCTAssertFalse(model.needsFallback)
+        XCTAssertEqual(modes, [true, false, false])
+    }
+
+    @MainActor
+    func testCanceledOpenCannotPresentALateFallback() async throws {
+        let destination = try XCTUnwrap(ProviderDestination.music.first)
+        var cancel: (@MainActor () -> Void)?
+        let model = ProviderHandoffModel { _, _ in
+            cancel?()
+            return false
+        }
+        cancel = { model.cancel() }
+        await model.openApp(destination)
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertFalse(model.needsFallback)
+        cancel = nil
+    }
+
     func testUnknownSportsStatusDoesNotOfferAChannelAsVerifiedGamePlayback() throws {
         let data = Data(#"{"kind":"UNKNOWN","item_id":"item","channel_id":"channel","event":{"name":"A vs B","league_name":"League","competitors":[{"id":"a","name":"A","score":"3"},{"id":"b","name":"B","score":null}]},"playback_verified":false}"#.utf8)
         let value = try JSONDecoder().decode(SportsOption.self, from: data)

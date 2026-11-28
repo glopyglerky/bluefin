@@ -9,7 +9,9 @@ use url::{Host, Url};
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub(super) struct Settings {
+    #[serde(rename = "customSourceUrl", alias = "seerrUrl")]
     pub seerr_url: Option<String>,
+    #[serde(rename = "customSourceApiKey", alias = "seerrApiKey")]
     pub seerr_api_key: Option<String>,
     pub allow_local_http: bool,
     pub tmdb_api_key: Option<String>,
@@ -92,6 +94,23 @@ pub(super) fn validate_service_url(value: &str, allow_local_http: bool) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn optional_custom_source_accepts_saved_keys_without_rewriting_configuration() {
+        let current: Settings = serde_json::from_str(r#"{"customSourceUrl":"https://media.example","customSourceApiKey":"owner-key"}"#).unwrap();
+        let saved: Settings = serde_json::from_str(r#"{"seerrUrl":"https://media.example","seerrApiKey":"owner-key"}"#).unwrap();
+        assert_eq!(current.seerr_url, saved.seerr_url);
+        assert_eq!(current.seerr_api_key, saved.seerr_api_key);
+        let empty: Settings = serde_json::from_str("{}").unwrap();
+        assert!(empty.seerr_url.is_none());
+        assert!(empty.seerr_api_key.is_none());
+    }
+
+    #[test]
+    fn duplicate_custom_source_keys_do_not_silently_replace_saved_values() {
+        assert!(serde_json::from_str::<Settings>(r#"{"customSourceUrl":"https://new.example","seerrUrl":"https://saved.example"}"#).is_err());
+        assert!(serde_json::from_str::<Settings>(r#"{"customSourceApiKey":"new-key","seerrApiKey":"saved-key"}"#).is_err());
+    }
+
     #[test]
     fn private_service_http_is_explicit_and_cannot_include_secrets_or_query() {
         assert!(validate_service_url("http://127.0.0.1:5055", false).is_err());

@@ -793,7 +793,7 @@ struct LibrariesView: View {
             }
             Section("More") {
                 NavigationLink(destination: DownloadsView(offline: store.offline).bluefinBackNavigation()) { Label("Downloads", systemImage: "arrow.down.circle") }
-                NavigationLink(destination: ConnectedAppsView().bluefinBackNavigation()) { Label("Connected apps", systemImage: "arrow.up.forward.app") }
+                NavigationLink(destination: ConnectedAppsView().bluefinBackNavigation()) { Label("Streaming apps", systemImage: "arrow.up.forward.app") }
                 if !store.preview {
                     MediaNavigationLink(destination: .trailerCatalog) { Label("Trailers", systemImage: "film.stack") }
                     MediaNavigationLink(destination: .channels) { Label("Live TV", systemImage: "dot.radiowaves.left.and.right") }

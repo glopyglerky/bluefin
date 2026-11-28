@@ -19,26 +19,25 @@ Preview playback uses bundled files and does not contact a media provider.
 `tools/GeneratePreview.swift` and `Tests/NativePlaybackFixtures.swift` reproduce
 them with Apple's native encoders. No personal library is a demo fixture.
 
-## Separate projects
+## Custom connections
 
 Bluefin owns media catalog/browsing, authenticated serving, native playback,
 per-user playback state, permitted offline copies, and its transport contracts.
-The arr stack remains external: Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Bazarr
-and similar projects are not Bluefin components. Do not vendor, reimplement,
-bundle, install, start, upgrade or orchestrate them in this repository or app.
-Do not make them prerequisites for running Bluefin.
+External applications remain separately installed and user-managed. They are
+not prerequisites or built-in providers. Bluefin does not install, start,
+upgrade or orchestrate them.
 
 Use the [authorized-use notice](authorized-use.md) in connection setup and
-settings. [Seerr integration](discovery-boundary.md) is server/web-only; native
-clients receive generic server-controlled results and actions, with no Seerr
-integration or credentials in their packages.
+settings. [Custom connections](discovery-boundary.md) stay server/web-only;
+native clients receive generic server-controlled results and actions.
+Connection credentials remain outside native packages.
 
-Optional integrations may call a separately installed, user-configured service
-through its supported API with that service's own authorization. Configuration
-and credentials stay outside source. A generic authenticated library-change
-notification or NFO reader is compatibility with external producers, not an
-embedded arr application. Preserve those interoperability contracts. Pilfrr,
-Lustr and BlueFe also retain their own repositories and responsibilities.
+Optional connections use the owner's configuration and the external service's
+own authorization. They have no bundled service list, credentials or automatic
+account linking. Configuration stays outside source. Preserve generic
+authenticated library-change notifications, NFO readers and existing saved
+configuration as interoperability contracts. Pilfrr, Lustr and BlueFe also
+retain their own repositories and responsibilities.
 
 ## Upstream work and provider access
 

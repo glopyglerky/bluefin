@@ -1,8 +1,8 @@
 # Authorized libraries and connected services
 
-Bluefin is an independent media client and server. It does not include a media
-catalog, supply copyrighted movies, programmes or music, or grant access to a
-subscription service. Bundled preview media is original demonstration content.
+Bluefin is an independent media client and server. Public catalog information
+does not supply the media itself or grant access to a subscription service.
+Bundled preview media is original demonstration content.
 
 Connect only libraries, files, broadcasts, streams and provider accounts that
 you own or are authorized to access. Follow applicable law, rights-holder
@@ -35,11 +35,11 @@ unauthorized media or unlock paid catalogs.
 
 ## Separate applications and third-party rights
 
-Connected-library discovery is independent of acquisition tools. The arr
-applications are separate projects; Bluefin does not bundle, install or require
-them. Optional integrations use supported interfaces and preserve authorization.
+Custom connections are optional and user-managed. They remain separate from
+built-in provider integrations and do not install external applications.
+Every action retains the connected service's authorization requirements.
 
-Bluefin is not sponsored by or affiliated with Apple, Jellyfin, Plex, Seerr or
+Bluefin is not sponsored by or affiliated with Apple, Jellyfin, Plex or
 connected providers unless expressly stated. Their names identify compatibility
 or a user-selected destination. Third-party software, metadata, artwork, lyrics
 and trademarks retain their owners' rights and licenses. Bluefin's software
@@ -50,6 +50,5 @@ software. This notice does not establish that a particular activity is lawful,
 provide legal advice or replace provider terms. A notice or acknowledgment is
 not a substitute for enforcing access controls.
 
-Reference context: [Jellyfin server policy](https://jellyfin.org/docs/general/community-standards/servers/),
-[Seerr library connections](https://docs.seerr.dev/using-seerr/settings/mediaserver/).
-This notice is independently written, not copied from those projects.
+Reference context: [Jellyfin server policy](https://jellyfin.org/docs/general/community-standards/servers/).
+This notice is independently written.

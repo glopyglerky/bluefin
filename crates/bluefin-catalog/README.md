@@ -61,7 +61,7 @@ The public MusicBrainz client owns its service throttling, bounded response cach
 
 ## Hosted composition
 
-The bluefin-discovery catalog service owns its optional TMDB API key or bearer token and Movie of the Night direct or RapidAPI key. Its private adapter types and protected configuration are outside every native client source root and dependency graph. They are not exported by this crate. A configured read-only Seerr adapter can compose with the same public page projections and response model.
+The bluefin-discovery catalog service owns its optional TMDB API key or bearer token and Movie of the Night direct or RapidAPI key. Its private adapter types and protected configuration are outside every native client source root and dependency graph. They are not exported by this crate. An optional user-configured read-only source can compose with the same public page projections and response model.
 
 The credentialed clients retain canonical upstream origins, sensitive authentication headers, bounded response bodies and timeouts, with no redirects or ambient proxy. Credential Debug output is redacted and credential values never enter offer responses. Transport failures become structured source statuses without raw URLs or upstream bodies. The v4 adapter requests show-level granularity for movie/series lookups, avoiding unused season/episode payloads.
 

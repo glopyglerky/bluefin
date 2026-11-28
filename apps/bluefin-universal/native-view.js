@@ -1975,13 +1975,12 @@ function offerRow(row){
   if(destination)break;
  }
  if(destination){
-  const verb=['buy','rent','download'].includes(row.accessType)?offerAccessLabels.get(row.accessType):destination.kind==='player'?'Play':'Open';
   const embedded=destination.kind!=='download'&&!['buy','rent','download'].includes(row.accessType)&&youtubeVideoDestination(destination.url);
   if(embedded&&youtubePageOrigin()){
    const playHere=action('Play in Bluefin',()=>openYouTubePlayer(destination.url,state.route.title||state.route.item?.Name,'youtube-play|'+row.id),'primary','play');
    playHere.dataset.focusKey='youtube-play|'+row.id;playHere.setAttribute('aria-label','Play with YouTube in Bluefin');entry.append(playHere);
   }
-  const link=node('a',(embedded?'Open':verb)+' on '+provider);
+  const link=node('a','Open on '+provider);
   link.href=destination.url;link.rel='noopener noreferrer';entry.append(link);
  }else{
   entry.append(node('strong',provider));
@@ -1989,6 +1988,13 @@ function offerRow(row){
  }
  if(facts.some(Boolean))entry.append(node('small',facts.filter(Boolean).join(' · '),'secondary'));
  return entry;
+}
+function catalogSourceName(source){
+ const names={'tmdb':'TMDB','tmdb-watch-page':'TMDB / JustWatch','musicbrainz':'MusicBrainz',
+  'itunes':'iTunes Store','apple':'Apple Music','movie-of-the-night':'Streaming Availability',
+  'catalog':'Catalog','tvmaze':'TVmaze','wikidata':'Wikidata'};
+ const key=String(source||'').toLowerCase();
+ return Object.prototype.hasOwnProperty.call(names,key)?names[key]:'Custom source';
 }
 function offerSourceNotes(content,sources){
  const statuses={
@@ -2022,9 +2028,7 @@ function offerSourceNotes(content,sources){
    const link=node('a',label);link.href=url;link.rel='noopener noreferrer';line.append(link);credited=true;
   }
   if(!credited){
-   const names={'tmdb':'TMDB','tmdb-watch-page':'TMDB / JustWatch','musicbrainz':'MusicBrainz',
-    'movie-of-the-night':'Streaming Availability','catalog':'Catalog'};
-   line.append(node('strong',names[source.source]||catalogText(source.source,120)||'Catalog source'));
+   line.append(node('strong',catalogSourceName(source.source)));
    credited=true;
   }
   if(regions.size)line.append(node('span',' · '+(regions.size<=3?[...regions].map(offerMarketName).join(', '):regions.size+' regions')));
@@ -2198,7 +2202,7 @@ function publicTitleActions(item,library=[],catalogLinks=true,showStatus=false){
  }
  const links=catalogLinks?mergeProviderLinks(status?.links||[],item.firstLinks||[]):[];
  for(const source of links){
-  const link=node('a',(source.kind==='player'?'Watch on ':source.kind==='audio'?'Listen on ':'Open on ')+source.provider);
+  const link=node('a','Open on '+source.provider);
   link.href=source.url;link.rel='noopener noreferrer';link.className='provider-link';actions.append(link);
  }
  if(!links.length&&!owned.length&&showStatus)actions.append(node('p','No direct provider destinations found.','secondary'));
@@ -2207,7 +2211,7 @@ function publicTitleActions(item,library=[],catalogLinks=true,showStatus=false){
 function catalogResult(item){
  const card=node('article',undefined,'public-title'),open=button('',()=>openPublicTitle(item),'public-title-open');
  open.dataset.focusKey='public-title|'+(item.kind||item.category||item.source)+'|'+(item.id||item.tvmazePersonId||item.discoveryId||item.name);
- open.append(publicArt(item),node('strong',item.name),node('small',[item.description||item.year,item.source].filter(Boolean).join(' · ')));
+ open.append(publicArt(item),node('strong',item.name),node('small',[item.description||item.year,item.source?catalogSourceName(item.source):''].filter(Boolean).join(' · ')));
  card.append(open);if(item.credit)card.append(publicArtCredit(item));if(item.kind||item.firstLinks?.length)card.append(publicTitleActions(item));
  return card;
 }

@@ -640,5 +640,5 @@ Two things to know:
 ## Roadmap
 
 - **External integrations over REST** — an event push story (webhooks / WebSocket
-  subscriptions) for tools that are already separate systems (Jellyseerr-shaped). Planned
+  subscriptions) for tools that are already separate systems. Planned
   as Tier 2; not part of the in-process plugin model.

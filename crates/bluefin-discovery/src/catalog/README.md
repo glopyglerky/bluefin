@@ -10,21 +10,15 @@ metadata.
 ## Sources and identities
 
 Movies, series and people use authorized TMDB credentials when configured.
-If those are absent or that acquisition fails, the same protected catalog
-configuration can use an operator's existing Seerr service through its supported
-read-only API. The service's own `X-Api-Key` remains in the server process.
-No embedded upstream credentials are extracted or distributed.
+An optional user-configured read-only source can supply fallback metadata.
+Its credentials remain in the server process. There is no built-in service
+preset or bundled credential.
 
-Live API shape checks confirmed Seerr's `/search`, `/movie/{id}`,
-`/tv/{id}`, `/person/{id}` and `/person/{id}/combined_credits` routes.
-Movie, TV and person identities remain distinct. Camel-case fields are projected
-explicitly into the public wire record; private `mediaInfo`, requests,
-watchlists, users and service addresses cannot enter that record.
-The search endpoint returns mixed movie/TV/person pages. After filtering by the
-requested type, pagination follows that original page and its total remains
-unknown; filtered row counts are never claimed as catalog-wide totals.
-Percent-encoded spaces are used because a live supported endpoint rejected
-form-style `+` spaces.
+Movie, TV and person identities remain distinct. Explicit projection keeps
+private fields, requests, watchlists, users and service addresses out of the
+public wire record. After filtering a mixed source page by requested type,
+pagination follows the original page and its total remains unknown.
+Filtered row counts are never claimed as catalog-wide totals.
 
 Music search and details use the same `MusicBrainzClient` as access relations,
 sharing its process-wide rate gate, retry state, bounded cache and freshness.
@@ -45,8 +39,6 @@ metadata keeps its older observation time and failure status; it is not
 relabeled fresh.
 
 Source documents and schemas:
-- [Seerr supported search route](https://github.com/seerr-team/seerr/blob/develop/server/routes/search.ts)
-- [Seerr supported person routes](https://github.com/seerr-team/seerr/blob/develop/server/routes/person.ts)
 - [TMDB API](https://developer.themoviedb.org/reference/intro/getting-started)
 - [MusicBrainz API](https://musicbrainz.org/doc/MusicBrainz_API)
 

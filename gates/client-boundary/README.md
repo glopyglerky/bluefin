@@ -12,7 +12,7 @@ is `apple`, so existing Apple build invocations retain their behavior.
 
 The check resolves each selected client's locked Cargo graph with all features. It
 rejects any local crate outside the explicit client/transport/wire-contract
-allowlist, including renamed server crates. It also rejects known direct Seerr
+allowlist, including renamed server crates. It also rejects known credentialed
 service markers in native source. Generic Bluefin discovery protocol calls are
 allowed. The tool itself is development tooling and is not a client dependency.
 `BuildCore.rs` runs it before producing Apple Rust libraries, and CI runs it.
