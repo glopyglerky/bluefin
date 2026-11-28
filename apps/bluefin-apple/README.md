@@ -12,9 +12,13 @@ Swift shell uses Keychain, SwiftUI, AVPlayerViewController, AVAudioSession, and
 the system Now Playing and remote command APIs. Artwork uses a bounded memory
 cache, same-origin authenticated requests, and native thumbnail decoding.
 
-There is no JavaScript runtime, web view, bundled FFmpeg, or software video
-decoder in this client. Unsupported media must be remuxed or transcoded by the
-server. That decision trades broader direct-play format coverage for native
+Library and device-file playback use native AVFoundation without a web view,
+bundled FFmpeg, or software video decoder. The official YouTube video adapter
+uses Apple’s WKWebView on iOS solely to render YouTube’s visible IFrame Player,
+with its controls, ads and branding. It stops when dismissed or backgrounded;
+tvOS keeps YouTube links external. YouTube media never enters the library
+streaming, download, transcoding or watch-history path. Unsupported library
+media must be remuxed or transcoded by the server. That decision trades broader direct-play format coverage for native
 playback and a smaller client. Hardware-specific HDR, Dolby Vision, Atmos, and
 AV1 support need real-device capability checks before being advertised.
 
@@ -168,7 +172,7 @@ copied or that Bluefin has reached parity:
 | Reference | Useful behavior | Bluefin status |
 | --- | --- | --- |
 | [Swiftfin](https://github.com/jellyfin/Swiftfin) and its [player comparison](https://github.com/jellyfin/Swiftfin/blob/main/Documentation/players.md) | Native Apple navigation, AVPlayer integration, system AirPlay, frame-rate matching tradeoffs | Native shell implemented; physical playback/system-feature acceptance pending |
-| [Streamyfin](https://github.com/streamyfin/streamyfin) | Downloads, intro/credits skipping, trickplay, Seerr requests | Verified audio-download implementation; intro/credits and trickplay remain gaps. Provider discovery stays server/web only; native clients consume authorized generic results. |
+| [Streamyfin](https://github.com/streamyfin/streamyfin) | Downloads, intro/credits skipping, trickplay, request workflows | Verified audio-download implementation; intro/credits and trickplay remain gaps. Provider discovery stays server/web only; native clients consume authorized generic results. |
 | [Moonfin](https://github.com/Moonfin-Client/Moonfin-Core) | Household profiles, discovery, synchronized settings, watch together | Reviewed; server-specific integration and authorization remain unqualified |
 | [Finamp](https://github.com/jmshrv/finamp) | Gapless music, offline queue/progress, ReplayGain, CarPlay | Dedicated music, verified offline audio, queue preloading and metadata gain implemented. Acoustic gapless and provisioned CarPlay journeys remain unqualified. |
 | [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/) | Native navigation, focus, accessibility, motion and platform controls | System controls used; Dynamic Type, VoiceOver, remote focus and Reduce Motion require device QA |

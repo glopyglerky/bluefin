@@ -1,15 +1,15 @@
-<!doctype html><html lang="en"><head><title>Bluefin discovery</title></head><body>
+<!doctype html><html lang="en"><head><title>Custom connection</title></head><body>
 <div data-role="page" class="page type-interior pluginConfigurationPage bluefinDiscoveryPage" data-require="emby-input,emby-button,emby-checkbox">
   <div data-role="content"><div class="content-primary">
-    <h2>Discovery and requests</h2>
-    <p>Connect a separately installed Seerr service. Bluefin does not include or manage the arr applications.</p>
+    <h2>Custom connection</h2>
+    <p>Optional connections use a service you choose and manage. Bluefin does not install or configure that service.</p>
     <p>Connect only libraries and accounts you own or are authorized to use. Search results and requests do not establish playback, copying or sharing rights. Follow provider terms and rights-holder permissions.</p>
     <p class="status" role="status" aria-live="polite">Loading settings…</p>
     <form class="settings" hidden>
-      <label class="field"><input type="checkbox" name="enabled"> Enable discovery on this server</label>
+      <label class="field"><input type="checkbox" name="enabled"> Enable this custom connection</label>
       <label class="field"><input type="checkbox" name="clients"> Offer discovery and request actions in client apps</label>
       <p>Client access is off by default. Apps communicate only with Bluefin. Credentials, upstream account mapping and request processing stay on this server. Disabling client access also rejects stale client actions.</p>
-      <label class="field">Service address <input is="emby-input" name="base" type="url" placeholder="https://requests.example.com" autocomplete="off"></label>
+      <label class="field">Service address <input is="emby-input" name="base" type="url" placeholder="https://connection.example.com" autocomplete="off"></label>
       <label class="field">New service API key <input is="emby-input" name="key" type="password" autocomplete="new-password" placeholder="Leave blank to keep the existing key"></label>
       <p class="credential"></p>
       <label class="field"><input type="checkbox" name="clear"> Remove the saved credential</label>

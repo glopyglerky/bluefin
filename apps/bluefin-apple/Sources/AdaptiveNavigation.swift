@@ -4,8 +4,15 @@ import CoreImage
 private struct BluefinShowHomeKey: EnvironmentKey {
     static let defaultValue: (() -> Void)? = nil
 }
+private struct BluefinConnectKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
 
 extension EnvironmentValues {
+    var bluefinConnect: (() -> Void)? {
+        get { self[BluefinConnectKey.self] }
+        set { self[BluefinConnectKey.self] = newValue }
+    }
     var bluefinShowHome: (() -> Void)? {
         get { self[BluefinShowHomeKey.self] }
         set { self[BluefinShowHomeKey.self] = newValue }
@@ -31,6 +38,62 @@ struct BluefinNavigation<Content: View>: View {
         }
     }
 }
+
+#if !os(tvOS)
+/// The system tab view owns its navigation safe areas and accessibility behavior.
+struct BluefinNativeTabs<Content: View>: View {
+    @Binding private var selection: Int
+    private let content: (BluefinCategory) -> Content
+    // The first four remain visible when the system supplies a More tab.
+    private let categories: [BluefinCategory] = [.home, .shows, .movies, .music, .sports, .liveTV]
+
+    init(selection: Binding<Int>, @ViewBuilder content: @escaping (BluefinCategory) -> Content) {
+        _selection = selection
+        self.content = content
+    }
+
+    @ViewBuilder var body: some View {
+        if #available(iOS 18.0, macCatalyst 18.0, visionOS 2.0, *) {
+            TabView(selection: $selection) {
+                ForEach(categories) { category in
+                    Tab(category.title, systemImage: category.symbol, value: category.rawValue) {
+                        content(category)
+                    }
+                }
+            }
+            .tabViewStyle(.sidebarAdaptable)
+        } else {
+            TabView(selection: $selection) {
+                ForEach(categories) { category in
+                    content(category)
+                        .tabItem { Label(category.title, systemImage: category.symbol) }
+                        .tag(category.rawValue)
+                }
+            }
+        }
+    }
+}
+#endif
+
+#if os(iOS)
+/// Custom players use the native accessory's material and reserved content area.
+struct BluefinNativeBottomAccessory<Accessory: View>: ViewModifier {
+    let enabled: Bool
+    @ViewBuilder let accessory: () -> Accessory
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.1, macCatalyst 26.1, *) {
+            content.tabViewBottomAccessory(isEnabled: enabled) { accessory() }
+        } else if #available(iOS 26.0, macCatalyst 26.0, *) {
+            content.tabViewBottomAccessory {
+                if enabled { accessory() }
+            }
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 enum MediaDestination: Hashable {
     case detail(MediaItem)
@@ -263,6 +326,7 @@ extension View {
 
 struct TVWelcomeView: View {
     @EnvironmentObject private var store: LibraryStore
+    @Environment(\.dismiss) private var dismiss
     @State private var server = ""
     @State private var username = ""
     @State private var password = ""
@@ -353,7 +417,16 @@ struct TVWelcomeView: View {
             }
             .background(BluefinBackground())
             .accountFocusScope(signInFocus)
+            .navigationTitle("Connect")
+            #if os(tvOS)
+            .bluefinBackNavigation { dismiss() }
+            #else
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            }
+            #endif
         }
+        .onChange(of: store.signedIn) { connected in if connected { dismiss() } }
         .sheet(isPresented: $meshPairing) { MeshPairingView().environmentObject(store) }
         .sheet(isPresented: $publicSearch) { PublicTitleSearchView() }
         .sheet(isPresented: $quickConnect) {

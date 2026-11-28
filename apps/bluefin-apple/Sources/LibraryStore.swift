@@ -35,6 +35,7 @@ import CryptoKit
     private var nextMusicCandidateKey: String?
     let offline = OfflineLibrary()
     let deviceMusic = DeviceMusicLibrary()
+    let appleMusic = AppleMusicConnection()
     @Published var deviceMusicVisible = false
     let audio = AudioPreferences()
     let sports = SportsStore()
@@ -124,6 +125,7 @@ import CryptoKit
         try Task.checkCancellation()
         guard !signingOut, accountGeneration == generation else { throw CancellationError() }
         try MeshRevocationQueue.shared.saveLogin(newSession)
+        appleMusic.unbind()
         #if os(tvOS)
         TopShelfSnapshot.clear()
         home = .init(resume: [], latest: [], nextUp: [])
@@ -177,6 +179,7 @@ import CryptoKit
         } else {
             try SessionVault.save(candidate)
         }
+        appleMusic.unbind()
         if previous != nil {
             offline.disconnect()
             sports.disconnect()
@@ -233,6 +236,7 @@ import CryptoKit
     }
 
     func explore() {
+        appleMusic.unbind()
         accountGeneration = UUID()
         resetHomePersonalization()
         preview = true
@@ -570,7 +574,11 @@ import CryptoKit
             if pendingPreparation === preparation { pendingPreparation = nil }
         }
         do {
+            NotificationCenter.default.post(name: Notification.Name("bluefin.externalPlaybackWillStart"), object: nil, userInfo: ["provider": "bluefin"])
+            await appleMusic.stopPlayback()?.value
             try await deviceMusic.stopPlayback()?.value
+            try Task.checkCancellation()
+            guard accountGeneration == generation, !signingOut else { throw CancellationError() }
             if let playback, playback.item.Type == "Audio" {
                 try await playback.discardNextMusicCandidate().value
                 nextMusicCandidateKey = nil
@@ -877,6 +885,12 @@ import CryptoKit
         startingPlayback = true
         defer { startingPlayback = false }
         let generation = accountGeneration
+        await NativeIntegrations.shared.rooms.leave()
+        #if BLUEFIN_SHAREPLAY
+        NativeIntegrations.shared.sharing.leave()
+        #endif
+        NotificationCenter.default.post(name: Notification.Name("bluefin.externalPlaybackWillStart"), object: nil, userInfo: ["provider": "bluefin"])
+        await appleMusic.stopPlayback()?.value
         let pending = pendingPreparation
         pending?.cancel()
         dismissPlayback()
@@ -888,6 +902,36 @@ import CryptoKit
         try await operation()
         guard accountGeneration == generation, !signingOut else {
             deviceMusic.stopPlayback()
+            throw CancellationError()
+        }
+    }
+
+    /// Apple Music remains inside the official player and never receives a
+    /// Bluefin media plan, offline URL, effects graph or room forwarding route.
+    func withAppleMusicPlayback(_ operation: @MainActor () async throws -> Void) async throws {
+        guard !startingPlayback, !signingOut, !preview else {
+            throw BluefinError.message("Wait for playback to finish changing.")
+        }
+        startingPlayback = true
+        defer { startingPlayback = false }
+        let generation = accountGeneration
+        await NativeIntegrations.shared.rooms.leave()
+        #if BLUEFIN_SHAREPLAY
+        NativeIntegrations.shared.sharing.leave()
+        #endif
+        try await deviceMusic.stopPlayback()?.value
+        let pending = pendingPreparation
+        pending?.cancel()
+        dismissPlayback()
+        let teardown = playbackTeardowns.drain()
+        try await pending?.dispose()
+        try await teardown.value
+        try Task.checkCancellation()
+        guard accountGeneration == generation, !signingOut else { throw CancellationError() }
+        NotificationCenter.default.post(name: Notification.Name("bluefin.externalPlaybackWillStart"), object: nil, userInfo: ["provider": "appleMusic"])
+        try await operation()
+        guard accountGeneration == generation, !signingOut else {
+            appleMusic.stopPlayback()
             throw CancellationError()
         }
     }
@@ -910,6 +954,9 @@ import CryptoKit
         meshPairing = nil
         defer { signingOut = false }
         let previousSession = session
+        appleMusic.disconnect()
+        let appleTeardown = appleMusic.stopPlayback()
+        NotificationCenter.default.post(name: Notification.Name("bluefin.externalPlaybackWillStart"), object: nil, userInfo: ["provider": "bluefin"])
         let deviceTeardown = deviceMusic.stopPlayback()
 
         // Stop local work before any Keychain or network operation can fail.
@@ -937,6 +984,7 @@ import CryptoKit
         musicExpanded = false
         error = nil
         var cleanupFailed = false
+        await appleTeardown?.value
         do { try await deviceTeardown?.value } catch { cleanupFailed = true }
         do { try await pending?.dispose() } catch { cleanupFailed = true }
         do { try await teardown.value } catch { cleanupFailed = true }

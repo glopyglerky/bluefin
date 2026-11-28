@@ -34,15 +34,8 @@ struct RootView: View {
     @StateObject private var nearby = MeshNearbyBrowser()
     var body: some View {
         let accountContext = store.accountContext
-        return BluefinBottomChromeLayout(spacing: 0) {
-            Group {
-                if store.signedIn { LibraryTabs() }
-                else { TVWelcomeView() }
-            }
-        } chrome: {
-            #if !os(tvOS)
-            DeviceMusicAccessory(model: store.deviceMusic).environmentObject(store)
-            #endif
+        return Group {
+            LibraryTabs()
         }
         #if os(iOS) || os(visionOS)
         .background {
@@ -59,6 +52,10 @@ struct RootView: View {
             if let playback = store.playback, playback.item.Type == "Audio" { MusicPlayer(playback: playback).environmentObject(store).id(playback.id) }
         }
         .environmentObject(nearby)
+        .task(id: store.signingOut ? nil : accountContext) {
+            guard !Task.isCancelled, accountContext == store.accountContext else { return }
+            store.appleMusic.bind(to: store)
+        }
         #if !os(tvOS)
         .sheet(isPresented: $store.deviceMusicVisible) { DeviceMusicView().environmentObject(store) }
         #endif
@@ -81,7 +78,7 @@ struct RootView: View {
             store.openMeshPairing(code: url.absoluteString)
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { nearby.start(); Task { await MeshRevocationQueue.shared.retry() } }
+            if phase == .active { nearby.start(); store.appleMusic.refreshIfConnected(); Task { await MeshRevocationQueue.shared.retry() } }
             else if phase == .background { nearby.stop() }
             Task { await store.handleMeshScene(phase) }
         }
@@ -207,7 +204,7 @@ enum BluefinCategory: Int, CaseIterable, Identifiable {
 }
 
 private enum BluefinUtility: String, Identifiable {
-    case search, collections, rooms, account
+    case search, collections, rooms, account, connect
     var id: String { rawValue }
 }
 
@@ -216,6 +213,7 @@ struct LibraryTabs: View {
     @State private var selectedTab = BluefinCategory.home.rawValue
     @State private var visitedTabs: Set<Int> = [BluefinCategory.home.rawValue]
     @State private var homeVisit = UUID()
+    @State private var hadLibraryConnection = false
     @State private var utility: BluefinUtility?
     @State private var searchScope = UnifiedSearchScope.all
     #if os(tvOS)
@@ -253,20 +251,28 @@ struct LibraryTabs: View {
     var body: some View {
         navigation
             .environment(\.bluefinShowHome, showHome)
+            .environment(\.bluefinConnect, { utility = .connect })
             .sheet(item: $utility) { destination in
-                BluefinNavigation {
-                    #if os(tvOS)
-                    utilityContent(destination).bluefinBackNavigation { utility = nil }
-                    #else
-                    utilityContent(destination)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Done") { utility = nil }
-                            }
+                Group {
+                    if destination == .connect {
+                        TVWelcomeView()
+                    } else {
+                        BluefinNavigation {
+                            #if os(tvOS)
+                            utilityContent(destination).bluefinBackNavigation { utility = nil }
+                            #else
+                            utilityContent(destination)
+                                .toolbar {
+                                    ToolbarItem(placement: .cancellationAction) {
+                                        Button("Done") { utility = nil }
+                                    }
+                                }
+                            #endif
                         }
-                    #endif
+                    }
                 }
                 .environment(\.bluefinShowHome, showHome)
+                .environment(\.bluefinConnect, { utility = .connect })
                 .tint(BluefinStyle.accent)
                 .foregroundStyle(BluefinStyle.text)
             }
@@ -303,71 +309,96 @@ struct LibraryTabs: View {
                 }
             }
             #endif
+            .onAppear { hadLibraryConnection = store.signedIn }
             .onChange(of: store.accountContext) { _ in
-                visitedTabs = [BluefinCategory.home.rawValue]
-                showHome()
+                if hadLibraryConnection {
+                    // Retire the old account's navigation, including private detail paths.
+                    visitedTabs = [BluefinCategory.home.rawValue]
+                    showHome()
+                }
+                hadLibraryConnection = store.signedIn
+            }
+            .onChange(of: store.signedIn) { connected in
+                if connected && utility == .connect { utility = nil }
+                hadLibraryConnection = connected
             }
             .task {
                 NativeIntegrations.attach(to: store)
                 NativeIntegrations.shared.openLibrary = { utility = .collections }
-                if !store.loading { await store.refresh() }
+                if store.signedIn && !store.loading { await store.refresh() }
             }
     }
 
     @ViewBuilder private var navigation: some View {
         #if os(tvOS)
-        HStack(alignment: .top, spacing: 0) {
-            televisionSidebar
-            ZStack {
-                ForEach(BluefinCategory.allCases) { category in
-                    if visitedTabs.contains(category.rawValue) {
-                        categoryNavigation(category)
-                            .opacity(selectedTab == category.rawValue ? 1 : 0)
-                            .allowsHitTesting(selectedTab == category.rawValue)
-                            .accessibilityHidden(selectedTab != category.rawValue)
-                            .disabled(selectedTab != category.rawValue)
-                            .zIndex(selectedTab == category.rawValue ? 1 : 0)
-                    }
-                }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .background(BluefinStyle.background)
-        .safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer }
-        #else
-        GeometryReader { geometry in
-            let sidebar = geometry.size.width >= 760
-            BluefinBottomChromeLayout {
-                HStack(spacing: 0) {
-                    if sidebar { categorySidebar }
-                    ZStack {
-                        ForEach(BluefinCategory.allCases) { category in
-                            if visitedTabs.contains(category.rawValue) {
-                                categoryNavigation(category)
-                                    .opacity(selectedTab == category.rawValue ? 1 : 0)
-                                    .allowsHitTesting(selectedTab == category.rawValue)
-                                    .accessibilityHidden(selectedTab != category.rawValue)
-                                    .disabled(selectedTab != category.rawValue)
-                                    .zIndex(selectedTab == category.rawValue ? 1 : 0)
-                            }
+        BluefinBottomChromeLayout {
+            HStack(alignment: .top, spacing: 0) {
+                televisionSidebar
+                ZStack {
+                    ForEach(BluefinCategory.allCases) { category in
+                        if visitedTabs.contains(category.rawValue) {
+                            categoryNavigation(category)
+                                .opacity(selectedTab == category.rawValue ? 1 : 0)
+                                .allowsHitTesting(selectedTab == category.rawValue)
+                                .accessibilityHidden(selectedTab != category.rawValue)
+                                .disabled(selectedTab != category.rawValue)
+                                .zIndex(selectedTab == category.rawValue ? 1 : 0)
                         }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            } chrome: {
-                VStack(spacing: 0) {
-                    miniPlayer
-                    if !sidebar { compactCategories }
-                }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .background(BluefinStyle.background)
+        } chrome: {
+            miniPlayer
         }
+        .background(BluefinStyle.background)
+        #else
+        nativeNavigation
+            .background(BluefinStyle.background)
+            .tint(BluefinStyle.accent)
+            #if os(iOS)
+            .modifier(NativeTabBarAccessory(appleMusic: store.appleMusic, deviceMusic: store.deviceMusic))
+            #endif
         #endif
     }
+
+    #if !os(tvOS)
+    private var nativeNavigation: some View {
+        BluefinNativeTabs(selection: tabSelection) { category in
+            nativeTabContent(category)
+        }
+    }
+
+    @ViewBuilder private func nativeTabContent(_ category: BluefinCategory) -> some View {
+        if visitedTabs.contains(category.rawValue) {
+            Group {
+                if usesPlayerSafeAreaFallback && selectedTab == category.rawValue {
+                    BluefinBottomChromeLayout {
+                        categoryNavigation(category)
+                    } chrome: {
+                        miniPlayer
+                    }
+                } else {
+                    categoryNavigation(category)
+                }
+            }
+            .accessibilityIdentifier("category-\(category.rawValue)")
+        } else {
+            Color.clear
+        }
+    }
+
+    private var usesPlayerSafeAreaFallback: Bool {
+        #if os(iOS)
+        if #available(iOS 26.0, macCatalyst 26.0, *) { return false }
+        #endif
+        return true
+    }
+    #endif
 
     private func categoryNavigation(_ category: BluefinCategory) -> some View {
         BluefinNavigation {
             #if os(tvOS)
-            if category == .home { categoryContent(category) }
+            if category == .home && store.signedIn { categoryContent(category) }
             else {
                 categoryContent(category)
                     .safeAreaInset(edge: .top, spacing: 0) {
@@ -388,6 +419,27 @@ struct LibraryTabs: View {
     }
 
     @ViewBuilder private func categoryContent(_ category: BluefinCategory) -> some View {
+        if !store.signedIn && category != .music {
+            switch category {
+            case .home:
+                PublicCatalogExploreView(title: "Home", showsWelcome: true,
+                                         openMusic: { select(BluefinCategory.music.rawValue) })
+            case .shows, .movies:
+                PublicCatalogExploreView(title: category.title, initialScope: category.searchScope)
+            case .sports:
+                LibraryConnectionPrompt(title: "Follow the action",
+                    message: "Connect a library with sports listings to see games and the channels you can watch.")
+            case .liveTV:
+                LibraryConnectionPrompt(title: "Your channels, together",
+                    message: "Connect a library with Live TV to browse its channels and program guide.")
+            case .music: EmptyView()
+            }
+        } else {
+            connectedCategoryContent(category)
+        }
+    }
+
+    @ViewBuilder private func connectedCategoryContent(_ category: BluefinCategory) -> some View {
         switch category {
         case .home:
             #if os(tvOS)
@@ -424,16 +476,33 @@ struct LibraryTabs: View {
 
     @ViewBuilder private func utilityContent(_ destination: BluefinUtility) -> some View {
         switch destination {
-        case .search: SearchView(initialScope: searchScope)
-        case .collections: LibrariesView()
-        case .rooms: NativeRoomBrowser()
+        case .search:
+            if store.signedIn { SearchView(initialScope: searchScope) }
+            else { PublicCatalogExploreView(title: "Search", initialScope: searchScope) }
+        case .collections:
+            if store.signedIn { LibrariesView() }
+            else {
+                LibraryConnectionPrompt(title: "Bring your library to Bluefin",
+                    message: "Connect a library to browse your movies, shows, music and saved collections.")
+            }
+        case .rooms:
+            if store.session != nil && !store.preview { NativeRoomBrowser() }
+            else {
+                LibraryConnectionPrompt(title: "Watch together",
+                    message: "Connect a library to join a watch room with people who have access to the same media.")
+            }
         case .account: SettingsView()
+        case .connect: EmptyView()
         }
     }
 
     private var utilityButtons: some View {
         Group {
             #if os(tvOS)
+            if store.session == nil {
+                Button("Connect") { utility = .connect }
+                    .accessibilityIdentifier("connect")
+            }
             Button { openSearch() } label: { Label("Search", systemImage: "magnifyingglass") }
                 .accessibilityIdentifier("openSearch")
             Button { utility = .collections } label: { Label("Collections", systemImage: "square.stack") }
@@ -445,25 +514,24 @@ struct LibraryTabs: View {
             #else
             Button { openSearch() } label: { Image(systemName: "magnifyingglass") }
                 .accessibilityLabel("Search all media").accessibilityIdentifier("openSearch")
-            Button { utility = .collections } label: { Image(systemName: "square.stack") }
-                .accessibilityLabel("Collections and libraries").accessibilityIdentifier("openCollections")
-            Button { utility = .rooms } label: { Image(systemName: "person.2") }
-                .accessibilityLabel("Watch together").accessibilityIdentifier("openWatchRooms")
-            Button { utility = .account } label: { Image(systemName: "person.crop.circle") }
-                .accessibilityLabel("Account and settings").accessibilityIdentifier("openAccount")
+            if store.session == nil {
+                Button("Connect") { utility = .connect }
+                    .font(.body.weight(.semibold)).accessibilityIdentifier("connect")
+            }
+            Menu {
+                Button { utility = .collections } label: { Label("Collections and libraries", systemImage: "square.stack") }
+                    .accessibilityIdentifier("openCollections")
+                Button { utility = .rooms } label: { Label("Watch together", systemImage: "person.2") }
+                    .accessibilityIdentifier("openWatchRooms")
+                Button { utility = .account } label: { Label("Settings", systemImage: "gearshape") }
+                    .accessibilityIdentifier("openAccount")
+            } label: { Image(systemName: "ellipsis.circle") }
+                .accessibilityLabel("More").accessibilityIdentifier("openMore")
             #endif
         }
     }
 
-    @ViewBuilder private var miniPlayer: some View {
-        if let playback = store.playback, playback.item.Type == "Audio" {
-            MusicMiniPlayer(playback: playback)
-        }
-    }
-
-    private var compactCategories: some View {
-        BluefinCategoryBar(selection: tabSelection)
-    }
+    private var miniPlayer: some View { LibraryMiniPlayer() }
 
     #if os(tvOS)
     private var televisionSidebar: some View {
@@ -496,98 +564,53 @@ struct LibraryTabs: View {
     }
     #endif
 
-    private var categorySidebar: some View {
-        ScrollView {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                BluefinMark().frame(width: 38, height: 38)
-                Text("Bluefin").font(.system(.title2, design: .rounded).bold())
-            }.padding(.horizontal, 8).padding(.vertical, 18)
-            ForEach(BluefinCategory.allCases) { category in
-                Button { select(category.rawValue) } label: {
-                    Label(category.title, systemImage: category.symbol)
-                        .font(.body.weight(selectedTab == category.rawValue ? .semibold : .regular))
-                        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .foregroundStyle(selectedTab == category.rawValue ? BluefinStyle.accent : BluefinStyle.text)
-                        .background {
-                            if selectedTab == category.rawValue {
-                                RoundedRectangle(cornerRadius: 10).fill(BluefinStyle.brand.opacity(0.15))
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selectedTab == category.rawValue ? .isSelected : [])
-                .accessibilityIdentifier("category-\(category.rawValue)")
-            }
-            Spacer(minLength: 12)
-        }
-        }
-        .padding(12).frame(width: 210).frame(maxHeight: .infinity, alignment: .top)
-        .modifier(BluefinGlassSurface(cornerRadius: 24))
-        .padding(.trailing, 8).padding(.vertical, 8)
-    }
+
 }
 
-
-struct BluefinCategoryBar: View {
-    @Binding var selection: Int
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
-    @Environment(\.colorSchemeContrast) private var contrast
+private struct LibraryMiniPlayer: View {
+    @EnvironmentObject private var store: LibraryStore
+    var nativeAccessory = false
 
     var body: some View {
-        Group {
-            if typeSize.isAccessibilitySize {
-                ScrollViewReader { reader in
-                    ScrollView(.horizontal, showsIndicators: true) {
-                        HStack(spacing: 4) { categories(expanded: true) }.padding(5)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onAppear { reader.scrollTo(selection, anchor: .center) }
-                    .onChange(of: selection) { value in reader.scrollTo(value, anchor: .center) }
-                    .onChange(of: typeSize) { _ in reader.scrollTo(selection, anchor: .center) }
+        VStack(spacing: 0) {
+            AppleMusicAccessory(model: store.appleMusic, nativeAccessory: nativeAccessory)
+            #if !os(tvOS)
+            DeviceMusicAccessory(model: store.deviceMusic, nativeAccessory: nativeAccessory)
+                .environmentObject(store)
+            #endif
+            if let playback = store.playback, playback.item.Type == "Audio" {
+                #if os(iOS)
+                if #available(iOS 26.0, *), nativeAccessory {
+                    MusicNativeAccessory(playback: playback)
+                } else {
+                    MusicMiniPlayer(playback: playback)
                 }
-            } else {
-                HStack(spacing: 0) { categories(expanded: false) }.padding(5)
+                #else
+                MusicMiniPlayer(playback: playback)
+                #endif
             }
-        }
-        .modifier(BluefinGlassSurface(cornerRadius: 38))
-        .padding(.horizontal, 10).padding(.top, 5).padding(.bottom, 7)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("bluefinCategoryBar")
-    }
-
-    @ViewBuilder private func categories(expanded: Bool) -> some View {
-        ForEach(BluefinCategory.allCases) { category in
-            let selected = selection == category.rawValue
-            Button { selection = category.rawValue } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: category.symbol)
-                        .font(.title3.weight(selected ? .semibold : .regular))
-                    Text(category.title).font(.caption2.weight(.semibold))
-                        .lineLimit(expanded ? nil : 2).multilineTextAlignment(.center)
-                }
-                .padding(.horizontal, expanded ? 12 : 2).padding(.vertical, 6)
-                .frame(minWidth: expanded ? 92 : 44, maxWidth: expanded ? nil : .infinity, minHeight: 56)
-                .foregroundStyle(selected ? BluefinStyle.accent : BluefinStyle.text)
-                .background {
-                    if selected { Capsule().fill(BluefinStyle.text.opacity(0.10)) }
-                }
-                .overlay {
-                    if selected && (differentiateWithoutColor || contrast == .increased) {
-                        Capsule().strokeBorder(BluefinStyle.text, lineWidth: 2)
-                    }
-                }
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain).id(category.rawValue)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityIdentifier("category-\(category.rawValue)")
         }
     }
 }
+
+#if os(iOS)
+private struct NativeTabBarAccessory: ViewModifier {
+    @EnvironmentObject private var store: LibraryStore
+    @ObservedObject var appleMusic: AppleMusicConnection
+    @ObservedObject var deviceMusic: DeviceMusicLibrary
+
+    private var enabled: Bool {
+        appleMusic.hasPlayback || (deviceMusic.player != nil && !store.deviceMusicVisible)
+            || store.playback?.item.Type == "Audio"
+    }
+
+    func body(content: Content) -> some View {
+        content.modifier(BluefinNativeBottomAccessory(enabled: enabled) {
+            LibraryMiniPlayer(nativeAccessory: true)
+        })
+    }
+}
+#endif
 
 private struct VideoCategoryView: View {
     @EnvironmentObject private var store: LibraryStore
@@ -833,7 +856,7 @@ struct LibrariesView: View {
             }
             Section("More") {
                 NavigationLink(destination: DownloadsView(offline: store.offline).bluefinBackNavigation()) { Label("Downloads", systemImage: "arrow.down.circle") }
-                NavigationLink(destination: ConnectedAppsView().bluefinBackNavigation()) { Label("Connected apps", systemImage: "arrow.up.forward.app") }
+                NavigationLink(destination: ConnectedAppsView().bluefinBackNavigation()) { Label("Streaming apps", systemImage: "arrow.up.forward.app") }
                 if !store.preview {
                     MediaNavigationLink(destination: .trailerCatalog) { Label("Trailers", systemImage: "film.stack") }
                     MediaNavigationLink(destination: .channels) { Label("Live TV", systemImage: "dot.radiowaves.left.and.right") }
@@ -1127,6 +1150,7 @@ struct DetailView: View {
 }
 
 struct SettingsView: View {
+    @Environment(\.bluefinConnect) private var connect
     @AppStorage("bluefin.appearance") private var appearance = 0
     #if os(tvOS)
     @AppStorage(TopShelfSnapshot.preference) private var showTopShelf = true
@@ -1135,12 +1159,19 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Your library") {
-                LabeledContentCompat("Account", value: store.preview ? "Preview" : store.session?.username ?? "")
-                if let session = store.session { Text(session.server).font(.footnote).foregroundStyle(.secondary) }
-                if !store.preview { NavigationLink(destination: MeshConnectionsView()) { Label("Connections and invitations", systemImage: "qrcode") } }
-                Button(store.preview ? "Leave preview" : "Sign out", role: .destructive) { Task { Artwork.clearCache(); await store.signOut() } }
+                if let session = store.session {
+                    LabeledContentCompat("Account", value: session.username)
+                    Text(session.server).font(.footnote).foregroundStyle(.secondary)
+                    NavigationLink(destination: MeshConnectionsView()) { Label("Connections and invitations", systemImage: "qrcode") }
+                } else {
+                    Text(store.preview ? "Sample library" : "No library connected").foregroundStyle(.secondary)
+                    if let connect { Button("Connect", action: connect) }
+                }
+                if store.signedIn {
+                    Button(store.preview ? "Leave preview" : "Sign out", role: .destructive) { Task { Artwork.clearCache(); await store.signOut() } }
+                }
             }
-            if !store.preview { HomeHistorySettings() }
+            if store.session != nil && !store.preview { HomeHistorySettings() }
             Section("Appearance") {
                 Picker("Appearance", selection: $appearance) {
                     Text("System").tag(0)
@@ -1153,9 +1184,14 @@ struct SettingsView: View {
                 Button { store.deviceMusicVisible = true } label: { Label("Music on this device", systemImage: "music.note.house") }
             }
             #endif
+            if !store.preview {
+                Section("Music services") {
+                    NavigationLink(destination: AppleMusicView()) { Label("Apple Music", systemImage: "music.note") }
+                }
+            }
             Section("Playback") {
                 NavigationLink(destination: AudioSettingsView(preferences: store.audio)) { Label("Audio and equalizer", systemImage: "slider.horizontal.3") }
-                if !store.preview { NavigationLink(destination: IrohSettingsView()) { Label("Direct Iroh transport", systemImage: "network") } }
+                if store.session != nil && !store.preview { NavigationLink(destination: IrohSettingsView()) { Label("Direct Iroh transport", systemImage: "network") } }
                 Label("Apple native player", systemImage: "play.rectangle")
                 Text("AirPlay, audio and subtitle menus, accessibility controls, and supported Picture in Picture use the system player. Available formats depend on your device and server.").font(.footnote).foregroundStyle(.secondary)
             }
@@ -1167,7 +1203,7 @@ struct SettingsView: View {
                 #endif
                 if store.sports.available { NavigationLink(destination: SportsSettingsView(sports: store.sports)) { Label("Sports preferences", systemImage: "sportscourt") } }
                 NavigationLink(destination: HomeAssistantView()) { Label("Home Assistant", systemImage: "house") }
-                if !store.preview { NavigationLink(destination: MusicAssistantView()) { Label("Music Assistant", systemImage: "music.note.list") } }
+                if store.session != nil && !store.preview { NavigationLink(destination: MusicAssistantView()) { Label("Music Assistant", systemImage: "music.note.list") } }
             }
             Section("Bluefin") {
                 NavigationLink(destination: AuthorizedUseView()) { Label("Libraries and rights", systemImage: "checkmark.shield") }
@@ -1177,6 +1213,46 @@ struct SettingsView: View {
                 Link("Project source", destination: URL(string: "https://github.com/glopyglerky/bluefin")!)
             }
         }.navigationTitle("Settings")
+    }
+}
+
+/// Account-required destinations stay visible and explain their next useful action.
+struct LibraryConnectionPrompt: View {
+    let title: String
+    let message: String
+    @EnvironmentObject private var store: LibraryStore
+    @Environment(\.bluefinConnect) private var connect
+    var body: some View {
+        List {
+            Section {
+                Image(systemName: "square.stack.3d.up").font(.largeTitle)
+                    .foregroundStyle(BluefinStyle.accent).accessibilityHidden(true)
+                Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(message).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let connect {
+                    Button("Connect", action: connect)
+                        .buttonStyle(.borderedProminent).tint(BluefinStyle.primaryFill)
+                        .foregroundStyle(BluefinStyle.onPrimary)
+                        .accessibilityIdentifier("connectLibrary")
+                }
+            }
+            Section("Keep exploring") {
+                NavigationLink(destination: PublicCatalogExploreView(title: "Search")) {
+                    Label("Search movies, shows and music", systemImage: "magnifyingglass")
+                }
+                NavigationLink(destination: AppleMusicView()) {
+                    Label("Apple Music", systemImage: "music.note")
+                }
+                #if !os(tvOS)
+                Button { store.deviceMusicVisible = true } label: {
+                    Label("Music on this device", systemImage: "music.note.house")
+                }
+                #endif
+            }
+        }
+        .navigationTitle(title)
+        .background(BluefinBackground())
     }
 }
 

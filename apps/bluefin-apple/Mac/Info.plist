@@ -38,6 +38,8 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Connect Apple Music to show your library and play the music you choose in Bluefin.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_bluefin-mesh._udp.</string>

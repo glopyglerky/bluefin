@@ -131,16 +131,23 @@ import SwiftUI
 
     #if os(iOS)
     func testBottomActionsRemainAboveNavigationWithLargeTextAndPlayer() async throws {
-        guard #available(iOS 16, *) else { throw XCTSkip("Hosting size measurement requires iOS 16") }
+        guard #available(iOS 26, *) else {
+            XCTFail("This native tab accessory regression requires the qualified iOS 26 simulator")
+            return
+        }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let oldWindow = scene.windows.first(where: \.isKeyWindow)
-        let scenarios: [(CGSize, DynamicTypeSize, ColorScheme, Bool)] = [
-            (CGSize(width: 390, height: 844), .large, .light, false),
-            (CGSize(width: 320, height: 680), .accessibility3, .dark, true),
-            (CGSize(width: 390, height: 844), .accessibility5, .light, true),
-            (CGSize(width: 844, height: 390), .large, .dark, true),
+        let scenarios: [(CGSize, DynamicTypeSize, ColorScheme, BottomChromePlayer, Bool)] = [
+            (CGSize(width: 390, height: 844), .large, .light, .none, true),
+            (CGSize(width: 320, height: 680), .accessibility3, .dark, .local, true),
+            (CGSize(width: 390, height: 844), .accessibility5, .light, .local, true),
+            (CGSize(width: 844, height: 390), .large, .dark, .local, true),
+            (CGSize(width: 320, height: 680), .accessibility3, .dark, .appleMusic, true),
+            (CGSize(width: 390, height: 844), .accessibility5, .light, .appleMusic, true),
+            (CGSize(width: 320, height: 680), .accessibility3, .dark, .local, false),
+            (CGSize(width: 390, height: 844), .accessibility5, .light, .appleMusic, false),
         ]
-        for (size, textSize, scheme, hasPlayer) in scenarios {
+        for (size, textSize, scheme, player, nativeAccessory) in scenarios {
             let store = LibraryStore()
             store.explore()
             let playback = try PlaybackController(item: .previewAudio,
@@ -148,9 +155,11 @@ import SwiftUI
             defer { playback.stop() }
             let frames = BottomChromeFrames()
             let host = UIHostingController(rootView:
-                BottomChromeFixture(frames: frames, playback: hasPlayer ? playback : nil)
+                BottomChromeFixture(frames: frames, playback: playback,
+                                    player: player, nativeAccessory: nativeAccessory)
                     .environmentObject(store).dynamicTypeSize(textSize)
                     .environment(\.accessibilityReduceMotion, true)
+                    .environment(\.accessibilityReduceTransparency, true)
                     .environment(\.accessibilityDifferentiateWithoutColor, true)
                     .environment(\.colorSchemeContrast, .increased)
                     .preferredColorScheme(scheme))
@@ -161,32 +170,49 @@ import SwiftUI
             host.view.frame = window.bounds
             host.view.setNeedsLayout()
             host.view.layoutIfNeeded()
-            defer { window.isHidden = true; oldWindow?.makeKey() }
-            // Wait for the real NavigationStack and scroll-to-bottom layout to settle.
+            defer {
+                frames.scrollToLastAction = nil
+                window.isHidden = true
+                oldWindow?.makeKey()
+            }
+            // Read UIKit coordinates across the native tab/accessory hosting boundary.
+            // Reaching the last row must remain possible after the safe area settles.
             for _ in 0..<40 {
+                frames.scrollToLastAction?()
                 await Task.yield()
                 host.view.layoutIfNeeded()
-                if let action = frames.values["action"], let chrome = frames.values["chrome"],
-                   action.maxY <= chrome.minY, action.minY > 0 { break }
+                if let action = frames.frame("action", in: window),
+                   let chrome = frames.chrome(in: window, hasPlayer: player != .none),
+                   let viewport = frames.frame("viewport", in: window),
+                   action.maxY + 10 <= chrome.minY, action.minY >= viewport.minY - 1 {
+                    break
+                }
                 try await Task.sleep(nanoseconds: 25_000_000)
             }
-            let action = try XCTUnwrap(frames.values["action"])
-            let chrome = try XCTUnwrap(frames.values["chrome"])
-            let viewport = try XCTUnwrap(frames.values["viewport"])
+            let action = try XCTUnwrap(frames.frame("action", in: window))
+            let chrome = try XCTUnwrap(frames.chrome(in: window, hasPlayer: player != .none),
+                                       "The actual system tab bar and expected player must be present")
+            let viewport = try XCTUnwrap(frames.frame("viewport", in: window))
             XCTAssertGreaterThanOrEqual(action.minY, viewport.minY - 1,
                                         "The final action must be visible after scrolling")
             XCTAssertLessThanOrEqual(action.maxY, viewport.maxY + 1)
             XCTAssertLessThanOrEqual(action.maxY + 10, chrome.minY,
                                      "Navigation and playback controls must not cover the last page action")
-            XCTAssertGreaterThan(chrome.height, 44)
-            XCTAssertLessThanOrEqual(chrome.maxY, host.view.bounds.maxY + 1)
+            XCTAssertGreaterThan(chrome.height, 0)
+            XCTAssertLessThanOrEqual(chrome.maxY, window.bounds.maxY + 1)
+            if player != .none {
+                let accessory = try XCTUnwrap(frames.frame("player", in: window))
+                XCTAssertGreaterThanOrEqual(accessory.height, 44)
+                XCTAssertGreaterThanOrEqual(accessory.minY, 0)
+            }
+            print("bottom_chrome size=\(Int(size.width))x\(Int(size.height)) type=\(textSize) player=\(player.rawValue) native=\(nativeAccessory) action=\(action) viewport=\(viewport) chrome=\(chrome)")
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
             let captured = UIGraphicsImageRenderer(size: size, format: format).image { context in
-                host.view.layer.render(in: context.cgContext)
+                window.layer.render(in: context.cgContext)
             }
             let attachment = XCTAttachment(image: captured)
-            attachment.name = "Bottom action \(Int(size.width))x\(Int(size.height)) \(textSize) player-\(hasPlayer)"
+            attachment.name = "Bottom action \(Int(size.width))x\(Int(size.height)) \(textSize) \(player.rawValue) native-\(nativeAccessory)"
             attachment.lifetime = .keepAlways
             add(attachment)
         }
@@ -227,61 +253,138 @@ import SwiftUI
 }
 
 #if os(iOS)
+private enum BottomChromePlayer: String { case none, local, appleMusic }
+
 @MainActor private final class BottomChromeFrames {
-    var values: [String: CGRect] = [:]
+    private final class WeakView {
+        weak var value: UIView?
+        init(_ value: UIView) { self.value = value }
+    }
+    private var views: [String: WeakView] = [:]
+    var scrollToLastAction: (() -> Void)?
+
+    func register(_ view: UIView, name: String) { views[name] = WeakView(view) }
+
+    func frame(_ name: String, in window: UIWindow) -> CGRect? {
+        guard let view = views[name]?.value, view.window === window,
+              !view.isHidden, view.bounds.width > 0, view.bounds.height > 0 else { return nil }
+        return view.convert(view.bounds, to: window)
+    }
+
+    func chrome(in window: UIWindow, hasPlayer: Bool) -> CGRect? {
+        func tabBar(in view: UIView) -> CGRect? {
+            guard !view.isHidden, view.alpha > 0 else { return nil }
+            if let bar = view as? UITabBar, bar.bounds.height > 0 {
+                let rect = bar.convert(bar.bounds, to: window)
+                if rect.intersects(window.bounds) { return rect }
+            }
+            for child in view.subviews {
+                if let rect = tabBar(in: child) { return rect }
+            }
+            return nil
+        }
+        guard let bar = tabBar(in: window) else { return nil }
+        guard hasPlayer else { return bar }
+        guard let player = frame("player", in: window) else { return nil }
+        return bar.union(player)
+    }
 }
 
-private struct BottomChromeFrameKey: PreferenceKey {
-    static var defaultValue: [String: CGRect] = [:]
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+private struct BottomChromeFrameProbe: UIViewRepresentable {
+    let frames: BottomChromeFrames
+    let name: String
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        frames.register(view, name: name)
+        return view
     }
+
+    func updateUIView(_ view: UIView, context: Context) { frames.register(view, name: name) }
 }
 
 private struct BottomChromeFixture: View {
     let frames: BottomChromeFrames
-    let playback: PlaybackController?
+    let playback: PlaybackController
+    let player: BottomChromePlayer
+    let nativeAccessory: Bool
     @State private var selection = BluefinCategory.home.rawValue
 
     var body: some View {
-        BluefinBottomChromeLayout {
-            BluefinNavigation {
-                ScrollViewReader { reader in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            ForEach(0..<18) { number in
-                                Text("Library row \(number + 1)").font(.body)
-                            }
-                            Button("Last page action") {}.buttonStyle(.borderedProminent)
-                                .frame(minHeight: 44).id("last-action")
-                                .background(measure("action"))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                    }
-                    .background(measure("viewport"))
-                    .navigationTitle("Library")
-                    .task {
-                        await Task.yield()
-                        reader.scrollTo("last-action", anchor: .bottom)
-                    }
+        BluefinNativeTabs(selection: $selection) { category in
+            if category == .home {
+                if nativeAccessory {
+                    page
+                } else {
+                    BluefinBottomChromeLayout { page } chrome: { miniPlayer }
                 }
+            } else {
+                Color.clear
             }
-        } chrome: {
-            VStack(spacing: 0) {
-                if let playback { MusicMiniPlayer(playback: playback) }
-                BluefinCategoryBar(selection: $selection)
-            }
-            .background(measure("chrome"))
         }
+        .modifier(BluefinNativeBottomAccessory(enabled: nativeAccessory && player != .none) {
+            if nativeAccessory { miniPlayer }
+        })
         .background(BluefinStyle.background)
-        .onPreferenceChange(BottomChromeFrameKey.self) { frames.values = $0 }
     }
 
-    private func measure(_ name: String) -> some View {
-        GeometryReader { geometry in
-            Color.clear.preference(key: BottomChromeFrameKey.self,
-                                   value: [name: geometry.frame(in: .global)])
+    private var page: some View {
+        BluefinNavigation {
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        ForEach(0..<18) { number in
+                            Text("Library row \(number + 1)").font(.body)
+                        }
+                        Button("Last page action") {}.buttonStyle(.borderedProminent)
+                            .frame(minHeight: 44).id("last-action")
+                            .background(BottomChromeFrameProbe(frames: frames, name: "action"))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                }
+                .background(BottomChromeFrameProbe(frames: frames, name: "viewport"))
+                .navigationTitle("Library")
+                .onAppear {
+                    frames.scrollToLastAction = { reader.scrollTo("last-action", anchor: .bottom) }
+                }
+            }
         }
+    }
+
+    private var miniPlayer: some View {
+        Group {
+            switch player {
+            case .none: EmptyView()
+            case .local:
+                if #available(iOS 26, *), nativeAccessory {
+                    MusicNativeAccessory(playback: playback)
+                } else {
+                    MusicMiniPlayer(playback: playback)
+                }
+            case .appleMusic:
+                if #available(iOS 26, *), nativeAccessory {
+                    BottomChromeAppleMusicNativePlayer()
+                } else {
+                    Self.appleMusicContent(native: false)
+                }
+            }
+        }
+        .background(BottomChromeFrameProbe(frames: frames, name: "player"))
+    }
+
+    static func appleMusicContent(native: Bool, inline: Bool = false) -> some View {
+        AppleMusicMiniPlayerContent(artwork: nil, title: "A song from the music library",
+            subtitle: "Apple Music · The artist", playing: false, changingPlayback: false,
+            nativeAccessory: native, inline: inline, open: {}, toggle: {}, next: {})
+    }
+}
+
+@available(iOS 26, *)
+private struct BottomChromeAppleMusicNativePlayer: View {
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    var body: some View {
+        BottomChromeFixture.appleMusicContent(native: true, inline: placement == .inline)
     }
 }
 #endif

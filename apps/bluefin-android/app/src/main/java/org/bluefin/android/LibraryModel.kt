@@ -15,9 +15,9 @@ import org.json.JSONObject
 
 class LibraryModel(application: Application) : AndroidViewModel(application) {
     val core = BluefinRuntime.core(application)
-    var demo by mutableStateOf(core.account == null); private set
+    var demo by mutableStateOf(false); private set
     var section by mutableStateOf("Home"); private set
-    var rows by mutableStateOf(Demo.items); private set
+    var rows by mutableStateOf<List<LibraryItem>>(emptyList()); private set
     var selected by mutableStateOf<LibraryItem?>(null); private set
     var queue by mutableStateOf<List<LibraryItem>>(emptyList()); private set
     var error by mutableStateOf<String?>(null); private set
@@ -66,12 +66,22 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             searchFilters = MediaSearchFilters()
             loadSearchFacets()
         }
+        if (core.account == null && !demo && name in setOf("Movies", "TV Shows", "Music")) {
+            searchFilters = MediaSearchFilters(scope = when (name) {
+                "Movies" -> MediaSearchScope.MOVIES
+                "TV Shows" -> MediaSearchScope.SHOWS
+                else -> MediaSearchScope.MUSIC
+            })
+        }
         previousShelves.clear()
         browse(name)
     }
     fun refine(filters: MediaSearchFilters) {
         searchFilters = filters
-        if (query.isNotBlank()) browse("Search", query)
+        if (query.isNotBlank()) {
+            val destination = if (core.account == null && !demo && section in setOf("Movies", "TV Shows", "Music")) section else "Search"
+            browse(destination, query)
+        }
     }
     private fun loadSearchFacets() {
         val owner = core.account ?: return
@@ -90,7 +100,8 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     }
     fun submitSearch(term: String) {
         val query = term.trim().take(128)
-        browse("Search", query)
+        val destination = if (core.account == null && !demo && section in setOf("Movies", "TV Shows", "Music")) section else "Search"
+        browse(destination, query)
         val owner = core.account ?: return
         val version = homeHistoryGeneration ?: return
         if (query.isEmpty()) return
@@ -129,7 +140,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
     }
     fun message(text: String) {
         error = text; cleanupPending = core.cleanupPending; cleanupMessage = core.cleanupMessage
-        if (cleanupPending && core.account == null) demo = true
+        if (cleanupPending && core.account == null) demo = false
     }
     fun add(item: LibraryItem) { if (item.playable && queue.size < 200) queue = queue + item }
     fun remove(index: Int) { queue = queue.filterIndexed { i, _ -> i != index } }
@@ -151,7 +162,7 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        if (item != null && !demo) {
+        if (item != null && !demo && core.account != null) {
             val epoch = generation
             viewModelScope.launch {
                 runCatching { core.call("item", JSONObject().put("itemId", item.id)) }
@@ -172,6 +183,10 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             if (name == "Home") homeShelves = listOf(HomeShelf("Explore Bluefin", rows))
             if (name == "Sports") rows = emptyList()
             total = rows.size; busy = false; return
+        }
+        if (owner == null) {
+            homeShelves = emptyList(); sportsListings = emptyList(); busy = false
+            return
         }
         val criteria = searchFilters
         job = viewModelScope.launch {
@@ -254,11 +269,26 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun accountReady(done: () -> Unit) {
+        val destination = section.takeIf { it in setOf("Home", "Sports", "TV Shows", "Movies", "Live TV", "Music", "Search", "Library") } ?: "Home"
         demo = false
         queue = emptyList()
         searchFilters = MediaSearchFilters(); searchFacets = MediaSearchFacets(); facetsOwner = null; homeHistoryGeneration = null
         Artwork.clear()
         done()
+        openSection(destination)
+    }
+
+    fun explorePreview() {
+        if (core.account != null || cleanupPending) return
+        demo = true
+        queue = emptyList()
+        openSection("Home")
+    }
+
+    fun leavePreview() {
+        if (!demo) return
+        demo = false
+        queue = emptyList()
         openSection("Home")
     }
 
@@ -271,14 +301,14 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
             homeShelves = emptyList(); sportsListings = emptyList(); homeHistoryGeneration = null
             searchFilters = MediaSearchFilters(); searchFacets = MediaSearchFacets(); facetsOwner = null
             Artwork.clear()
-            demo = true; openSection("Home")
+            demo = false; openSection("Home")
             val report = result.getOrNull()
             if (report?.complete != true || cleanupPending) error = cleanupMessage
             busy = false
         }
     }
     fun download(item: LibraryItem) {
-        if (demo) { error = "Downloads require an authorized server audio item."; return }
+        if (demo || core.account == null) { error = "Connect a library to download authorized audio."; return }
         viewModelScope.launch {
             runCatching { core.call("downloadStart", JSONObject().put("itemId", item.id)) }
                 .onSuccess { error = "Download started. Refresh Downloads for status." }

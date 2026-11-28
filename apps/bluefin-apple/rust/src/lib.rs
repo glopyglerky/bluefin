@@ -39,6 +39,7 @@ mod sports;
 mod search;
 mod stream;
 mod trailers;
+mod youtube;
 /// Portable scheduling seam for a future authenticated Apple room adapter.
 /// These types carry no transport, credentials, or media authorization.
 pub use bluefin_sync_play as sync_play;
@@ -661,6 +662,7 @@ pub fn call(v: &Value) -> Result<Value> {
         return Err(err("A replaced server session must use its original server credential."));
     }
     let api = Api::new(v)?;
+    if op == "youtubePrepare" { return youtube::prepare(&api); }
     if op == "meshAccountInvite" {
         return api.post(&["Bluefin","Accounts","Mesh","Invite"], json!({"intent":"login","lifetimeSeconds":600}));
     }

@@ -5,29 +5,72 @@ private enum MusicDestination: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// Music keeps its own browse hierarchy while the six Bluefin media destinations remain available.
+private enum MusicSource: String, CaseIterable, Identifiable {
+    case appleMusic = "Apple Music", library = "Your library"
+    var id: String { rawValue }
+}
+
+/// Provider music has the same top-level home as connected-library music.
 struct MusicHubView: View {
     @EnvironmentObject private var store: LibraryStore
+    var body: some View { MusicSourcesView(appleMusic: store.appleMusic) }
+}
+
+private struct MusicSourcesView: View {
+    @EnvironmentObject private var store: LibraryStore
+    @ObservedObject var appleMusic: AppleMusicConnection
+    @State private var source: MusicSource?
     @State private var destination = MusicDestination.home
+
+    private var selection: Binding<MusicSource> {
+        Binding(get: {
+            source ?? (store.preview ? .library : appleMusic.connected || !store.signedIn ? .appleMusic : .library)
+        }, set: { source = $0 })
+    }
+
     var body: some View {
         Group {
-            switch destination {
-            case .home: MusicHomeView()
-            case .library: MusicLibraryView()
-            case .search: MusicSearchView()
+            if selection.wrappedValue == .appleMusic {
+                AppleMusicView(isRoot: true)
+            } else if store.signedIn {
+                libraryDestination
+            } else {
+                LibraryConnectionPrompt(title: "Your music library",
+                    message: "Connect a library to browse its artists, albums, songs and playlists.")
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            Picker("Music destination", selection: $destination) {
-                ForEach(MusicDestination.allCases) { Text($0.rawValue).tag($0) }
+            VStack(spacing: 10) {
+                Picker("Music source", selection: selection) {
+                    ForEach(MusicSource.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("musicSource")
+                if selection.wrappedValue == .library && store.signedIn {
+                    Picker("Music destination", selection: $destination) {
+                        ForEach(MusicDestination.allCases) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented)
+                }
             }
-            .pickerStyle(.segmented).frame(maxWidth: 520)
-            .padding(.horizontal, 20).padding(.vertical, 10)
-            .frame(maxWidth: .infinity).background(BluefinStyle.background, ignoresSafeAreaEdges: [])
+            .frame(maxWidth: 680).padding(.horizontal, 20).padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .background(BluefinStyle.background, ignoresSafeAreaEdges: [])
         }
-        .navigationTitle(destination == .home ? "Music" : destination.rawValue)
-        .modifier(MusicNavigationTitle(large: true))
-        .onChange(of: store.accountContext) { _ in destination = .home }
+        .onChange(of: appleMusic.connected) { connected in
+            if connected { source = .appleMusic }
+        }
+        .onChange(of: store.accountContext) { _ in
+            source = nil
+            destination = .home
+        }
+    }
+
+    @ViewBuilder private var libraryDestination: some View {
+        switch destination {
+        case .home: MusicHomeView()
+        case .library: MusicLibraryView()
+        case .search: MusicSearchView()
+        }
     }
 }
 
@@ -46,6 +89,19 @@ struct MusicHomeView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 32) {
+                if !store.preview {
+                    NavigationLink(destination: AppleMusicView()) {
+                        HStack(spacing: 14) {
+                            Image(systemName: "music.note").font(.title2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Apple Music").font(.headline)
+                                Text("Connect your subscription and listen in Bluefin").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                        }.padding(18).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    }.buttonStyle(.plain).padding(.horizontal, 20)
+                }
                 if let featured = recommendations.first ?? recent.items.first {
                     MusicFeaturedCard(item: featured, personalized: !recommendations.isEmpty)
                         .padding(.horizontal, 20)

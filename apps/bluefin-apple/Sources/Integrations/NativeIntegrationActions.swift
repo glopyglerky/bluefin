@@ -12,7 +12,8 @@ struct NativeProviderLink: Identifiable, Hashable {
     var storeID: String { url.host == "music.apple.com" ? "1108187390" : url.host == "tv.apple.com" ? "1174078549" : "324684580" }
 
     static func validated(_ raw: String) -> NativeProviderLink? {
-        guard raw.count <= 2048, let parts = URLComponents(string: raw),
+        guard ProviderDestination.validated(name: "Provider", rawURL: raw) != nil,
+              raw.count <= 2048, let parts = URLComponents(string: raw),
               parts.scheme == "https", parts.user == nil, parts.password == nil,
               parts.port == nil, parts.fragment == nil,
               let host = parts.host, ["open.spotify.com", "music.apple.com", "tv.apple.com"].contains(host),
@@ -43,12 +44,7 @@ struct NativeProviderLink: Identifiable, Hashable {
     let item: MediaItem
     @EnvironmentObject private var store: LibraryStore
     @State private var share = false
-    @State private var fallback: NativeProviderLink?
     @State private var message: String?
-    #if os(iOS)
-    @State private var product = false
-    @State private var productID = ""
-    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -57,11 +53,9 @@ struct NativeProviderLink: Identifiable, Hashable {
                 .sheet(isPresented: $share) { NativeShareSheet(values: [item.title]) }
             #endif
             ForEach(NativeProviderLink.links(for: item)) { link in
-                Button {
-                    UIApplication.shared.open(link.url, options: [.universalLinksOnly: true]) { opened in
-                        Task { @MainActor in if !opened { fallback = link } }
-                    }
-                } label: { integrationLabel("Open on \(link.title)", symbol: "arrow.up.right.square") }
+                ProviderHandoffButton(destination: ProviderDestination(
+                    name: link.title, url: link.url, storeID: link.storeID),
+                    label: "Open on \(link.title)")
                 #if os(tvOS)
                 .buttonStyle(.plain)
                 #endif
@@ -78,27 +72,9 @@ struct NativeProviderLink: Identifiable, Hashable {
             }
             #endif
         }
-        .confirmationDialog("The provider app did not open", isPresented: Binding(get: { fallback != nil }, set: { if !$0 { fallback = nil } }), titleVisibility: .visible) {
-            if let link = fallback {
-                Button("Open provider website") { UIApplication.shared.open(link.url); fallback = nil }
-                #if os(iOS)
-                Button("View \(link.title) in App Store") { productID = link.storeID; product = true; fallback = nil }
-                #else
-                Button("View \(link.title) in App Store") {
-                    // Official listing. Availability on this device is not asserted.
-                    UIApplication.shared.open(URL(string: "https://apps.apple.com/app/id" + link.storeID)!)
-                    fallback = nil
-                }
-                #endif
-            }
-            Button("Cancel", role: .cancel) { fallback = nil }
-        }
         .alert("Native integration", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK") { message = nil }
         } message: { Text(message ?? "") }
-        #if os(iOS)
-        .sheet(isPresented: $product) { NativeStoreProduct(productID: productID) }
-        #endif
     }
 
     @ViewBuilder
@@ -120,20 +96,26 @@ private struct NativeShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
-struct NativeStoreProduct: UIViewControllerRepresentable {
+@MainActor struct NativeStoreProduct: UIViewControllerRepresentable {
     let productID: String
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    var onFailure: @MainActor () -> Void = {}
+    var onFinish: @MainActor () -> Void = {}
+    func makeCoordinator() -> Coordinator { Coordinator(onFinish: onFinish) }
     func makeUIViewController(context: Context) -> SKStoreProductViewController {
         let controller = SKStoreProductViewController()
         controller.delegate = context.coordinator
         controller.loadProduct(withParameters: [SKStoreProductParameterITunesItemIdentifier: productID]) { success, _ in
-            if !success { controller.dismiss(animated: true) }
+            if !success { Task { @MainActor in onFailure() } }
         }
         return controller
     }
     func updateUIViewController(_ controller: SKStoreProductViewController, context: Context) {}
-    final class Coordinator: NSObject, SKStoreProductViewControllerDelegate {
-        func productViewControllerDidFinish(_ viewController: SKStoreProductViewController) { viewController.dismiss(animated: true) }
+    @MainActor final class Coordinator: NSObject, SKStoreProductViewControllerDelegate {
+        let onFinish: @MainActor () -> Void
+        init(onFinish: @escaping @MainActor () -> Void) { self.onFinish = onFinish }
+        func productViewControllerDidFinish(_ viewController: SKStoreProductViewController) {
+            onFinish()
+        }
     }
 }
 #endif

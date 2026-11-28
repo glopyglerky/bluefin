@@ -129,7 +129,7 @@ impl PqcEndpoint{
             .transport_config(quic_transport())
             .alpns(vec![service.as_bytes().to_vec()])
             .bind().await.map_err(|_|Error::Network)?;
-        // Relay-backed invitations must not publish an unreachable home relay.
+        // Require a live home at startup; saved hints also retain approved alternatives.
         if !relay_policy.allowed.is_empty(){
             tokio::time::timeout(HANDSHAKE_TIMEOUT,endpoint.online()).await.map_err(|_|Error::Timeout)?;
         }
@@ -156,9 +156,10 @@ impl PqcEndpoint{
     }
     pub fn server_address(&self)->Result<ServerAddress>{
         let service=self.service.clone().ok_or(Error::ServiceMismatch)?;
-        let mut relay_urls:Vec<_>=self.endpoint.addr().relay_urls().map(ToString::to_string)
-            .filter(|url|self.relay_policy.allowed.contains(url)).collect();
-        relay_urls.sort();relay_urls.dedup();relay_urls.truncate(2);
+        // A saved descriptor must outlive the current home-relay connection.
+        // Keep all configured server hints in canonical order. Clients still
+        // approve each hint independently; no client routes are added here.
+        let relay_urls=self.relay_policy.allowed.iter().cloned().collect();
         let address=ServerAddress{endpoint_id:self.endpoint_id(),
             server_certificate_sha256:self.certificate_sha256(),service,relay_urls,
             direct_addresses:self.direct_addresses()};
@@ -292,6 +293,9 @@ impl PqcConnection{
         self.failed=true;self.outer.close(0u32.into(),b"closed");
     }
 }
+
+#[cfg(test)]
+mod server_address_tests;
 
 #[cfg(test)]
 mod handshake_failure_tests{

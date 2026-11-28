@@ -459,16 +459,26 @@ private struct DeviceMusicContent: View {
 
 struct DeviceMusicAccessory: View {
     @ObservedObject var model: DeviceMusicLibrary
+    var nativeAccessory = false
     @EnvironmentObject private var store: LibraryStore
     var body: some View {
         if let player = model.player, !store.deviceMusicVisible {
+            #if os(iOS)
+            if #available(iOS 26.0, *), nativeAccessory {
+                DeviceMusicNativeAccessory(model: model, player: player).environmentObject(store)
+            } else {
+                DeviceMusicMiniPlayer(model: model, player: player).environmentObject(store)
+            }
+            #else
             DeviceMusicMiniPlayer(model: model, player: player).environmentObject(store)
+            #endif
         }
     }
 }
 private struct DeviceMusicMiniPlayer: View {
     @ObservedObject var model: DeviceMusicLibrary
     @ObservedObject var player: PlaybackController
+    var nativeAccessory = false
     @EnvironmentObject private var store: LibraryStore
     var body: some View {
         HStack(spacing: 16) {
@@ -486,16 +496,43 @@ private struct DeviceMusicMiniPlayer: View {
                 }
             }.buttonStyle(.plain).accessibilityLabel("Now playing, \(player.item.title)")
             Button { player.toggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").frame(minWidth: 44, minHeight: 44)
             }.accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             Button { model.advance(forward: true, store: store) } label: {
-                Image(systemName: "forward.fill").frame(width: 44, height: 44)
+                Image(systemName: "forward.fill").frame(minWidth: 44, minHeight: 44)
             }.accessibilityLabel("Next track").disabled(model.busy)
-        }.padding(.horizontal, 20).padding(.vertical, 10)
-            .modifier(BluefinGlassSurface(cornerRadius: 26))
-            .padding(.horizontal, 12).padding(.vertical, 5)
+        }.padding(.horizontal, nativeAccessory ? 12 : 20).padding(.vertical, nativeAccessory ? 4 : 10)
+            .modifier(BluefinGlassSurface(enabled: !nativeAccessory, cornerRadius: 26))
+            .padding(.horizontal, nativeAccessory ? 0 : 12).padding(.vertical, nativeAccessory ? 0 : 5)
     }
 }
+#if os(iOS)
+@available(iOS 26.0, *)
+private struct DeviceMusicNativeAccessory: View {
+    @ObservedObject var model: DeviceMusicLibrary
+    @ObservedObject var player: PlaybackController
+    @EnvironmentObject private var store: LibraryStore
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+
+    var body: some View {
+        if placement == .inline {
+            HStack(spacing: 8) {
+                Button { store.deviceMusicVisible = true } label: {
+                    Text(player.item.title).font(.subheadline).lineLimit(1)
+                }.buttonStyle(.plain).accessibilityLabel("Now playing, \(player.item.title)")
+                Button { player.toggle() } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .frame(minWidth: 44, minHeight: 44)
+                }.buttonStyle(.plain).accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+            }
+        } else {
+            DeviceMusicMiniPlayer(model: model, player: player, nativeAccessory: true)
+                .environmentObject(store)
+        }
+    }
+}
+#endif
+
 private struct DeviceMusicPlayer: View {
     @ObservedObject var model: DeviceMusicLibrary
     @ObservedObject var player: PlaybackController

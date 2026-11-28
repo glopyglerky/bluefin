@@ -133,7 +133,7 @@ impl CatalogClient {
                     ("srnamespace", "0"),
                     ("srlimit", "6"),
                     ("srinfo", "suggestion"),
-                    ("srprop", ""),
+                    ("srprop", if property == "P4947" { "snippet" } else { "" }),
                 ],
             )
             .await?;
@@ -193,6 +193,13 @@ impl CatalogClient {
             )
             .await?;
         hints.specialist_ids = specialist_ids(&entities, property, &claims)?;
+        if property == "P4947"
+            && hints.specialist_ids.len() > 1
+            && let Some(referenced) = referenced_movie(pages, &properties, &claims)
+            && let Some(position) = hints.specialist_ids.iter().position(|id| *id == referenced)
+        {
+            hints.specialist_ids[..=position].rotate_right(1);
+        }
         Ok(hints)
     }
 
@@ -530,6 +537,52 @@ fn specialist_ids(
     }
     Ok(result)
 }
+/// A topic page can explicitly name the film in a scene query. It can only
+/// reorder candidates already backed by an unambiguous typed movie claim.
+fn referenced_movie(pages: &[Value], properties: &Value, claims: &Value) -> Option<u64> {
+    let movie_id = |page: &Value| {
+        let page_id = page["pageid"].as_u64()?;
+        let entities = entity_ids(&[page_id], properties).ok()?;
+        specialist_ids(&entities, "P4947", claims).ok()?.into_iter().next()
+    };
+    let topic = pages.first()?;
+    if movie_id(topic).is_some() {
+        return None;
+    }
+    let snippet = topic["snippet"].as_str()?;
+    if snippet.len() > 2048 {
+        return None;
+    }
+    // MediaWiki list=search wraps matched words in these spans. The snippet
+    // never leaves this function or becomes rendered markup.
+    let snippet = snippet
+        .replace("<span class=\"searchmatch\">", "")
+        .replace("</span>", "")
+        .to_lowercase();
+    if snippet.contains(['<', '>']) {
+        return None;
+    }
+    let mut references = pages.iter().take(MAX_SEARCH_HINTS).skip(1).filter_map(|page| {
+        let title = page["title"].as_str()?;
+        if !(2..=160).contains(&title.len()) {
+            return None;
+        }
+        let title = title.to_lowercase();
+        let explicit_reference = snippet.match_indices("film ").any(|(index, phrase)| {
+            snippet[..index]
+                .chars()
+                .next_back()
+                .is_none_or(|ch| !ch.is_alphanumeric())
+                && snippet[index + phrase.len()..]
+                    .strip_prefix(&title)
+                    .is_some_and(|tail| matches!(tail.chars().next(), None | Some(',' | '.' | ';')))
+        });
+        explicit_reference.then(|| movie_id(page)).flatten()
+    });
+    let first = references.next()?;
+    references.all(|id| id == first).then_some(first)
+}
+
 fn source_observation(source: &str, status: SourceStatus, observed_at: u64) -> SourceObservation {
     let attributions = if source == video::TMDB_SOURCE {
         vec![
@@ -823,6 +876,42 @@ mod tests {
             [624860, 603]
         );
         assert_eq!(specialist_ids(&ids, "P4983", &entities).unwrap(), [33]);
+    }
+
+    #[test]
+    fn encyclopedia_topic_reference_reorders_only_unambiguous_verified_movies() {
+        let properties = serde_json::json!({"query":{"pages":[
+            {"pageid":1,"ns":0,"pageprops":{"wikibase_item":"Q1"}},
+            {"pageid":2,"ns":0,"pageprops":{"wikibase_item":"Q2"}},
+            {"pageid":3,"ns":0,"pageprops":{"wikibase_item":"Q3"}}
+        ]}});
+        let claim = |value: &str| serde_json::json!({
+            "rank":"normal","mainsnak":{"datavalue":{"value":value}}
+        });
+        let claims = serde_json::json!({"entities":{
+            "Q1":{"id":"Q1","claims":{}},
+            "Q2":{"id":"Q2","claims":{"P4947":[claim("302")]}},
+            "Q3":{"id":"Q3","claims":{"P4947":[claim("301")]}}
+        }});
+        let pages = |snippet: &str| [
+            serde_json::json!({"pageid":1,"title":"Signal lamps","snippet":snippet}),
+            serde_json::json!({"pageid":2,"title":"Signal Crossing Return"}),
+            serde_json::json!({"pageid":3,"title":"Signal Crossing"})
+        ];
+
+        let search = pages(
+            r#"In the 1997 film <span class="searchmatch">Signal</span> Crossing, the lamps warn a traveler."#,
+        );
+        assert_eq!(referenced_movie(&search, &properties, &claims), Some(301));
+        let sequel = pages("The film Signal Crossing Return, released later, revisits it.");
+        assert_eq!(referenced_movie(&sequel, &properties, &claims), Some(302));
+        let both = pages("The film Signal Crossing, and the film Signal Crossing Return, show it.");
+        assert_eq!(referenced_movie(&both, &properties, &claims), None);
+        let markup = pages("The film <i>Signal Crossing</i>, includes it.");
+        assert_eq!(referenced_movie(&markup, &properties, &claims), None);
+        let mut movie_first = search;
+        movie_first.swap(0, 1);
+        assert_eq!(referenced_movie(&movie_first, &properties, &claims), None);
     }
 
     #[test]

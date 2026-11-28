@@ -1,10 +1,12 @@
-# Server-owned discovery and requests
+# User-managed connection boundaries
 
-Seerr integration belongs only to the Bluefin server and web administration
-application. Native Apple, Android, desktop and TV applications must not contain
-a Seerr SDK, integration module, API credential, upstream URL configuration,
-user mapping or direct request to a Seerr service. Compiling a web administration
-bundle for WASM does not make that bundle eligible for a native client package.
+Optional custom connections belong to the Bluefin server and web administration
+application. They are user-supplied configuration, not built-in streaming
+providers or an endorsement of an external application. Native Apple, Android,
+desktop and TV applications must not contain credentialed service adapters,
+upstream URL configuration, account mappings or direct requests to those services.
+Compiling a web administration bundle for WASM does not make that bundle
+eligible for a native client package.
 
 Server administrators may opt in to exposing discovery/request actions to their
 clients. The default is off. Clients receive only generic Bluefin search results
@@ -36,8 +38,8 @@ upstream user IDs as authority. A service API key must not silently elevate an
 ordinary viewer's request permissions.
 
 Library search, live channel/programme search and native provider-app handoff
-are independent features. They continue to work without Seerr. Optional discovery
-can add licensed catalog results; finding a title does not make it playable.
+are independent features. They continue to work without a custom connection.
+Optional discovery can add licensed catalog results; finding a title does not make it playable.
 Unknown provider access remains unknown. Only deliberate authorized actions may
 be forwarded, and requests must not trigger automatic behavior on installation.
 
@@ -50,11 +52,11 @@ their public source when available. Its data is distributed under
 CC BY-SA. A source link displays title information. Current watch offers and
 playback authorization require separate evidence. [TVmaze API](https://www.tvmaze.com/api)
 
-Bluefin does not include the arr stack. A separately installed Seerr service
-retains its own integrations, policy, permissions and terms. An administrator's
-opt-in and a user's request do not establish copyright ownership or provider
-access. Apply the [authorized-use notice](authorized-use.md) and server access
-controls at every boundary.
+A user-managed service retains its own behavior, permissions and terms.
+Custom connections have no built-in service presets or automatic account
+linking. An administrator's opt-in and a user's request do not establish
+copyright ownership or provider access. Apply the
+[authorized-use notice](authorized-use.md) and server access controls at every boundary.
 
 The source implements a server-only adapter in
 [`bluefin-discovery`](../../crates/bluefin-discovery/src/lib.rs),

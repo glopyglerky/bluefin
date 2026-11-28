@@ -101,134 +101,245 @@ class MainActivity : ComponentActivity() {
             else -> model.goBack()
         }
     }
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(if (television) 32.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("BLUEFIN", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-        Row(Modifier.fillMaxWidth().focusGroup().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Home", "Sports", "TV Shows", "Movies", "Live TV", "Music").forEach { name ->
-                Action(name) { accountScreen = false; downloadsScreen = false; queueScreen = false; model.openSection(name) }
+    val disconnected = model.core.account == null && !model.demo
+    val openConnection = { accountScreen = true; downloadsScreen = false; queueScreen = false }
+    val browse: (String) -> Unit = { name ->
+        accountScreen = false; downloadsScreen = false; queueScreen = false; model.openSection(name)
+    }
+    NativeNavigationScaffold(
+        television = television,
+        selected = model.section,
+        connected = model.core.account != null,
+        onSection = browse,
+        onConnect = openConnection,
+        onUtility = { name ->
+            accountScreen = false; downloadsScreen = false; queueScreen = false
+            when (name) {
+                "Search" -> model.openSection("Search")
+                "Collections" -> model.openSection("Library")
+                "Queue" -> queueScreen = true
+                "Downloads" -> { downloadsScreen = true; if (model.core.account != null) model.downloads() }
+                else -> accountScreen = true
             }
         }
-        Row(Modifier.fillMaxWidth().focusGroup().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action("Search") { accountScreen = false; downloadsScreen = false; queueScreen = false; model.openSection("Search") }
-            Action("Collections") { accountScreen = false; downloadsScreen = false; queueScreen = false; model.openSection("Library") }
-            Action("Queue ${model.queue.size}") { accountScreen = false; downloadsScreen = false; queueScreen = true }
-            Action("Downloads") { accountScreen = false; queueScreen = false; downloadsScreen = true; if (!model.demo) model.downloads() }
-            Action("Account") { queueScreen = false; downloadsScreen = false; accountScreen = true }
-        }
-        model.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        when {
-            accountScreen -> AccountScreen(model, television) { accountScreen = false }
-            downloadsScreen -> Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Offline audio", style = MaterialTheme.typography.headlineMedium)
-                Text("Downloads stay in app-private storage for this account. Server download rights are required.")
-                Action("Refresh", !model.demo) { model.downloads() }
-                model.downloads.forEach { raw ->
-                    val v = JSONObject(raw); val id = v.optString("itemId")
-                    Text("${v.optString("name", id)} · ${v.optString("state")} · ${v.optLong("bytes")} bytes")
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Action("Play downloaded", v.optString("state") == "completed") {
-                            queueIndex = null; offline = true
-                            playing = LibraryItem(id, v.optJSONObject("item")?.optString("Name", id) ?: id, "Audio")
+    ) {
+        Column(Modifier.fillMaxSize().padding(horizontal = if (television) 28.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (model.demo) Text("Sample library", style = MaterialTheme.typography.labelLarge)
+            model.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            when {
+                accountScreen -> AccountScreen(model, television) { accountScreen = false }
+                downloadsScreen && disconnected -> ConnectionExplainer("Downloads", "Connect a library to save permitted audio for offline listening.", openConnection)
+                downloadsScreen -> Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Offline audio", style = MaterialTheme.typography.headlineMedium)
+                    Text("Downloads stay in app-private storage for this account. Server download rights are required.")
+                    Action("Refresh", !model.demo) { model.downloads() }
+                    model.downloads.forEach { raw ->
+                        val v = JSONObject(raw); val id = v.optString("itemId")
+                        Text("${v.optString("name", id)} · ${v.optString("state")} · ${v.optLong("bytes")} bytes")
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Action("Play downloaded", v.optString("state") == "completed") {
+                                queueIndex = null; offline = true
+                                playing = LibraryItem(id, v.optJSONObject("item")?.optString("Name", id) ?: id, "Audio")
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Action("Cancel") { model.downloads("downloadCancel", id) }
+                                Action("Remove") { model.downloads("downloadRemove", id) }
+                            }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Action("Cancel") { model.downloads("downloadCancel", id) }
-                            Action("Remove") { model.downloads("downloadRemove", id) }
+                    }
+                    if (model.downloads.isEmpty()) Text("No downloaded audio.")
+                }
+                queueScreen && disconnected -> ConnectionExplainer("Your play queue", "Connect a library and add media from its details to build a play queue.", openConnection)
+                queueScreen -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Play queue", style = MaterialTheme.typography.headlineMedium)
+                    if (model.queue.isEmpty()) Text("Add a movie, episode, song or channel from its detail page.")
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(model.queue.withIndex().toList(), key = { it.index }) { indexed ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Action("Play ${indexed.value.name}") { offline = false; queueIndex = indexed.index; playing = indexed.value }
+                                Action("Remove") { model.remove(indexed.index) }
+                            }
                         }
                     }
                 }
-                if (model.downloads.isEmpty()) Text("No downloaded audio.")
-            }
-            queueScreen -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Play queue", style = MaterialTheme.typography.headlineMedium)
-                if (model.queue.isEmpty()) Text("Add a movie, episode, song or channel from its detail page.")
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(model.queue.withIndex().toList(), key = { it.index }) { indexed ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Action("Play ${indexed.value.name}") { offline = false; queueIndex = indexed.index; playing = indexed.value }
-                            Action("Remove") { model.remove(indexed.index) }
-                        }
-                    }
-                }
-            }
-            model.section == "Search" && model.selected == null -> SearchResultsScreen(model, television) {
-                offline = false; queueIndex = null; playing = it
-            }
-            else -> {
-                Text(model.section, style = MaterialTheme.typography.headlineMedium)
-                val detail = model.selected
-                if (detail != null) {
-                    Detail(detail, model, { offline = false; queueIndex = null; playing = detail })
-                } else if (model.section == "Home") {
-                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        items(model.homeShelves) { shelf ->
-                            Text(shelf.title, style = MaterialTheme.typography.titleLarge)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(shelf.items, key = { it.id }) { item ->
-                                    Box(Modifier.width(if (television) 240.dp else 160.dp)) {
-                                        LibraryTile(item, model) { model.select(item) }
+                disconnected && model.section == "Home" -> DisconnectedHome(model, television, openConnection, browse)
+                (model.section == "Search" || disconnected && model.section in setOf("Movies", "TV Shows", "Music")) && model.selected == null ->
+                    SearchResultsScreen(model, television) { offline = false; queueIndex = null; playing = it }
+                disconnected -> ConnectionExplainer(model.section, when (model.section) {
+                    "Sports" -> "Connect a library with sports listings to find games and channels you can watch."
+                    "Live TV" -> "Connect a library with Live TV to browse its channels and program guide."
+                    else -> "Connect a library to browse your movies, shows, music and saved collections."
+                }, openConnection)
+                else -> {
+                    Text(model.section, style = MaterialTheme.typography.headlineMedium)
+                    val detail = model.selected
+                    if (detail != null) {
+                        Detail(detail, model, { offline = false; queueIndex = null; playing = detail })
+                    } else if (model.section == "Home") {
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                            items(model.homeShelves) { shelf ->
+                                Text(shelf.title, style = MaterialTheme.typography.titleLarge)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    items(shelf.items, key = { it.id }) { item ->
+                                        Box(Modifier.width(if (television) 240.dp else 160.dp)) {
+                                            LibraryTile(item, model) { model.select(item) }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    if (model.homeShelves.isEmpty() && !model.busy) Text("Your Home fills from the media and activity on your server.")
-                } else if (model.section == "Sports") {
-                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(model.sportsListings) { listing ->
-                            Text(listing.first, style = MaterialTheme.typography.titleMedium)
-                            listing.second?.let { channel -> Action("View " + channel.name) { model.select(channel) } }
+                        if (model.homeShelves.isEmpty() && !model.busy) Text("Your Home fills from the media and activity on your server.")
+                    } else if (model.section == "Sports") {
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(model.sportsListings) { listing ->
+                                Text(listing.first, style = MaterialTheme.typography.titleMedium)
+                                listing.second?.let { channel -> Action("View " + channel.name) { model.select(channel) } }
+                            }
                         }
+                        if (model.sportsListings.isEmpty() && !model.busy) Text("No sports listings are available from this server.")
+                    } else {
+                        LazyVerticalGrid(columns = GridCells.Adaptive(if (television) 240.dp else 160.dp), modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(model.rows, key = { it.id }) { item -> LibraryTile(item, model) { model.select(item) } }
+                        }
+                        if (model.rows.isEmpty() && !model.busy) Text("No items found.")
+                        if (model.hasMore) Action("Load more", !model.busy) { model.more() }
                     }
-                    if (model.sportsListings.isEmpty() && !model.busy) Text("No sports listings are available from this server.")
-                } else {
-                    LazyVerticalGrid(columns = GridCells.Adaptive(if (television) 240.dp else 160.dp), modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(model.rows, key = { it.id }) { item -> LibraryTile(item, model) { model.select(item) } }
-                    }
-                    if (model.rows.isEmpty() && !model.busy) Text("No items found.")
-                    if (model.hasMore) Action("Load more", !model.busy) { model.more() }
                 }
             }
         }
     }
 }
+@Composable private fun DisconnectedHome(
+    model: LibraryModel,
+    television: Boolean,
+    connect: () -> Unit,
+    browse: (String) -> Unit
+) {
+    var category by remember { mutableStateOf("Movies") }
+    val query = when (category) {
+        "TV Shows" -> "Planet Earth"
+        "Music" -> "Miles Davis"
+        else -> "Spirited Away"
+    }
+    val openCopy: (LibraryItem) -> Unit = { if (model.core.account != null) model.select(it) }
+    LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(if (television) 28.dp else 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text("Movies, shows and music", style = MaterialTheme.typography.headlineMedium)
+                    Text("Find something you love. Browse public catalogs now, or connect a library to bring your own collection to Bluefin.")
+                    Button(onClick = connect) { Text("Connect") }
+                    OutlinedButton(onClick = { browse("Search") }) { Text("Search all media") }
+                }
+            }
+        }
+        item {
+            Text("Start exploring", style = MaterialTheme.typography.titleLarge)
+            Row(Modifier.horizontalScroll(rememberScrollState()).focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Movies", "TV Shows", "Music").forEach { name ->
+                    FilterChip(selected = category == name, onClick = { category = name }, label = { Text(name) })
+                }
+            }
+            Text("A starting point: “$query”. These are live catalog search results.", style = MaterialTheme.typography.bodyMedium)
+        }
+        item(key = category) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (category) {
+                    "TV Shows" -> PublicTvResults(model.core, query, openCopy)
+                    "Music" -> PublicMusicResults(model.core, query, openCopy)
+                    else -> PublicFilmResults(model.core, query, openCopy)
+                }
+                OutlinedButton(onClick = { browse(category) }) { Text("Explore ${category.lowercase()}") }
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Your collection belongs here", style = MaterialTheme.typography.titleLarge)
+                    Text("Connect with your server address. Available sign-in options can include a password, passkey or Quick Connect.")
+                    OutlinedButton(onClick = connect) { Text("Connect") }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun ConnectionExplainer(title: String, message: String, connect: () -> Unit) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineMedium)
+        Text(message, style = MaterialTheme.typography.bodyLarge)
+        Button(onClick = connect) { Text("Connect") }
+        Text("You can keep exploring public catalogs from Home, Movies, TV Shows or Music.",
+            style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 @Composable private fun SearchResultsScreen(model: LibraryModel, television: Boolean, play: (LibraryItem) -> Unit) {
-    var term by rememberSaveable { mutableStateOf(model.query) }
+    var term by rememberSaveable(model.section) { mutableStateOf(model.query) }
     val search = remember { FocusRequester() }
     val filters = model.searchFilters
     val openCatalogCopy: (LibraryItem) -> Unit = { item ->
         if (item.playable) play(item) else model.select(item)
     }
-    val publicSearch = filters.studio == null && filters.tag == null && filters.collection == null && model.query.length >= 2
+    val connected = model.core.account != null
+    val catalogQuery = model.query.ifBlank {
+        if (!connected && !model.demo && model.section != "Search") when (filters.scope) {
+            MediaSearchScope.SHOWS -> "Planet Earth"
+            MediaSearchScope.MUSIC -> "Miles Davis"
+            else -> "Spirited Away"
+        } else ""
+    }
+    val publicSearch = !model.demo && filters.studio == null && filters.tag == null && filters.collection == null && catalogQuery.length >= 2
     LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "search-controls") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextEntry(term, { term = it }, "Search titles, artists, and channels", television,
                     modifier = Modifier.fillMaxWidth(), next = if (!model.busy) search else null)
                 Action("Search", !model.busy, Modifier.focusRequester(search)) { model.submitSearch(term) }
-                SearchRefinements(model)
+                if (connected || model.demo) SearchRefinements(model)
+                else {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(MediaSearchScope.ALL, MediaSearchScope.MOVIES, MediaSearchScope.SHOWS, MediaSearchScope.MUSIC).forEach { scope ->
+                            FilterChip(selected = filters.scope == scope, onClick = { model.refine(MediaSearchFilters(scope = scope)) },
+                                label = { Text(when (scope) {
+                                    MediaSearchScope.ALL -> "All media"
+                                    MediaSearchScope.MOVIES -> "Movies"
+                                    MediaSearchScope.SHOWS -> "TV Shows"
+                                    else -> "Music"
+                                }) })
+                        }
+                    }
+                    if (model.query.isBlank() && catalogQuery.isNotEmpty()) Text("A starting point: “$catalogQuery”. Search for any title above.",
+                        style = MaterialTheme.typography.bodyMedium)
+                    else if (model.query.length < 2) Text("Search public catalogs for a movie, show, artist, album or song.")
+                }
             }
         }
         if (publicSearch && filters.scope in listOf(MediaSearchScope.ALL, MediaSearchScope.SHOWS)) {
             item(key = "public-tv") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PublicTvResults(model.core, model.query, openCatalogCopy)
+                PublicTvResults(model.core, catalogQuery, openCatalogCopy)
             } }
         }
         if (publicSearch && filters.scope in listOf(MediaSearchScope.ALL, MediaSearchScope.MOVIES)) {
             item(key = "public-films") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PublicFilmResults(model.core, model.query, openCatalogCopy)
+                PublicFilmResults(model.core, catalogQuery, openCatalogCopy)
             } }
         }
         if (publicSearch && filters.scope in listOf(MediaSearchScope.ALL, MediaSearchScope.MUSIC)) {
             item(key = "public-music") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PublicMusicResults(model.core, model.query, openCatalogCopy)
+                PublicMusicResults(model.core, catalogQuery, openCatalogCopy)
             } }
         }
-        item(key = "library-label") { Text("Your library", style = MaterialTheme.typography.titleLarge) }
-        items(model.rows, key = { "library-" + it.id }) { item -> LibraryTile(item, model) { model.select(item) } }
-        if (model.rows.isEmpty() && !model.busy) item { Text("No matching items in your library.") }
-        if (model.hasMore) item { Action("Load more", !model.busy) { model.more() } }
+        if (connected || model.demo) {
+            item(key = "library-label") { Text(if (model.demo) "Sample library" else "Your library", style = MaterialTheme.typography.titleLarge) }
+            items(model.rows, key = { "library-" + it.id }) { item -> LibraryTile(item, model) { model.select(item) } }
+            if (model.rows.isEmpty() && !model.busy) item { Text("No matching items in your library.") }
+            if (model.hasMore) item { Action("Load more", !model.busy) { model.more() } }
+        }
     }
 }
 @Composable private fun PublicTvResults(core: CoreClient, query: String, openCopy: (LibraryItem) -> Unit) {
@@ -455,9 +566,14 @@ class MainActivity : ComponentActivity() {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = if (television) 800.dp else 560.dp).fillMaxWidth()
             .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Account", style = MaterialTheme.typography.headlineMedium)
+            Text(if (model.core.account == null) "Connect" else "Settings", style = MaterialTheme.typography.headlineMedium)
+            TextButton(onClick = done) { Text("Done") }
             Action("Software licenses") { licenses = true }
-            if (!model.demo && !model.cleanupPending) {
+            if (model.demo) {
+                Text("You are exploring a sample library.")
+                Action("Leave sample library") { model.leavePreview(); done() }
+            }
+            if (model.core.account != null && !model.cleanupPending) {
                 var peer by remember { mutableStateOf("") }
                 var address by remember { mutableStateOf("") }
                 val peerFocus = remember { FocusRequester() }
@@ -537,8 +653,11 @@ class MainActivity : ComponentActivity() {
                 }
                 if (status.isNotEmpty()) Text(status, color = MaterialTheme.colorScheme.error)
                 if (!NativeCore.available) {
-                    Text("Server playback is unavailable in this build. You can still explore the demo.",
+                    Text("Server playback is unavailable in this build.",
                         color = MaterialTheme.colorScheme.error)
+                }
+                if (!model.demo) {
+                    TextButton(onClick = { model.explorePreview(); done() }) { Text("Explore the sample library") }
                 }
             }
         }

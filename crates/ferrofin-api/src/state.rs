@@ -327,10 +327,21 @@ pub struct AppState {
     pub(crate) mesh_accounts: Option<Arc<crate::handlers::bluefin_mesh_accounts::Service>>,
     scoped_media: bool,
     karaoke: Option<crate::karaoke::Service>,
+    youtube: Option<Arc<crate::youtube::Service>>,
     iroh_media: Arc<std::sync::RwLock<Option<bluefin_contract::transport::IrohMediaTransport>>>,
 }
 
 impl AppState {
+    /// Installs the server-owned YouTube Data API client before sharing state.
+    #[must_use]
+    pub fn with_youtube(mut self, service: Arc<crate::youtube::Service>) -> Self {
+        self.youtube = Some(service);
+        self
+    }
+
+    /// Eligibility metadata service; absent configurations remain external links.
+    pub fn youtube(&self) -> Option<&Arc<crate::youtube::Service>> { self.youtube.as_ref() }
+
     /// Home history uses the same durable database and account IDs as playback.
     #[must_use]
     pub fn with_bluefin_home(mut self, db: ferrofin_db::Database) -> Self {
@@ -393,6 +404,7 @@ impl AppState {
             mesh_accounts: None,
             scoped_media: false,
             karaoke: None,
+            youtube: None,
             iroh_media: Arc::new(std::sync::RwLock::new(None)),
         }
     }

@@ -3023,6 +3023,19 @@ pub async fn build_app_state(
         }
     };
 
+    // Uses the same server-owner environment credential convention as catalog
+    // metadata. This value is never exported through settings or capabilities.
+    let state = match std::env::var("BLUEFIN_YOUTUBE_API_KEY") {
+        Ok(key) if !key.is_empty() => match ferrofin_api::youtube::Service::new(key) {
+            Ok(service) => state.with_youtube(service),
+            Err(_) => {
+                tracing::warn!("YouTube embedding unavailable: server credential configuration is invalid");
+                state
+            }
+        },
+        _ => state,
+    };
+
     // The SyncPlay manager shares the session message bus (created with the
     // session manager above) to deliver group commands to member sockets.
     let sync_play: Arc<dyn ferrofin_traits::stubs::SyncPlayManager> = Arc::new(

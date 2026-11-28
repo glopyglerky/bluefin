@@ -29,7 +29,10 @@ internal fun catalogSourceLabel(source: String): String = when (source) {
     "tmdb", "tmdb-watch-page" -> "TMDB / JustWatch"
     "musicbrainz" -> "MusicBrainz"
     "apple" -> "Apple Music"
-    else -> source
+    "itunes" -> "iTunes Store"
+    "movie-of-the-night" -> "Streaming Availability"
+    "catalog" -> "Catalog"
+    else -> "Custom source"
 }
 
 /** This is an ordinary exact HTTPS title/player handoff; Android resolves installed apps. */

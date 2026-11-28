@@ -8,7 +8,7 @@ presentation preference; this is never selected by user agent or device claims.
 The browser uses Bluefin's existing controller, protocol, account epoch and
 Service lifecycle. Library, series/album children, Music, Live TV, Search,
 Queue, Account and generic server discovery forms use the same commands and
-capability checks. No Seerr connector is included. Native labeled inputs,
+capability checks. Credentialed custom connections remain server-owned. Native labeled inputs,
 buttons, links, headings, navigation and media controls expose real actions.
 The page scrolls in normal document flow with no fixed navigation or modal.
 Focus indicators and 44 CSS pixel controls support keyboard and touch use.

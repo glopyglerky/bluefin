@@ -12,7 +12,7 @@ is `apple`, so existing Apple build invocations retain their behavior.
 
 The check resolves each selected client's locked Cargo graph with all features. It
 rejects any local crate outside the explicit client/transport/wire-contract
-allowlist, including renamed server crates. It also rejects known direct Seerr
+allowlist, including renamed server crates. It also rejects known credentialed
 service markers in native source. Generic Bluefin discovery protocol calls are
 allowed. The tool itself is development tooling and is not a client dependency.
 `BuildCore.rs` runs it before producing Apple Rust libraries, and CI runs it.
@@ -37,3 +37,22 @@ cfg condition does not exempt it. Cargo's all-features graph independently
 rejects an optional feature that pulls a server crate into the native dependency
 closure, even when that dependency is renamed. Gate unit fixtures use the same
 bounded CARGO_TARGET_DIR required for the check itself.
+
+
+## Official native YouTube player exception
+
+The Apple client remains a SwiftUI and AVFoundation app. Its single reviewed
+web boundary is `apps/bluefin-apple/Sources/YouTubeVideo.swift`: an OS-provided
+WKWebView for YouTube's official visible player. This does not admit a web app
+shell or a general provider browser. Rust validates the exact video and fresh
+authenticated server eligibility before this component is created.
+
+The source gate rejects WebKit or JavaScript-runtime entry points in other
+Apple source files. In the named component it requires server admission, the
+actual installed bundle identity, the fixed official SDK/embed endpoints,
+visible provider controls, user-initiated playback and lifecycle suspension/
+disposal. Arbitrary URL loads, HTML/script loaders, extra JavaScript engines and
+unreviewed HTTPS origins remain rejected. The exception has positive and
+negative regression tests; it does not suppress existing package or server
+connector checks. See `docs/YOUTUBE-PLAYER.md` for the provider boundary and
+qualification requirements.
