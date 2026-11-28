@@ -4008,7 +4008,7 @@ async fn catalog_library_identity_filter_reaches_both_authenticated_item_routes(
         assert_eq!(query.include_item_types, [BaseItemKind::Movie]);
         assert_eq!(query.start_index, Some(60));
         assert_eq!(query.limit, Some(60));
-        assert_eq!(query.user.as_ref().map(|user| user.id), Some(USER_ID));
+        assert_eq!(query.user.map(|user| user.id), Some(USER_ID.to_string()));
     }
 }
 
