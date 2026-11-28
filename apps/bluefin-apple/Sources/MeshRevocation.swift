@@ -26,8 +26,16 @@ struct MeshRevocation: Codable, Sendable {
     static func sameServerCredential(_ left: AccountSession, _ right: AccountSession) -> Bool {
         guard left.meshSessionId == nil, right.meshSessionId == nil, left.token == right.token else { return false }
         if left.server == right.server { return true }
-        guard let target = MeshReconnectTarget(session: left) else { return false }
-        return target.matches(origin: right.server)
+        // Credential authority is the origin, including for existing local HTTP
+        // and base-path sessions. Keep the original request destination unchanged.
+        func origin(_ endpoint: String) -> String? {
+            guard let value = URLComponents(string: endpoint),
+                  let scheme = value.scheme?.lowercased(), scheme == "https" || scheme == "http",
+                  let host = value.host?.lowercased(), !host.isEmpty else { return nil }
+            return "\(scheme)://\(host):\(value.port ?? (scheme == "https" ? 443 : 80))"
+        }
+        guard let leftOrigin = origin(left.server) else { return false }
+        return leftOrigin == origin(right.server)
     }
     func sameTarget(as other: MeshRevocation) -> Bool {
         if let connection { return connection.sessionId == other.connection?.sessionId }

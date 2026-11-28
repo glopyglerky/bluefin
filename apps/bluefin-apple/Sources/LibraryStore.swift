@@ -90,15 +90,17 @@ import CryptoKit
         return value
     }
 
-    func signIn(server: String, username: String, password: String, allowHttp: Bool) async throws {
+    func signIn(server: String, username: String, password: String, allowHttp: Bool, context: UUID) async throws {
+        try Task.checkCancellation()
+        guard !signingOut, accountGeneration == context else { throw CancellationError() }
         let result: LoginResult = try await RustBridge.call("login", fields: ["server": server, "username": username, "password": password, "deviceId": deviceId, "allowHttp": allowHttp])
-        try await acceptLogin(result, server: server, allowHttp: allowHttp)
+        try await acceptLogin(result, server: server, allowHttp: allowHttp, context: context)
     }
 
-    func acceptLogin(_ result: LoginResult, server: String, allowHttp: Bool) async throws {
-        let generation = accountGeneration
+    func acceptLogin(_ result: LoginResult, server: String, allowHttp: Bool, context: UUID) async throws {
+        let generation = context
         try Task.checkCancellation()
-        guard !signingOut else { throw CancellationError() }
+        guard !signingOut, accountGeneration == generation else { throw CancellationError() }
         let newSession = AccountSession(server: server, token: result.AccessToken, userId: result.User.Id, username: result.User.Name ?? "Your account", deviceId: deviceId, allowHttp: allowHttp)
         #if os(iOS) && !targetEnvironment(macCatalyst)
         try await WatchCompanion.shared.beginAccountChange()

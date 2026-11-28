@@ -136,6 +136,8 @@ struct QuickConnectView: View {
         #endif
     }
     private func connect() async {
+        let context = store.accountContext
+        guard !Task.isCancelled, !store.signingOut else { return }
         problem = nil; code = nil
         let fields: [String: Any] = ["server": server, "allowHttp": allowHttp, "deviceId": store.deviceId]
         do {
@@ -148,7 +150,7 @@ struct QuickConnectView: View {
                 let status: QuickConnectChallenge = try await RustBridge.call("quickConnectStatus", fields: request)
                 if status.Authenticated == true {
                     let result: LoginResult = try await RustBridge.call("quickConnectAuthenticate", fields: request)
-                    try await store.acceptLogin(result, server: server, allowHttp: allowHttp)
+                    try await store.acceptLogin(result, server: server, allowHttp: allowHttp, context: context)
                     dismiss()
                     return
                 }

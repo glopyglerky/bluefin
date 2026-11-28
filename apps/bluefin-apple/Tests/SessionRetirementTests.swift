@@ -241,6 +241,75 @@ import XCTest
         XCTAssertTrue(try state.records().isEmpty)
     }
 
+    func testLateAuthenticationResultCannotAdoptAnotherAccountLifetime() async throws {
+        let store = LibraryStore()
+        store.explore()
+        let initiatingContext = store.accountContext
+        let started = expectation(description: "Authentication started in the old account lifetime")
+        var pending: CheckedContinuation<LoginResult, Never>?
+        let attempt = Task { () -> Bool in
+            let result = await withCheckedContinuation { pending = $0; started.fulfill() }
+            do {
+                try await store.acceptLogin(result, server: "https://expired-login.example", allowHttp: false,
+                                            context: initiatingContext)
+                XCTFail("A stale authentication result activated a session")
+                return false
+            } catch is CancellationError {
+                return true
+            } catch {
+                XCTFail("Stale authentication must stop before WatchCompanion or vault access: \(error)")
+                return false
+            }
+        }
+        await fulfillment(of: [started], timeout: 2)
+        guard let pending else { attempt.cancel(); XCTFail("Authentication never suspended"); return }
+        store.explore() // Account/sign-out transitions rotate this same lifetime.
+        let currentContext = store.accountContext
+        let currentSession = store.session
+        let currentPreview = store.preview
+        XCTAssertNotEqual(initiatingContext, currentContext)
+        pending.resume(returning: LoginResult(
+            User: .init(Id: String(repeating: "9", count: 32), Name: "Late account"),
+            AccessToken: "late-authentication-token", ServerId: nil))
+        let rejected = await attempt.value
+
+        XCTAssertTrue(rejected)
+        XCTAssertEqual(store.accountContext, currentContext)
+        XCTAssertEqual(store.session?.token, currentSession?.token)
+        XCTAssertEqual(store.session?.userId, currentSession?.userId)
+        XCTAssertEqual(store.preview, currentPreview)
+    }
+
+    func testLegacyOriginAliasesCannotReactivateOrRetireAnActiveCredential() async throws {
+        let cases: [(String, [String], Bool)] = [
+            ("https://library.example/jellyfin", ["https://LIBRARY.EXAMPLE:443/jellyfin/", "https://library.example/other"], false),
+            ("http://media.local:80/jellyfin", ["http://MEDIA.LOCAL/jellyfin/", "http://media.local/other"], true)
+        ]
+        for (endpoint, aliases, allowHttp) in cases {
+            var previous = serverSession()
+            previous.server = endpoint; previous.allowHttp = allowHttp
+            let state = RetirementState(active: previous)
+            let queue = MeshRevocationQueue(api: state.api)
+            try await queue.prepare(previous)
+            for alias in aliases {
+                var replayed = previous
+                replayed.server = alias; replayed.companionGeneration = UUID()
+                XCTAssertThrowsError(try queue.saveLogin(replayed))
+                XCTAssertEqual(state.sessionWrites, 0)
+                // An older installed app may already have saved this equivalent URL.
+                state.active = replayed
+                await queue.retry()
+                XCTAssertTrue(state.retired.isEmpty)
+                XCTAssertEqual(queue.count, 1)
+            }
+            state.active = nil
+            await queue.retry()
+            XCTAssertEqual(state.retired.map(\.server), [endpoint])
+            XCTAssertEqual(state.retired.first?.allowHttp, allowHttp)
+            XCTAssertTrue(try state.records().isEmpty)
+        }
+    }
+
     func testExistingMeshOnlyRecordRemainsReadableAndUsesMeshRevocation() async throws {
         struct LegacyRecord: Encodable { let connection: MeshSavedSession; let requestId: String }
         let saved = connection()
