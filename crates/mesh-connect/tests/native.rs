@@ -125,3 +125,6 @@ async fn client_endpoint_identity_survives_recreation() {
     assert_eq!(first_id, expected, "client routing identity must be derived from its protected device seed");
     assert_eq!(first_id, second_id, "network recovery must retain the endpoint identity");
 }
+
+#[path = "native/relay_recovery.rs"]
+mod relay_recovery;
