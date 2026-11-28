@@ -73,15 +73,20 @@ struct BluefinNativeTabs<Content: View>: View {
         }
     }
 
-    private func tabContent(_ category: BluefinCategory) -> some View {
-        content(category)
-            // Reserve space for the full bottom action touch target. The system
-            // continues to reserve the native tab bar and player accessory height.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear.frame(height: 16)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+    @ViewBuilder private func tabContent(_ category: BluefinCategory) -> some View {
+        if #available(iOS 17.0, macCatalyst 17.0, macOS 14.0, visionOS 1.0, *) {
+            content(category)
+                // Scroll margins reach through navigation containers and add to
+                // the native tab bar and player safe area without moving either.
+                .contentMargins(.bottom, 16, for: .scrollContent)
+        } else {
+            content(category)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    Color.clear.frame(height: 16)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+        }
     }
 }
 #endif
