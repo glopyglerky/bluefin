@@ -7,6 +7,31 @@ import AVFoundation
 #endif
 
 final class BluefinTests: XCTestCase {
+    @MainActor func testLocalAssistanceUsesTheNativeBridgeWithoutNetworkFields() async throws {
+        let context = UUID().uuidString
+        let input = ["task": "playback", "status": "paused"]
+        let prepared: LocalAssistancePrepared = try await RustBridge.call(
+            "localAssistPrepare", fields: ["context_generation": context, "input": input])
+        XCTAssertTrue(prepared.provenance.admitted)
+        let result: LocalAssistanceResult = try await RustBridge.call(
+            "localAssistComplete", fields: ["context_generation": context, "ticket": prepared.ticket.fields,
+                "model_output": #"{"items":[],"sentences":[0]}"#])
+        XCTAssertEqual(result.excerpts, ["Playback is paused."])
+
+        let pending: LocalAssistancePrepared = try await RustBridge.call(
+            "localAssistPrepare", fields: ["context_generation": context, "input": input])
+        let _: EmptyValue = try await RustBridge.call(
+            "localAssistCancel", fields: ["context_generation": context, "ticket": pending.ticket.fields])
+        do {
+            let _: LocalAssistanceResult = try await RustBridge.call(
+                "localAssistComplete", fields: ["context_generation": context, "ticket": pending.ticket.fields,
+                    "model_output": #"{"items":[],"sentences":[0]}"#])
+            XCTFail("A cancelled local request accepted a completion.")
+        } catch let error as BluefinError {
+            XCTAssertEqual(error.localizedDescription, "This local assistance request is no longer current.")
+        }
+    }
+
     @MainActor func testBundledPreviewIsOriginalLocalAndDecodable() async throws {
         XCTAssertFalse(MediaItem.preview.isEmpty)
         for item in MediaItem.preview {

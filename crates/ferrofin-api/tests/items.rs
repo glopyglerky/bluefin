@@ -4020,18 +4020,26 @@ async fn catalog_library_identity_filter_reaches_both_authenticated_item_routes(
 #[tokio::test]
 async fn catalog_library_identity_filter_rejects_malformed_and_unbounded_queries() {
     let mut invalid = vec![
-        "".to_owned(), "Tmdb".to_owned(), "Tmdb.".to_owned(), ".603".to_owned(),
-        "Tmdb:603".to_owned(), "Tmdb.603,".to_owned(), "T%20mdb.603".to_owned(),
+        "".to_owned(), "%20%09".to_owned(), "Tmdb".to_owned(), "Tmdb.".to_owned(),
+        "Tmdb.%20".to_owned(), ".603".to_owned(), "Tmdb:603".to_owned(),
+        "Tmdb.603,".to_owned(), "T%20mdb.603".to_owned(),
         "Tmdb.6%0A03".to_owned(), format!("{}.603", "p".repeat(65)),
         format!("Custom.{}", "v".repeat(257)),
         (0..33).map(|n| format!("Tmdb.{n}")).collect::<Vec<_>>().join(","),
     ];
     invalid.push((0..32).map(|_| format!("{}.{}", "p".repeat(64), "v".repeat(256)))
         .collect::<Vec<_>>().join(","));
-    for raw in invalid {
-        let (status, query) = items_query(&format!("anyProviderIdEquals={raw}")).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "invalid exact filter: {raw}");
-        assert!(query.is_none(), "invalid identity must not reach the library");
+    for path in ["/Items".to_owned(), format!("/Users/{USER_ID}/Items")] {
+        let (status, query) = capture_items_filter_query(&path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(query.unwrap().any_provider_id_equals.is_empty());
+
+        for raw in &invalid {
+            let uri = format!("{path}?AnyProviderIdEquals={raw}");
+            let (status, query) = capture_items_filter_query(&uri).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: invalid exact filter {raw:?}");
+            assert!(query.is_none(), "invalid identity reached the library");
+        }
     }
 }
 

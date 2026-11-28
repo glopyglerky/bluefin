@@ -146,6 +146,119 @@ import XCTest
                        ["US", "GB"])
     }
 
+    func testSelectedCountryOffersDoNotWaitForOrDependOnCountryRegistry() async throws {
+        let identity = PublicCatalogIdentity(kind: "movie", ids: [.init(source: "tmdb", id: "603")])
+        var calls: [String] = []
+        let first = try await PublicCatalogAcquisition.first(country: "US", music: false,
+            offers: { country in
+                calls.append("offers:" + (country ?? "none"))
+                return .init(schemaVersion: 1, identity: identity, country: country, offers: [], sources: [])
+            }, countries: {
+                calls.append("countries")
+                throw BluefinError.message("Country registry unavailable")
+            })
+        guard case .offers(let country, let response) = first else { return XCTFail("Expected selected-country offers.") }
+        XCTAssertEqual(country, "US")
+        XCTAssertEqual(response.country, "US")
+        XCTAssertEqual(calls, ["offers:US"])
+    }
+
+    func testSelectedCountryFailureDoesNotFallBackToOtherMarkets() async {
+        var calls: [String] = []
+        do {
+            _ = try await PublicCatalogAcquisition.first(country: "US", music: false,
+                offers: { country in
+                    calls.append("offers:" + (country ?? "none"))
+                    throw BluefinError.message("Selected country unavailable")
+                }, countries: {
+                    calls.append("countries")
+                    return .init(countries: [.init(code: "GB", name: "United Kingdom")], sources: [])
+                })
+            XCTFail("The selected-country error must propagate.")
+        } catch {}
+        XCTAssertEqual(calls, ["offers:US"])
+    }
+
+    func testAllReportedVideoRegionsBeginWithOnlyTheRegistry() async throws {
+        var calls: [String] = []
+        let first = try await PublicCatalogAcquisition.first(country: PublicCatalogRegion.initial, music: false,
+            offers: { _ in
+                calls.append("offers")
+                throw BluefinError.message("No unselected-country request is allowed")
+            }, countries: {
+                calls.append("countries")
+                return .init(countries: [.init(code: "us", name: "United States"),
+                                         .init(code: "GB", name: "United Kingdom")], sources: [])
+            })
+        guard case .countries(let registry) = first else { return XCTFail("Expected a source country registry.") }
+        XCTAssertEqual(calls, ["countries"])
+        XCTAssertEqual(PublicCatalogCountryScan.regions(registry.countries.map(\.code)), ["US", "GB"])
+    }
+
+    func testUnselectedMusicKeepsRegionUnverifiedWithoutCountryRegistry() async throws {
+        let identity = PublicCatalogIdentity(kind: "recording", ids: [
+            .init(source: "musicbrainz", id: "a74b1b7f-71a5-4011-9441-d0b5e4122711")])
+        var calls: [String] = []
+        let first = try await PublicCatalogAcquisition.first(country: "", music: true,
+            offers: { country in
+                calls.append("offers")
+                XCTAssertNil(country)
+                return .init(schemaVersion: 1, identity: identity, country: nil, offers: [], sources: [])
+            }, countries: {
+                calls.append("countries")
+                throw BluefinError.message("Music does not need this registry")
+            })
+        guard case .offers(let country, let response) = first else { return XCTFail("Expected region-unverified music links.") }
+        XCTAssertNil(country)
+        XCTAssertNil(response.country)
+        XCTAssertEqual(calls, ["offers"])
+    }
+
+    func testRegistryFailureLeavesManualCountryChoicesAndSelectedCountryRetry() async throws {
+        let identity = PublicCatalogIdentity(kind: "movie", ids: [.init(source: "tmdb", id: "603")])
+        var calls: [String] = []
+        do {
+            _ = try await PublicCatalogAcquisition.first(country: "", music: false,
+                offers: { _ in
+                    calls.append("offers")
+                    throw BluefinError.message("No region was selected")
+                }, countries: {
+                    calls.append("countries")
+                    throw BluefinError.message("Registry unavailable")
+                })
+            XCTFail("The unavailable registry must not establish no offers.")
+        } catch {}
+        let choices = PublicCatalogRegion.choices(reported: [], selected: "")
+        XCTAssertTrue(choices.contains("US"))
+        XCTAssertTrue(choices.contains("GB"))
+        XCTAssertFalse(choices.contains(""))
+        XCTAssertEqual(PublicCatalogRegion.initial, "")
+        let first = try await PublicCatalogAcquisition.first(country: "US", music: false,
+            offers: { country in
+                calls.append("offers:" + (country ?? "none"))
+                return .init(schemaVersion: 1, identity: identity, country: country, offers: [], sources: [])
+            }, countries: {
+                calls.append("countries")
+                throw BluefinError.message("Registry remains unavailable")
+            })
+        guard case .offers(let country, _) = first else { return XCTFail("Expected the explicit-country retry.") }
+        XCTAssertEqual(country, "US")
+        XCTAssertEqual(calls, ["countries", "offers:US"])
+    }
+
+    func testCancelledSelectedCountryAcquisitionDoesNotStartRegistry() async {
+        var registryCalls = 0
+        do {
+            _ = try await PublicCatalogAcquisition.first(country: "US", music: false,
+                offers: { _ in throw CancellationError() }, countries: {
+                    registryCalls += 1
+                    return .init(countries: [], sources: [])
+                })
+            XCTFail("Cancelled acquisition must not publish a result.")
+        } catch is CancellationError {} catch { XCTFail("Expected cancellation, received \(error).") }
+        XCTAssertEqual(registryCalls, 0)
+    }
+
     func testAllRegionsChecksEachSourceCountryWithAtMostThreeRequests() async throws {
         let probe = CatalogScanProbe()
         var received: [String] = []

@@ -124,3 +124,47 @@ fn playback_explanations_are_redacted_canned_facts_with_no_diagnostic_invention(
     assert!(result.excerpts[1].contains("does not identify"));
     assert!(result.source_item_id.is_none());
 }
+
+#[test]
+fn offline_availability_returns_only_verified_download_facts() {
+    let mut owner = AssistanceController::default();
+    let prepared = owner.prepare(
+        "account-lifetime-a",
+        AssistanceInput::Download { status: DownloadStatus::Completed, progress_percent: None },
+        100,
+    ).unwrap();
+    let result = complete(
+        &mut owner, prepared.ticket, r#"{"items":[],"sentences":[0,1]}"#,
+    ).unwrap();
+    assert_eq!(result.excerpts, [
+        "Bluefin verified this download.",
+        "It can play from this device without a connection while the file is available.",
+    ]);
+    assert!(result.items.is_empty());
+    assert_eq!(result.source_item_id, None);
+}
+
+#[test]
+fn download_progress_cannot_claim_offline_availability_or_exceed_one_hundred() {
+    let mut owner = AssistanceController::default();
+    let prepared = owner.prepare(
+        "account-lifetime-a",
+        AssistanceInput::Download { status: DownloadStatus::Downloading, progress_percent: Some(100) },
+        100,
+    ).unwrap();
+    let result = complete(
+        &mut owner, prepared.ticket, r#"{"items":[],"sentences":[0,2]}"#,
+    ).unwrap();
+    assert_eq!(result.excerpts, [
+        "100% of the reported transfer size has been received.",
+        "Offline playback becomes available after the download is verified.",
+    ]);
+    for (status, percent) in [(DownloadStatus::Downloading, 101), (DownloadStatus::Completed, 80)] {
+        assert!(matches!(owner.prepare("account-lifetime-a",
+            AssistanceInput::Download { status, progress_percent: Some(percent) },
+            120), Err(AssistError::InvalidInput)));
+    }
+    assert!(serde_json::from_value::<AssistanceInput>(json!({
+        "task": "download", "status": "failed", "error": "private local log"
+    })).is_err());
+}

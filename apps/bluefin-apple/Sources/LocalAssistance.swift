@@ -5,6 +5,18 @@ import FoundationModels
 #endif
 
 enum LocalAssistancePlaybackStatus: String, Sendable { case buffering, paused, playing, stopped, failed }
+enum LocalAssistanceDownloadStatus: String, Sendable {
+    case downloading, completed, failed, cancelled
+
+    var title: String {
+        switch self {
+        case .downloading: "Downloading"
+        case .completed: "Available offline"
+        case .failed: "Download unavailable"
+        case .cancelled: "Download cancelled"
+        }
+    }
+}
 
 struct LocalAssistanceTicket: Codable, Equatable, Sendable {
     let id: UInt64
@@ -280,6 +292,12 @@ enum LocalAssistanceInput {
 
     static func playback(status: LocalAssistancePlaybackStatus) -> [String: Any] {
         ["task": "playback", "status": status.rawValue]
+    }
+
+    static func download(status: LocalAssistanceDownloadStatus, progressPercent: UInt8?) -> [String: Any] {
+        var fields: [String: Any] = ["task": "download", "status": status.rawValue]
+        if let progressPercent { fields["progress_percent"] = progressPercent }
+        return fields
     }
 
     private static func itemFields(_ item: MediaItem, descriptionLimit: Int) -> [String: Any] {

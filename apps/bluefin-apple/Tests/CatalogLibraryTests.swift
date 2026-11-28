@@ -8,29 +8,46 @@ import XCTest
 @MainActor final class CatalogLibraryTests: XCTestCase {
     private let movie = PublicCatalogIdentity(kind: "movie", ids: [.init(source: "tmdb", id: "movie/603")])
 
+    private func initialTitle(_ value: String) throws -> CatalogLibraryTitleEvidence.Initial {
+        try JSONDecoder().decode(CatalogLibraryTitleEvidence.Initial.self, from: Data(value.utf8))
+    }
+
+    private func titleEvidence(_ value: String) throws -> CatalogLibraryTitleEvidence {
+        try JSONDecoder().decode(CatalogLibraryTitleEvidence.self, from: Data(value.utf8))
+    }
+
+    func testInitialFilmDecoderKeepsTMDBOnlyIdentityForLibraryAndAvailability() throws {
+        let initial = try initialTitle(#"{"title":"The Matrix","imdbId":null,"catalogIdentity":{"kind":"movie","ids":[{"source":"tmdb","id":"movie/603"},{"source":"wikidata","id":"Q83495"}]}}"#)
+        let identity = try XCTUnwrap(initial.libraryIdentity(kind: "movie"))
+        XCTAssertTrue(initial.identityWasSupplied)
+        XCTAssertEqual(identity, .init(kind: "movie", ids: [.init(source: "tmdb", id: "603")]))
+        XCTAssertEqual(CatalogOfferReference(identity: identity)?.id, "603")
+        let unavailable = try titleEvidence(#"{"imdbIds":[]}"#)
+        XCTAssertEqual(unavailable.libraryIdentity(kind: "movie", initial: initial), identity)
+    }
+
     func testUnavailableEnrichmentPreservesInitialIMDbButExplicitNullDoesNot() throws {
-        let missing = try JSONDecoder().decode(CatalogLibraryTitleEvidence.self, from: Data(#"{"imdbIds":[]}"#.utf8))
-        let ambiguous = try JSONDecoder().decode(CatalogLibraryTitleEvidence.self, from: Data(#"{"imdbIds":[],"catalogIdentity":null}"#.utf8))
-        let initial = PublicCatalogIdentity(kind: "series", ids: [.init(source: "imdb", id: "tt0903747")])
+        let missing = try titleEvidence(#"{"imdbIds":[]}"#)
+        let ambiguous = try titleEvidence(#"{"imdbIds":[],"catalogIdentity":null}"#)
+        let initial = try initialTitle(#"{"imdbId":"tt0903747"}"#)
+        XCTAssertFalse(initial.identityWasSupplied)
         XCTAssertFalse(missing.identityWasSupplied)
-        XCTAssertEqual(missing.libraryIdentity(kind: "series", initialImdbID: "tt0903747"), initial)
+        XCTAssertEqual(missing.libraryIdentity(kind: "series", initial: initial),
+            .init(kind: "series", ids: [.init(source: "imdb", id: "tt0903747")]))
         XCTAssertTrue(ambiguous.identityWasSupplied)
-        XCTAssertNil(ambiguous.libraryIdentity(kind: "series", initialImdbID: "tt0903747"))
-        XCTAssertNil(missing.libraryIdentity(kind: "series", initialImdbID: "not-an-imdb-id"))
-        let evidenceWithoutIdentity = try JSONDecoder().decode(CatalogLibraryTitleEvidence.self,
-            from: Data(#"{"imdbIds":["tt7654321"]}"#.utf8))
-        XCTAssertNil(evidenceWithoutIdentity.libraryIdentity(kind: "series", initialImdbID: "tt0903747"))
+        XCTAssertNil(ambiguous.libraryIdentity(kind: "series", initial: initial))
+        XCTAssertNil(missing.libraryIdentity(kind: "series", initial: try initialTitle(#"{"imdbId":"not-an-imdb-id"}"#)))
+        let evidenceWithoutIdentity = try titleEvidence(#"{"imdbIds":["tt7654321"]}"#)
+        XCTAssertNil(evidenceWithoutIdentity.libraryIdentity(kind: "series", initial: initial))
     }
 
     func testTitleEnrichmentKeepsInitialConstraintAndRejectsContradiction() throws {
-        func evidence(_ value: String) throws -> CatalogLibraryTitleEvidence {
-            try JSONDecoder().decode(CatalogLibraryTitleEvidence.self, from: Data(value.utf8))
-        }
-        let enriched = try evidence(#"{"imdbIds":[],"catalogIdentity":{"kind":"movie","ids":[{"source":"tmdb","id":"movie/603"}]}}"#)
-        XCTAssertEqual(enriched.libraryIdentity(kind: "movie", initialImdbID: "tt0133093"),
+        let initial = try initialTitle(#"{"imdbId":"tt0133093"}"#)
+        let enriched = try titleEvidence(#"{"imdbIds":[],"catalogIdentity":{"kind":"movie","ids":[{"source":"tmdb","id":"movie/603"}]}}"#)
+        XCTAssertEqual(enriched.libraryIdentity(kind: "movie", initial: initial),
             .init(kind: "movie", ids: [.init(source: "tmdb", id: "603"), .init(source: "imdb", id: "tt0133093")]))
-        let equivalent = try evidence(#"{"imdbIds":["tt0133093"],"catalogIdentity":{"kind":"movie","ids":[{"source":"imdb","id":"tt0133093"},{"source":"IMDb","id":"tt0133093"}]}}"#)
-        XCTAssertEqual(equivalent.libraryIdentity(kind: "movie", initialImdbID: "tt0133093")?.ids.count, 1)
+        let equivalent = try titleEvidence(#"{"imdbIds":["tt0133093"],"catalogIdentity":{"kind":"movie","ids":[{"source":"imdb","id":"tt0133093"},{"source":"IMDb","id":"tt0133093"}]}}"#)
+        XCTAssertEqual(equivalent.libraryIdentity(kind: "movie", initial: initial)?.ids.count, 1)
         for value in [
             #"{"imdbIds":[],"catalogIdentity":{"kind":"movie","ids":[{"source":"tmdb","id":"603"},{"source":"imdb","id":"tt7654321"}]}}"#,
             #"{"imdbIds":[],"catalogIdentity":{"kind":"series","ids":[{"source":"tmdb","id":"tv/603"}]}}"#,
@@ -38,8 +55,42 @@ import XCTest
             #"{"imdbIds":[],"catalogIdentity":{"kind":"movie","ids":[{"source":"tmdb","id":"tv/603"}]}}"#,
             #"{"imdbIds":[],"catalogIdentity":{"kind":"movie","ids":[{"source":"tmdb","id":"603"},{"source":"imdb","id":"invalid"}]}}"#
         ] {
-            XCTAssertNil(try evidence(value).libraryIdentity(kind: "movie", initialImdbID: "tt0133093"))
+            XCTAssertNil(try titleEvidence(value).libraryIdentity(kind: "movie", initial: initial))
         }
+    }
+
+    func testTitleEnrichmentCannotDropOrReplaceInitialTMDBConstraint() throws {
+        let initial = try initialTitle(#"{"imdbId":"tt0133093","catalogIdentity":{"kind":"movie","ids":[{"source":"tmdb","id":"movie/603"},{"source":"TMDB","id":"603"}]}}"#)
+        let imdbOnly = try titleEvidence(#"{"imdbIds":["tt0133093"],"catalogIdentity":{"kind":"movie","ids":[{"source":"imdb","id":"tt0133093"}]}}"#)
+        let expected = PublicCatalogIdentity(kind: "movie", ids: [
+            .init(source: "tmdb", id: "603"), .init(source: "imdb", id: "tt0133093")])
+        XCTAssertEqual(initial.libraryIdentity(kind: "movie"), expected)
+        XCTAssertEqual(imdbOnly.libraryIdentity(kind: "movie", initial: initial), expected)
+        for value in [
+            #"{"imdbIds":[],"catalogIdentity":null}"#,
+            #"{"imdbIds":[],"catalogIdentity":{"kind":"movie","ids":[{"source":"tmdb","id":"604"}]}}"#,
+            #"{"imdbIds":["tt7654321"],"catalogIdentity":{"kind":"movie","ids":[{"source":"tmdb","id":"603"}]}}"#
+        ] {
+            XCTAssertNil(try titleEvidence(value).libraryIdentity(kind: "movie", initial: initial))
+        }
+    }
+
+    func testInitialNullInvalidOrConflictingIdentityCannotBeReplacedByEnrichment() throws {
+        let enriched = try titleEvidence(#"{"imdbIds":[],"catalogIdentity":{"kind":"movie","ids":[{"source":"tmdb","id":"603"}]}}"#)
+        for value in [
+            #"{"imdbId":"tt0133093","catalogIdentity":null}"#,
+            #"{"imdbId":"tt0133093","catalogIdentity":{"kind":"series","ids":[{"source":"tmdb","id":"tv/603"}]}}"#,
+            #"{"catalogIdentity":{"kind":"movie","ids":[{"source":"tmdb","id":"tv/603"}]}}"#,
+            #"{"catalogIdentity":{"kind":"movie","ids":[{"source":"tmdb","id":"603"},{"source":"TMDB","id":"604"}]}}"#,
+            #"{"imdbId":"tt7654321","catalogIdentity":{"kind":"movie","ids":[{"source":"imdb","id":"tt0133093"}]}}"#
+        ] {
+            let initial = try initialTitle(value)
+            XCTAssertNil(initial.libraryIdentity(kind: "movie"))
+            XCTAssertNil(enriched.libraryIdentity(kind: "movie", initial: initial))
+        }
+        let absent = try initialTitle(#"{"imdbId":null}"#)
+        XCTAssertFalse(absent.identityWasSupplied)
+        XCTAssertEqual(enriched.libraryIdentity(kind: "movie", initial: absent)?.uniqueID(source: "tmdb"), "603")
     }
 
     func testIndependentLookupUsesServerCursorAfterAnEntireRejectedPage() async {
