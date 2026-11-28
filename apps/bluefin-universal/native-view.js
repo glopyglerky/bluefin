@@ -52,6 +52,42 @@ const musicServices=window.BluefinMusicServices?.create({
  openApple:()=>openAppleMusic(),
  openLocal:()=>openLocalMusic()
 });
+
+const musicLibrary=window.BluefinMusicLibrary?.create({
+ context:()=>({key:state.mode+':'+state.base+':'+(state.session?.user||''),epoch:state.epoch,account:state.session?.user||'',
+  available:!pageRetired&&!!state.session}),
+ instanceKey:new URL('.',document.baseURI).href,
+ engine:()=>runtime().engine(),
+ local:()=>state.localSnapshot,
+ apple:()=>appleMusic,
+ personal:async({kind,offset,limit,signal})=>{
+  const user=state.session?.user;if(!user)throw aborted();
+  const type={track:'Audio',album:'MusicAlbum',artist:'MusicArtist',playlist:'Playlist'}[kind];
+  if(!type)throw Error('Unknown music category.');
+  return api('Users/'+user+'/Items','GET',undefined,[['Recursive',true],['IncludeItemTypes',type],...(kind==='playlist'?[['MediaTypes','Audio']]:[]),
+   ['Fields','ProviderIds,Genres,ProductionYear,Artists,Album,RunTimeTicks,UserData'],['SortBy','SortName'],['SortOrder','Ascending'],
+   ['StartIndex',offset],['Limit',limit]],signal);
+ },
+ openSource:async(source,resource,entity,canOpen)=>{
+  if(!canOpen())throw aborted();
+  if(source.provider==='personalLibrary'){
+   if(source.account!==state.session?.user||!uuid(resource.Id))throw aborted();
+   if(entity.kind==='track')await play(resource,[resource],0);else await openItem(resource);
+  }else if(source.provider==='appleMusic'){
+   if(!appleMusic?.connected||!appleMusic.ready||!canOpen())throw aborted();
+   if(entity.kind==='track')await appleMusic.start(async()=>({items:[resource]}),canOpen);
+   else {
+    const raw=resource.attributes?.url||resource.relationships?.catalog?.data?.[0]?.attributes?.url;
+    if(raw&&window.BluefinAppleMusic?.catalogReference(raw))await openAppleMusic(raw,canOpen);
+    else {appleMusic.source='library';appleMusic.query=entity.title;state.sheet='appleMusic';state.expanded=false;render();await appleMusic.search();}
+   }
+  }else if(source.provider==='fileImport')await playLocal(localItem(resource));
+  else throw Error('This music source cannot open here.');
+ },
+ openServices:()=>openMusicServices(),
+ changed:()=>{if(!pageRetired)render();}
+});
+
 async function musicServicesOperation(operation,request){
  const epoch=state.epoch,session=state.session;
  assertLive(epoch,session);
@@ -319,7 +355,7 @@ function account(value){const token=value?.AccessToken,user=value?.User?.Id;if(!
 async function accept(value,mode='https',epoch=state.epoch){
  assertLive(epoch);state.epoch++;const accepted=state.epoch;
  state.featured=null;state.homeHistory=null;clearSearchFacets();state.search=null;state.session=value;state.mode=mode;state.phase='library';state.sheet=null;state.capability=null;state.device=null;
- appleMusic?.bind();musicServices?.bind();
+ appleMusic?.bind();musicServices?.bind();musicLibrary?.bind();
  state.pairing=null;state.invitation=null;state.code='';state.tab='Home';state.back=[];state.route={kind:'home'};
  const capabilities=await api('Bluefin/Capabilities').catch(()=>null);assertLive(accepted,value);
  state.capabilities=capabilities;
@@ -2968,11 +3004,15 @@ function genreGrid(entries,music=false){
  });return grid;
 }
 function musicLibraryView(main){
+ if(musicLibrary)main.append(musicLibrary.renderPanel());
+ else {
  const service=node('section',undefined,'music-service-banner'),copy=node('div');
  copy.append(node('h2','Apple Music'),node('p',appleMusic?.connected?'Open your songs, albums, artists and playlists.':'Connect Apple Music to browse your library and play with an active subscription.','secondary'));
  service.append(icon('music'),copy,action('Open Apple Music',openAppleMusicPage,'primary','music'));main.append(service,node('h2','Bluefin library'));
+ }
  const browse=node('div',undefined,'music-browse');
  const entries=[
+  ...(musicLibrary?[['Apple Music','music',openAppleMusicPage]]:[]),
   ['Playlists','queue',()=>openCollection('Playlists','Playlist')],
   ['Artists','artist',()=>openCollection('Artists','MusicArtist')],
   ['Albums','album',()=>openCollection('Albums','MusicAlbum')],
@@ -2986,9 +3026,9 @@ function musicLibraryView(main){
  for(const [name,symbol,task]of entries){
   const entry=action(name,task,'library-link',symbol),chevron=icon('chevron');chevron.setAttribute('class','chevron');entry.append(chevron);browse.append(entry);
  }
- main.append(browse);
+ if(musicLibrary){const sources=node('details',undefined,'music-source-browser');sources.append(node('summary','Browse sources'),browse);main.append(sources);}else main.append(browse);
  for(const section of state.shelves)main.append(shelf(section.title,section.items,'square'));
- if(!state.shelves.some(section=>section.items.length)&&!state.route.loading)main.append(empty('Your music, together','Albums from your connected library appear here. Open Songs to browse individual tracks.'));
+ if(!musicLibrary&&!state.shelves.some(section=>section.items.length)&&!state.route.loading)main.append(empty('Your music, together','Albums from your connected library appear here. Open Songs to browse individual tracks.'));
 }
 function pagination(main,route){
  if(!route.total)return;
@@ -3042,7 +3082,7 @@ function libraryView(){
  else if(route.kind==='library'){
   const collections=group();for(const item of state.rows)collections.append(row(item));main.append(collections);
   if(!state.rows.length&&!route.loading)main.append(empty('Your collections','Libraries available to your account will appear here.'));
- }else if(route.kind==='music')musicLibraryView(main);
+ }else if(route.kind==='music'){musicLibraryView(main);if(musicLibrary&&!musicLibrary.revision&&!musicLibrary.busy&&!musicLibrary.unavailable&&!musicLibrary.problem)queueMicrotask(()=>musicLibrary.prepare().catch(()=>{}));}
  else if(route.kind==='genres'){main.append(genreGrid(state.rows,true));if(!state.rows.length&&!route.loading)main.append(empty('No genres yet','Genres appear when music in your library includes genre metadata.'));}
  else if(route.kind==='search')searchView(main);
  else if(route.kind==='public-detail')publicTitleDetail(main,route);
@@ -3845,6 +3885,7 @@ function updatePlayback(){
  updateLyrics();syncLyricsAnimation();
 }
 async function signOut(){
+ musicLibrary?.reset();
  musicServices?.disconnect();
  appleMusic?.disconnect().catch(()=>{});
  const session=state.session,mode=state.mode,base=state.base;retireWatchRoom();state.epoch++;state.pairingView++;
@@ -3863,7 +3904,7 @@ async function signOut(){
 function clearImages(){state.imageEpoch++;clearTimeout(artworkScrollTimer);clearTimeout(artworkRetryTimer);for(const controller of imageControllers)controller.abort();imageControllers.clear();artworkPending.clear();artworkMissing.clear();artworkRetries.clear();for(const url of state.images.values())URL.revokeObjectURL(url);state.images.clear();imageSizes.clear();}
 function render(){
  if(pageRetired)return;
- appleMusic?.bind();musicServices?.bind();
+ appleMusic?.bind();musicServices?.bind();musicLibrary?.bind();
  if(youtubePlayback&&(youtubePlayback.route!==state.route||youtubePlayback.epoch!==state.epoch||state.capability||state.sheet||state.expanded))closeYouTubePlayer(false);
  updateWatchRoomControls();
  disposeVirtualViews();
@@ -3962,6 +4003,7 @@ media.addEventListener('encrypted',()=>{if(state.player?.mode!=='local'||pageRet
 media.addEventListener('ended',()=>{if(pageRetired||!state.player||state.player.sing?.active||!media.ended)return;perform(async()=>{await reportProgress('stopped').catch(()=>{});await skip(true,true);});});
 media.addEventListener('error',()=>{if(pageRetired||state.player?.sing?.active||!media.getAttribute('src'))return;if(state.player?.mode==='local'){stopPlayback(false).catch(()=>{});state.error='This local file could not play. Its format may be unsupported or protected. Choose another file.';}else state.error='This media could not play. Try another title or refresh your library.';render();});
 window.addEventListener('pagehide',()=>{
+ musicLibrary?.destroy();
  musicServices?.destroy();
  appleMusic?.destroy().catch(()=>{});
  if(pageRetired)return;

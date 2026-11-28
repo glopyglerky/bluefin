@@ -21,13 +21,13 @@ class Element{
  get textContent(){return this.text+this.children.map(c=>c.textContent||'').join(' ');}
 }
 function browserFailure(message){return Object.assign(Error(message),{bluefinBrowserCapability:true});}
-function setup({meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false,cookieStatus=200,cookieMalformed=false,cookieCreateStatus=200,tvAdvertisement=true,nativeHls=true,audioPlayable=true,launchCode='',engine,apiResponse,appleMusicCreate,language="en-US"}={}){
+function setup({unifiedMusic=false,meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false,cookieStatus=200,cookieMalformed=false,cookieCreateStatus=200,tvAdvertisement=true,nativeHls=true,audioPlayable=true,launchCode='',engine,apiResponse,appleMusicCreate,language="en-US"}={}){
  const root=new Element('div'),video=new Element('video'),labels=new Map(),events={},documentEvents={},requests=[],pending={};
  Object.assign(video,{paused:true,duration:60,currentTime:0,src:'',
   pause(){this.paused=true;},load(){},play(){this.paused=false;this.playCalls=(this.playCalls||0)+1;return Promise.resolve();},canPlayType(type){return (type==='audio/mpeg'?audioPlayable:nativeHls)?'probably':'';}});
  labels.set('app',root);labels.set('media',video);
  const document={baseURI:'https://bluefin.test/web/bluefin/',body:new Element('body'),head:new Element('head'),activeElement:null,
-  createElement:tag=>new Element(tag),createElementNS:(_ns,tag)=>new Element(tag),createDocumentFragment:()=>new Element('fragment'),
+  createTextNode:text=>{const node=new Element('text');node.textContent=text;return node;},createElement:tag=>new Element(tag),createElementNS:(_ns,tag)=>new Element(tag),createDocumentFragment:()=>new Element('fragment'),
   getElementById:id=>{if(!labels.has(id))labels.set(id,new Element('div'));return labels.get(id);},
   querySelectorAll:()=>[],addEventListener(name,fn){const previous=documentEvents[name];documentEvents[name]=(...args)=>{previous?.(...args);fn(...args);};}};
  const user='11111111111141118111111111111111',item={Id:'22222222222242228222222222222222',Name:'Original test tone',Type:'Audio'};
@@ -64,7 +64,7 @@ function setup({meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false
  const register=(name,fn)=>{const previous=events[name];events[name]=(...args)=>{previous?.(...args);fn(...args);};};
  const context=vm.createContext({document,location:new URL(document.baseURI),navigator:{language},
   crypto:webcrypto,URL,Uint8Array,Uint32Array,Blob,File,TextEncoder,TextDecoder,AbortController,Response,fetch,
-  performance,setTimeout,clearTimeout,setInterval:()=>1,clearInterval(){},addEventListener:register,
+  performance,queueMicrotask,setTimeout,clearTimeout,setInterval:()=>1,clearInterval(){},addEventListener:register,
    CustomEvent:class {constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchEvent:event=>events[event.type]?.(event),
   isSecureContext:true,WebAssembly:undefined});
  context.window=context;
@@ -77,6 +77,7 @@ function setup({meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false
  Object.defineProperty(context,'sessionStorage',{get(){throw Error('Default view touched sessionStorage');}});
  vm.runInContext(source('local-music.js'),context);
  vm.runInContext(source('browse-window.js'),context);
+ if(unifiedMusic)vm.runInContext(source('music-library.js'),context);
  const script=source('native-view.js').replace(/\}\)\(\);\s*$/,'globalThis.contract={openPublicBrowse,searchPublicCatalog,openAppleMusicPage,openAccountConnection,youtubeVideoDestination,openYouTubePlayer,closeYouTubePlayer,offerRow,enterWatchRoom,leaveWatchRoom,perform,lookupSearchFacet,artworkSource,artKey,validateSingManifest,singPcm,singLyrics,prepareSing,activateSing,retireSing,runSing,seekLyric,sportsLogo,followSportsTeam,loadLyrics,pumpArtwork,clearImages,state,connect,signIn,navigate,openItem,beginMesh,play,signOut,stopPlayback,render,nativeLeasePath,tvLeasePath,leaseRequest,issueInvite,openLocalMusic,addLocalFiles,localItems,localOwner,loadRoute,reportProgress,playbackTimeline,seekPlayback,toggleShuffle,playShuffled,startSearch,openSearch,searchCall,loadMoreSearch,loadSearchFacets,recordHomeSearch,clearHomeSearchHistory,importInvitationImage:readInvitationImage};})();');
  vm.runInContext(script,context);
  return {context,ui:context.contract,root,video,requests,events,documentEvents,item,pending};
@@ -2828,4 +2829,12 @@ test('Apple Music opens a full Music page through its explicit provider interfac
  await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.includes('Apple Music')).listeners.click();
  assert.equal(t.ui.state.route.kind,'apple_music');assert.equal(t.ui.state.sheet,null);assert.equal(prepares,2);
  assert.equal(hooks.context().available,true);
+});
+
+test('Music keeps source browsing available when its local unified engine cannot load',async()=>{
+ const t=setup({unifiedMusic:true});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);await t.ui.navigate('Music');
+ await until(()=>t.root.textContent.includes('Local unified search is unavailable'));
+ assert.match(t.root.textContent,/Browse sources/);assert.match(t.root.textContent,/Songs/);
+ assert(!t.requests.some(row=>/MusicLibrary|MusicServices\/(?:Replace|Search|Recommend)/.test(row.url)));
 });
