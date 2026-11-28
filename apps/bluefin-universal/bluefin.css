@@ -729,6 +729,69 @@ svg{stroke-width:1.9}
 .with-apple-music .app-main { padding-bottom: calc(190px + env(safe-area-inset-bottom)); }
 @media (min-width: 760px) { .apple-music-mini { left: 236px; bottom: 24px; } }
 
+/* Apple Music library and catalog views share the full page and offer sheet. */
+.apple-music-panel{min-width:0}
+.apple-music-panel button{min-width:44px;min-height:44px}
+.apple-music-panel .actions{gap:8px}
+.apple-music-panel .actions>*{flex:0 1 auto}
+.apple-music-search{min-width:0}
+.apple-music-search>label{flex:1 1 180px;min-width:0;margin:0}
+.apple-music-search>input{flex:1 1 240px}
+.apple-music-search>select{flex:0 1 180px}
+.apple-music-search input,.apple-music-search select{min-width:0;max-width:100%;margin:0}
+.apple-music-categories{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
+.apple-music-categories button{border-radius:999px;padding:10px 16px}
+.apple-music-categories button[aria-pressed=true],.apple-music-categories button[aria-current=page]{background:var(--primary);border-color:var(--primary);color:var(--on-primary);font-weight:650}
+.apple-music-section{display:grid;gap:14px;min-width:0}
+.apple-music-section+.apple-music-section{margin-top:12px}
+.apple-music-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.apple-music-section-heading h3{margin:0}
+.apple-music-section-heading button{flex:none}
+.apple-music-library-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,140px),1fr));gap:16px;min-width:0}
+.apple-music-card{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:6px;min-width:0;width:100%;padding:12px;border:1px solid var(--line);border-radius:16px;background:var(--secondary);text-align:start}
+.apple-music-card img{display:block;width:100%;height:auto;aspect-ratio:1;object-fit:cover;border-radius:10px;margin-bottom:6px;background:var(--tint)}
+.apple-music-card strong{display:block;font-size:16px;line-height:1.3;overflow-wrap:anywhere}
+.apple-music-card small{display:block;line-height:1.35;overflow-wrap:anywhere}
+.apple-music-item-row{display:flex;align-items:center;gap:14px;min-width:0;min-height:76px;padding:12px 0}
+.apple-music-item-row>img{display:block;flex:none;width:56px;height:56px;object-fit:cover;border-radius:9px;background:var(--tint)}
+.apple-music-item-row>.grow{display:grid;gap:4px;flex:1;min-width:0}
+.apple-music-item-row strong,.apple-music-item-row small{display:block;overflow-wrap:anywhere}
+.apple-music-item-row>.actions{flex:0 1 auto;flex-wrap:wrap;margin:0;justify-content:flex-end}
+.apple-music-results>.apple-music-item-row+.apple-music-item-row{border-top:1px solid var(--line)}
+.apple-music-detail{display:grid;gap:24px;min-width:0}
+.apple-music-detail>button{justify-self:start}
+.apple-music-detail-header{display:flex;align-items:center;flex-wrap:wrap;gap:24px;min-width:0}
+.apple-music-detail-header>img{display:block;flex:0 1 200px;width:min(100%,200px);height:auto;aspect-ratio:1;object-fit:cover;border-radius:20px;background:var(--secondary)}
+.apple-music-detail-header>div{flex:1 1 220px;min-width:0}
+.apple-music-detail-header h2,.apple-music-detail-header h3{margin-bottom:8px}
+.apple-music-detail-header .actions{margin-top:16px}
+.apple-music-player{padding:20px;border:1px solid var(--line);border-radius:20px;background:var(--secondary);min-width:0}
+.apple-music-player>.actions{margin-top:4px}
+.apple-music-player input[type=range]{min-height:44px}
+.apple-music-now-playing{display:flex;align-items:center;flex-wrap:wrap;gap:16px;min-width:0}
+.apple-music-now-playing>img{display:block;flex:none;width:88px;height:88px;object-fit:cover;border-radius:14px;background:var(--tint)}
+.apple-music-now-playing>.grow,.apple-music-now-playing>div{flex:1 1 160px;min-width:0}
+.apple-music-now-playing strong,.apple-music-now-playing small{display:block;overflow-wrap:anywhere}
+.apple-music-queue{display:grid;gap:0;list-style:none;padding:0;margin:0;min-width:0}
+.apple-music-queue .apple-music-item-row{width:100%;text-align:start;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent}
+.apple-music-queue .apple-music-item-row[aria-current=true]{background:var(--tint)}
+.apple-music-mini>img{display:block;flex:none;width:44px;height:44px;object-fit:cover;border-radius:8px}
+.apple-music-mini>button:not(.grow){flex:none;min-width:44px;min-height:44px;padding:8px}
+@media(max-width:560px){
+ .apple-music-library-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,126px),1fr));gap:12px}
+ .apple-music-card{padding:10px}
+ .apple-music-item-row{flex-wrap:wrap;gap:10px 14px}
+ .apple-music-item-row>.actions{flex-basis:100%;justify-content:flex-start;margin-inline-start:70px}
+ .apple-music-detail-header{align-items:flex-start;gap:18px}
+ .apple-music-detail-header>img{margin-inline:auto}
+ .apple-music-player{padding:16px}
+}
+@media(forced-colors:active){
+ .apple-music-card,.apple-music-player{border-color:CanvasText}
+ .apple-music-categories button[aria-pressed=true],.apple-music-categories button[aria-current=page]{background:Highlight;color:HighlightText;border-color:Highlight}
+ .apple-music-queue .apple-music-item-row[aria-current=true]{outline:2px solid Highlight;outline-offset:-2px}
+}
+
 /* Public browsing shares the native navigation before an account is connected. */
 .public-header{gap:20px;align-items:flex-start}
 .public-heading{display:flex;align-items:center;gap:16px;min-width:0}
