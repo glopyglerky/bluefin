@@ -264,8 +264,10 @@ struct ConnectedAppsView: View {
             Section("Movies and TV") {
                 ForEach(ProviderDestination.video) { ProviderHandoffButton(destination: $0) }
             }
-            Section("Live TV and sports") {
+            Section {
                 ForEach(ProviderDestination.sports) { ProviderHandoffButton(destination: $0) }
+            } header: {
+                Text("Live TV and sports")
             } footer: {
                 Text("Open a provider to sign in and check access. Account connections supported inside Bluefin are managed separately.")
             }
