@@ -93,11 +93,15 @@ fn check_text(text: &str) -> Result<(), &'static str> {
         .map_or(Ok(()), Err)
 }
 
-
 const OFFICIAL_YOUTUBE_SOURCE: &str = "apps/bluefin-apple/Sources/YouTubeVideo.swift";
 const NATIVE_WEB_MARKERS: &[&str] = &[
-    "import WebKit", "WKWebView", "UIWebView", "import JavaScriptCore",
-    "JSContext", "evaluateJavaScript(", "loadHTMLString(",
+    "import WebKit",
+    "WKWebView",
+    "UIWebView",
+    "import JavaScriptCore",
+    "JSContext",
+    "evaluateJavaScript(",
+    "loadHTMLString(",
 ];
 const YOUTUBE_BOUNDARY_REQUIREMENTS: &[&str] = &[
     "library.authenticated(\"youtubePrepare\"",
@@ -114,46 +118,71 @@ const YOUTUBE_BOUNDARY_REQUIREMENTS: &[&str] = &[
 ];
 
 fn check_apple_web_source(relative: &str, text: &str) -> Result<(), &'static str> {
-    if !NATIVE_WEB_MARKERS.iter().any(|marker| text.contains(marker)) {
+    if !NATIVE_WEB_MARKERS
+        .iter()
+        .any(|marker| text.contains(marker))
+    {
         return Ok(());
     }
     if relative != OFFICIAL_YOUTUBE_SOURCE {
         return Err("Native web runtime outside the official YouTube adapter");
     }
-    if YOUTUBE_BOUNDARY_REQUIREMENTS.iter().any(|required| !text.contains(required)) {
+    if YOUTUBE_BOUNDARY_REQUIREMENTS
+        .iter()
+        .any(|required| !text.contains(required))
+    {
         return Err("Official YouTube identity, admission, controls or lifecycle guard missing");
     }
     // The exception admits one fixed provider player, never a URL-driven app shell,
     // arbitrary script execution, an extra JS engine, or a local-file web loader.
     for forbidden in [
-        "UIWebView", "JavaScriptCore", "JSContext", ".load(", "loadFileURL(",
-        "WKURLSchemeHandler", "eval(", "new Function(", "fetch(", "XMLHttpRequest",
-        "document.write(", "window.location", "document.location",
+        "UIWebView",
+        "JavaScriptCore",
+        "JSContext",
+        ".load(",
+        "loadFileURL(",
+        "WKURLSchemeHandler",
+        "eval(",
+        "new Function(",
+        "fetch(",
+        "XMLHttpRequest",
+        "document.write(",
+        "window.location",
+        "document.location",
     ] {
         if text.contains(forbidden) {
             return Err("Arbitrary web shell or script in the official-player exception");
         }
     }
     for line in text.lines().map(str::trim) {
-        if line.contains(".loadHTMLString(") && !matches!(line,
-            "view.loadHTMLString(html, baseURL: origin)" |
-            "webView.loadHTMLString(\"\", baseURL: nil)") {
+        if line.contains(".loadHTMLString(")
+            && !matches!(
+                line,
+                "view.loadHTMLString(html, baseURL: origin)"
+                    | "webView.loadHTMLString(\"\", baseURL: nil)"
+            )
+        {
             return Err("Unreviewed HTML loader in the official-player exception");
         }
         if line.contains(".evaluateJavaScript(")
             && !(line.ends_with(".evaluateJavaScript(\"window.bluefinPause?.()\")")
-                || line.ends_with(".evaluateJavaScript(\"window.bluefinDispose?.()\")")) {
+                || line.ends_with(".evaluateJavaScript(\"window.bluefinDispose?.()\")"))
+        {
             return Err("Unreviewed script bridge in the official-player exception");
         }
         // Every HTTPS literal is either the installed app identity, the fixed
         // YouTube SDK/video target, or the two provider policy links.
-        if line.contains("https://") && ![
-            "URL(string: \"https://\" + identifier)",
-            "https://www.youtube.com/embed/\\(preparation.videoId)",
-            "https://www.youtube.com/iframe_api",
-            "https://www.youtube.com/t/terms",
-            "https://policies.google.com/privacy",
-        ].iter().any(|allowed| line.contains(allowed)) {
+        if line.contains("https://")
+            && ![
+                "URL(string: \"https://\" + identifier)",
+                "https://www.youtube.com/embed/\\(preparation.videoId)",
+                "https://www.youtube.com/iframe_api",
+                "https://www.youtube.com/t/terms",
+                "https://policies.google.com/privacy",
+            ]
+            .iter()
+            .any(|allowed| line.contains(allowed))
+        {
             return Err("Unreviewed web origin in the official-player exception");
         }
     }
@@ -165,10 +194,15 @@ fn check_apple_web_sources(repo: &Path, path: &Path) -> Result<(), Box<dyn Error
         return Err("Native web source cannot be a symlink".into());
     }
     if path.is_dir() {
-        for entry in fs::read_dir(path)? { check_apple_web_sources(repo, &entry?.path())?; }
+        for entry in fs::read_dir(path)? {
+            check_apple_web_sources(repo, &entry?.path())?;
+        }
         return Ok(());
     }
-    let relative = path.strip_prefix(repo)?.to_str().ok_or("Non-UTF8 native source path")?;
+    let relative = path
+        .strip_prefix(repo)?
+        .to_str()
+        .ok_or("Non-UTF8 native source path")?;
     check_apple_web_source(relative, &fs::read_to_string(path)?)
         .map_err(|reason| format!("{reason}: {relative}").into())
 }
@@ -386,8 +420,7 @@ mod tests {
 
     impl SourceFixture {
         fn new(files: &[(&str, &str)]) -> Self {
-            static NEXT: std::sync::atomic::AtomicUsize =
-                std::sync::atomic::AtomicUsize::new(0);
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let build = std::path::PathBuf::from(
                 env::var_os("CARGO_TARGET_DIR")
                     .expect("CARGO_TARGET_DIR must name bounded build storage"),
@@ -420,10 +453,8 @@ mod tests {
             .nth(2)
             .unwrap();
         assert!(check_sources(&repo.join("crates/bluefin-catalog/src")).unwrap() > 0);
-        let error = check_sources(
-            &repo.join("crates/bluefin-discovery/src/catalog/upstream.rs"),
-        )
-        .unwrap_err();
+        let error = check_sources(&repo.join("crates/bluefin-discovery/src/catalog/upstream.rs"))
+            .unwrap_err();
         assert!(error.to_string().contains("x-api-key"), "{error}");
     }
 
@@ -442,7 +473,10 @@ mod tests {
         }
         let public = SourceFixture::new(&[
             ("lib.rs", "#[cfg(feature = \"http\")]\npub mod public;"),
-            ("public.rs", "pub const ORIGIN: &str = \"https://musicbrainz.org\";"),
+            (
+                "public.rs",
+                "pub const ORIGIN: &str = \"https://musicbrainz.org\";",
+            ),
         ]);
         assert_eq!(check_sources(&public.0).unwrap(), 2);
     }
@@ -474,9 +508,12 @@ mod tests {
             "name": "innocent_alias", "pkg": "hosted",
             "dep_kinds": [{"kind": null, "target": null}]
         }]);
-        graph["resolve"]["nodes"].as_array_mut().unwrap().push(json!({
-            "id": "hosted", "features": [], "deps": []
-        }));
+        graph["resolve"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": "hosted", "features": [], "deps": []
+            }));
         graph["packages"].as_array_mut().unwrap().push(json!({
             "id": "hosted", "name": "innocent-alias", "source": null,
             "manifest_path": repo.join("crates/bluefin-discovery/Cargo.toml")
@@ -498,13 +535,16 @@ mod tests {
     }
     #[test]
     fn only_the_official_youtube_component_can_host_the_native_web_player() {
-        let reviewed = YOUTUBE_BOUNDARY_REQUIREMENTS.join("\n")
-            .replace("https://www.youtube.com/embed/", "https://www.youtube.com/embed/\\(preparation.videoId)")
-            + "\nimport WebKit\nWKWebView\nview.loadHTMLString(html, baseURL: origin)";
+        let reviewed = YOUTUBE_BOUNDARY_REQUIREMENTS.join("\n").replace(
+            "https://www.youtube.com/embed/",
+            "https://www.youtube.com/embed/\\(preparation.videoId)",
+        ) + "\nimport WebKit\nWKWebView\nview.loadHTMLString(html, baseURL: origin)";
         assert!(check_apple_web_source(OFFICIAL_YOUTUBE_SOURCE, &reviewed).is_ok());
-        for path in ["apps/bluefin-apple/Sources/RootView.swift",
+        for path in [
+            "apps/bluefin-apple/Sources/RootView.swift",
             "apps/bluefin-apple/Sources/Other/YouTubeVideo.swift",
-            "apps/bluefin-apple/Sources/ProviderBrowser.swift"] {
+            "apps/bluefin-apple/Sources/ProviderBrowser.swift",
+        ] {
             assert!(check_apple_web_source(path, &reviewed).is_err());
         }
         for extra in [
@@ -515,17 +555,31 @@ mod tests {
             "\nlet script = \"https://arbitrary.example/app.js\"",
             "\nfetch(userURL)",
         ] {
-            assert!(check_apple_web_source(OFFICIAL_YOUTUBE_SOURCE, &(reviewed.clone() + extra)).is_err(), "{extra}");
+            assert!(
+                check_apple_web_source(OFFICIAL_YOUTUBE_SOURCE, &(reviewed.clone() + extra))
+                    .is_err(),
+                "{extra}"
+            );
         }
-        assert!(check_apple_web_source(OFFICIAL_YOUTUBE_SOURCE,
-            &reviewed.replace("library.authenticated(\"youtubePrepare\"", "unvalidatedPlayer")).is_err());
+        assert!(
+            check_apple_web_source(
+                OFFICIAL_YOUTUBE_SOURCE,
+                &reviewed.replace(
+                    "library.authenticated(\"youtubePrepare\"",
+                    "unvalidatedPlayer"
+                )
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn shipped_youtube_adapter_retains_the_narrow_web_boundary() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
         let source = fs::read_to_string(repo.join(OFFICIAL_YOUTUBE_SOURCE)).unwrap();
         check_apple_web_source(OFFICIAL_YOUTUBE_SOURCE, &source).unwrap();
     }
-
 }

@@ -110,6 +110,9 @@ private struct YouTubePreparation: Decodable, Sendable {
         work = Task {
             defer { if generation == owner { busy = false; work = nil } }
             do {
+                try Task.checkCancellation()
+                guard generation == owner, active, canOpen(),
+                      account == TrailersAccount.identity(library.session) else { throw CancellationError() }
                 let value: YouTubePreparation = try await library.authenticated("youtubePrepare", fields: ["url": url.absoluteString])
                 try Task.checkCancellation()
                 guard generation == owner, active, canOpen(),
