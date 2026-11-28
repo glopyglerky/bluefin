@@ -9,8 +9,28 @@ struct CatalogLibraryPage: Decodable, Sendable {
 
 /// The public-title producer omits catalogIdentity for unavailable enrichment,
 /// but sends explicit null when available claims cannot establish one identity.
-/// Keep those cases distinct before deciding whether an initial IMDb is usable.
+/// Preserve that distinction in both the initial result and later enrichment.
 struct CatalogLibraryTitleEvidence: Decodable, Sendable {
+    struct Initial: Decodable, Sendable {
+        let catalogIdentity: PublicCatalogIdentity?
+        let imdbID: String?
+        let identityWasSupplied: Bool
+        private enum CodingKeys: String, CodingKey { case catalogIdentity, imdbId }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            identityWasSupplied = values.contains(.catalogIdentity)
+            catalogIdentity = try values.decodeIfPresent(PublicCatalogIdentity.self, forKey: .catalogIdentity)
+            imdbID = try values.decodeIfPresent(String.self, forKey: .imdbId)
+        }
+
+        func libraryIdentity(kind: String) -> PublicCatalogIdentity? {
+            guard !identityWasSupplied || catalogIdentity != nil else { return nil }
+            return CatalogLibraryTitleEvidence.normalized(kind: kind, identity: catalogIdentity,
+                imdbIDs: imdbID.map { [$0] } ?? [])
+        }
+    }
+
     let catalogIdentity: PublicCatalogIdentity?
     let imdbIds: [String]
     let identityWasSupplied: Bool
@@ -23,26 +43,29 @@ struct CatalogLibraryTitleEvidence: Decodable, Sendable {
         imdbIds = try values.decode([String].self, forKey: .imdbIds)
     }
 
-    static func initial(kind: String, imdbID: String?) -> PublicCatalogIdentity? {
-        guard ["movie", "series"].contains(kind), let imdbID else { return nil }
-        let identity = PublicCatalogIdentity(kind: kind, ids: [.init(source: "imdb", id: imdbID)])
-        guard let id = identity.uniqueID(source: "imdb") else { return nil }
-        return .init(kind: kind, ids: [.init(source: "imdb", id: id)])
-    }
-
-    func libraryIdentity(kind: String, initialImdbID: String?) -> PublicCatalogIdentity? {
-        guard ["movie", "series"].contains(kind) else { return nil }
-        let initial = Self.initial(kind: kind, imdbID: initialImdbID)
-        guard initialImdbID == nil || initial != nil else { return nil }
+    func libraryIdentity(kind: String, initial: Initial) -> PublicCatalogIdentity? {
+        let initialIdentity = initial.libraryIdentity(kind: kind)
+        // Later metadata cannot rehabilitate an explicit refusal or discard any
+        // verified namespace supplied by the search result.
+        guard (!initial.identityWasSupplied && initial.imdbID == nil) || initialIdentity != nil else { return nil }
         if !identityWasSupplied {
             // This is the exact partial-source response shape. Unexpected
             // identity evidence must not be silently discarded as unavailable.
-            return imdbIds.isEmpty ? initial : nil
+            return imdbIds.isEmpty ? initialIdentity : nil
         }
-        guard let identity = catalogIdentity, identity.kind == kind,
-              !identity.ids.isEmpty, identity.ids.count <= 12, imdbIds.count <= 12,
-              identity.ids.contains(where: { ["tmdb", "imdb"].contains($0.source.lowercased()) }) else { return nil }
-        let entries = identity.ids + (initial?.ids ?? []) + imdbIds.map { PublicCatalogIdentity.Entry(source: "imdb", id: $0) }
+        guard let identity = catalogIdentity else { return nil }
+        return Self.normalized(kind: kind, identity: identity, imdbIDs: imdbIds,
+                               constraints: initialIdentity?.ids ?? [])
+    }
+
+    private static func normalized(kind: String, identity: PublicCatalogIdentity?,
+                                   imdbIDs: [String], constraints: [PublicCatalogIdentity.Entry] = []) -> PublicCatalogIdentity? {
+        guard ["movie", "series"].contains(kind), imdbIDs.count <= 12 else { return nil }
+        if let identity {
+            guard identity.kind == kind, !identity.ids.isEmpty, identity.ids.count <= 12,
+                  identity.ids.contains(where: { ["tmdb", "imdb"].contains($0.source.lowercased()) }) else { return nil }
+        }
+        let entries = (identity?.ids ?? []) + constraints + imdbIDs.map { PublicCatalogIdentity.Entry(source: "imdb", id: $0) }
         var known: [String: String] = [:]
         for entry in entries {
             let source = entry.source.lowercased()

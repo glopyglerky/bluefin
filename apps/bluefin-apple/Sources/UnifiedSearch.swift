@@ -621,8 +621,21 @@ private struct PublicTitleSearchSection: View {
         let artwork: URL?
         let artworkCredit: PublicTitleProviderChoices.ArtworkCredit?
         let sourceUrl: URL
-        let imdbId: String?
         let links: [PublicTitleProviderChoices.Destination]?
+        let libraryEvidence: CatalogLibraryTitleEvidence.Initial
+        private enum CodingKeys: String, CodingKey { case title, year, description, artwork, artworkCredit, sourceUrl, links }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            title = try values.decode(String.self, forKey: .title)
+            year = try values.decodeIfPresent(String.self, forKey: .year)
+            description = try values.decodeIfPresent(String.self, forKey: .description)
+            artwork = try values.decodeIfPresent(URL.self, forKey: .artwork)
+            artworkCredit = try values.decodeIfPresent(PublicTitleProviderChoices.ArtworkCredit.self, forKey: .artworkCredit)
+            sourceUrl = try values.decode(URL.self, forKey: .sourceUrl)
+            links = try values.decodeIfPresent([PublicTitleProviderChoices.Destination].self, forKey: .links)
+            libraryEvidence = try CatalogLibraryTitleEvidence.Initial(from: decoder)
+        }
     }
 
     let query: String
@@ -648,7 +661,7 @@ private struct PublicTitleSearchSection: View {
                                 PublicTitleProviderChoices(
                                 catalogID: item.sourceUrl.lastPathComponent,
                                 kind: catalog == .film ? "movie" : "series",
-                                imdbId: item.imdbId,
+                                initialEvidence: item.libraryEvidence,
                                 title: item.title,
                                 subtitle: [item.description ?? item.year, catalog.provider].compactMap { $0 }.joined(separator: " · "),
                                 artwork: item.artwork,
@@ -723,7 +736,8 @@ private struct PublicTitleProviderChoices: View {
 
     let catalogID: String
     let kind: String
-    let imdbId: String?
+    let initialEvidence: CatalogLibraryTitleEvidence.Initial
+    private var imdbId: String? { initialEvidence.imdbID }
     let title: String
     let subtitle: String
     let artwork: URL?
@@ -745,10 +759,10 @@ private struct PublicTitleProviderChoices: View {
 
     @StateObject private var libraryMatches = CatalogLibraryModel()
     private var initialLibraryIdentity: PublicCatalogIdentity? {
-        CatalogLibraryTitleEvidence.initial(kind: kind, imdbID: imdbId)
+        initialEvidence.libraryIdentity(kind: kind)
     }
     private var selectedIdentity: PublicCatalogIdentity? {
-        if let result { return result.libraryEvidence.libraryIdentity(kind: kind, initialImdbID: imdbId) }
+        if let result { return result.libraryEvidence.libraryIdentity(kind: kind, initial: initialEvidence) }
         return initialLibraryIdentity
     }
 
@@ -819,7 +833,7 @@ private struct PublicTitleProviderChoices: View {
             do {
                 let response: Result = try await RustBridge.call("publicTitleSources", fields: fields)
                 try Task.checkCancellation()
-                let nextIdentity = response.libraryEvidence.libraryIdentity(kind: kind, initialImdbID: imdbId)
+                let nextIdentity = response.libraryEvidence.libraryIdentity(kind: kind, initial: initialEvidence)
                 if selectedIdentity != nextIdentity { libraryMatches.cancel() }
                 loadedResult = response
                 resultKey = selectionKey
@@ -970,7 +984,7 @@ struct CatalogOfferPanel: View {
 
     let reference: CatalogOfferReference
     @EnvironmentObject private var store: LibraryStore
-    @State private var country = ""
+    @AppStorage("publicCatalogCountry") private var country = PublicCatalogRegion.initial
     @State private var registry: [PublicCatalogCountries.Country] = []
     @State private var registrySources: [PublicCatalogSource] = []
     @State private var response: PublicCatalogOffers?
@@ -1007,7 +1021,7 @@ struct CatalogOfferPanel: View {
     }
     private var countries: [String] {
         let markets = responseFor == lookupRequest ? (response?.offers.map(\.market) ?? []) : []
-        return PublicCatalogCountryScan.regions(activeRegistry.map(\.code) + markets + [country])
+        return PublicCatalogRegion.choices(reported: activeRegistry.map(\.code) + markets, selected: country)
             .sorted { name($0) < name($1) }
     }
 
@@ -1087,38 +1101,34 @@ struct CatalogOfferPanel: View {
         guard requested.context.available else { return }
         let transport = CatalogHostedTransport(store: store, context: requested.context)
         do {
-            if registryFor != requested.registry || registry.isEmpty || requested.retry > 0 {
-                do {
-                    let result = try await transport.countries(requested.reference)
-                    guard requestGate.allows(token, current: lookupRequest,
-                                             cancelled: Task.isCancelled) else { throw CancellationError() }
-                    var seen = Set<String>()
-                    registry = result.countries.compactMap { entry in
-                        guard let code = PublicCatalogCountryScan.regions([entry.code]).first,
-                              seen.insert(code).inserted else { return nil }
-                        return .init(code: code, name: entry.name)
-                    }
-                    registrySources = result.sources
-                    registryFor = requested.registry
-                } catch is CancellationError { throw CancellationError() }
-                catch {
-                    guard requestGate.allows(token, current: lookupRequest,
-                                             cancelled: Task.isCancelled) else { throw CancellationError() }
-                    registry = []; registrySources = []; registryFor = requested.registry
-                    message = "The source country list is unavailable."
-                }
-            }
-            guard requestGate.allows(token, current: lookupRequest,
-                                     cancelled: Task.isCancelled) else { throw CancellationError() }
-            observations = registrySources.map { Observation(country: nil, value: $0) }
-            if !requested.country.isEmpty || requested.reference.music {
-                let region = requested.country.isEmpty ? nil : requested.country
-                let result = try await transport.offers(requested.reference, country: region)
+            let cachedRegistry = registryFor == requested.registry && !registry.isEmpty && requested.retry == 0
+                ? PublicCatalogCountries(countries: registry, sources: registrySources) : nil
+            let first = try await PublicCatalogAcquisition.first(country: requested.country,
+                music: requested.reference.music,
+                offers: { region in try await transport.offers(requested.reference, country: region) },
+                countries: {
+                    if let cachedRegistry { return cachedRegistry }
+                    return try await transport.countries(requested.reference)
+                })
+            switch first {
+            case .offers(let region, let result):
                 try merge(result, for: requested, country: region, token: token)
                 if requested.reference.music && region == nil {
                     message = "MusicBrainz links do not include regional availability. Select a country to check exact store listings."
                 }
                 return
+            case .countries(let result):
+                guard requestGate.allows(token, current: lookupRequest,
+                                         cancelled: Task.isCancelled) else { throw CancellationError() }
+                var seen = Set<String>()
+                registry = result.countries.compactMap { entry in
+                    guard let code = PublicCatalogCountryScan.regions([entry.code]).first,
+                          seen.insert(code).inserted else { return nil }
+                    return .init(code: code, name: entry.name)
+                }
+                registrySources = result.sources
+                registryFor = requested.registry
+                observations = result.sources.map { Observation(country: nil, value: $0) }
             }
             let regions = PublicCatalogCountryScan.regions(registry.map(\.code))
             total = regions.count
@@ -1480,7 +1490,33 @@ enum PublicCatalogRegion {
     // A device locale is not evidence of the viewer's requested market.
     static let initial = ""
     static func name(_ code: String) -> String { Locale.current.localizedString(forRegionCode: code) ?? code }
+    static func choices(reported: [String], selected: String) -> [String] {
+        PublicCatalogCountryScan.regions(codes + reported + [selected])
+    }
 }
+
+/// A selected country does not depend on the source's country registry. Only
+/// all-reported video regions need that registry before bounded acquisition.
+enum PublicCatalogAcquisition: Sendable {
+    case offers(country: String?, value: PublicCatalogOffers)
+    case countries(PublicCatalogCountries)
+
+    @MainActor static func first(country: String, music: Bool,
+                                 offers: @MainActor (String?) async throws -> PublicCatalogOffers,
+                                 countries: @MainActor () async throws -> PublicCatalogCountries) async throws -> Self {
+        try Task.checkCancellation()
+        if !country.isEmpty || music {
+            let region = country.isEmpty ? nil : country
+            let value = try await offers(region)
+            try Task.checkCancellation()
+            return .offers(country: region, value: value)
+        }
+        let value = try await countries()
+        try Task.checkCancellation()
+        return .countries(value)
+    }
+}
+
 /// A late canceled task cannot claim state, and an older generation cannot finish a newer one.
 struct PublicCatalogRequestGate<Key: Hashable & Sendable>: Sendable {
     struct Token: Hashable, Sendable {
@@ -1673,16 +1709,20 @@ struct PublicCatalogAccessSection: View {
         completed = 0; total = 0; loading = true
         defer { if requestGate.finish(token) { loading = false } }
         do {
-            if !selected.isEmpty || requestedIdentity.music {
-                let region = selected.isEmpty ? nil : selected
-                let result = try await PublicCatalogAPI.offers(requestedIdentity, country: region)
+            let first = try await PublicCatalogAcquisition.first(country: selected, music: requestedIdentity.music,
+                offers: { region in try await PublicCatalogAPI.offers(requestedIdentity, country: region) },
+                countries: { try await PublicCatalogAPI.countries(requestedIdentity) })
+            let registry: PublicCatalogCountries
+            switch first {
+            case .offers(let region, let result):
                 try merge(result, identity: requestedIdentity, country: region, token: token)
-                if requestedIdentity.music && selected.isEmpty {
+                if requestedIdentity.music && region == nil {
                     message = "MusicBrainz links do not include regional availability. Select a country to check exact store listings."
                 }
                 return
+            case .countries(let result):
+                registry = result
             }
-            let registry = try await PublicCatalogAPI.countries(requestedIdentity)
             guard requestGate.allows(token, current: requestKey,
                                      cancelled: Task.isCancelled) else { throw CancellationError() }
             observations.append(contentsOf: registry.sources.map { Observation(country: nil, value: $0) })
