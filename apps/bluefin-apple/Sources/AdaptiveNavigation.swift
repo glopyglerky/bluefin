@@ -464,7 +464,10 @@ struct TVWelcomeView: View {
             Text("Use at least 15 characters. Your server administrator can grant access to libraries.")
                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
-        Button { Task { await signIn() } } label: {
+        Button {
+            let context = store.accountContext
+            Task { await signIn(context: context) }
+        } label: {
             AccountActionLabel(title: working ? "Connecting…" : creating ? "Create account" : "Sign in", primary: true)
         }
         .accountButtonStyle(primary: true).focused($focus, equals: .signIn)
@@ -520,7 +523,8 @@ struct TVWelcomeView: View {
         } catch { if requested == address { problem = error.localizedDescription } }
     }
 
-    private func signIn() async {
+    private func signIn(context: UUID) async {
+        guard !Task.isCancelled, !store.signingOut, context == store.accountContext else { return }
         guard !working, connectedServer != nil, let mode else { return }
         let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let permittedHTTP = localHTTP && allowHTTP
@@ -534,11 +538,13 @@ struct TVWelcomeView: View {
             if mode == .create {
                 let http = AccountHTTP(server: address, device: store.deviceId, allowHttp: permittedHTTP)
                 try await http.write("Bluefin/Accounts/Create", body: ["username": user, "password": password])
+                try Task.checkCancellation()
+                guard !store.signingOut, context == store.accountContext else { throw CancellationError() }
                 // If login fails after creation, retry sign-in without repeating the write.
                 self.mode = .signIn
             }
-            try await store.signIn(server: address, username: user, password: password, allowHttp: permittedHTTP)
-        } catch {
+            try await store.signIn(server: address, username: user, password: password, allowHttp: permittedHTTP, context: context)
+        } catch is CancellationError {} catch {
             let message = error.localizedDescription
             if self.mode == .create { checkAccountOptions() }
             problem = message
@@ -770,6 +776,8 @@ struct PasskeySignInView: View {
     }
 
     private func signIn() async {
+        let context = store.accountContext
+        guard !Task.isCancelled, !store.signingOut else { return }
         request = nil; qr = nil; problem = nil
         let http = AccountHTTP(server: server, device: store.deviceId, allowHttp: false)
         var proof: Challenge.Proof?
@@ -805,7 +813,7 @@ struct PasskeySignInView: View {
                     throw BluefinError.message("The server returned an incomplete sign-in.")
                 }
                 try await store.acceptLogin(LoginResult(User: user, AccessToken: token, ServerId: response.ServerId),
-                                            server: server, allowHttp: false)
+                                            server: server, allowHttp: false, context: context)
                 finished = true
                 dismiss()
                 return

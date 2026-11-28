@@ -32,6 +32,8 @@
 		0CFBCA002113355E61E548B1 /* HomePersonalizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3146AF95498C0DDDF766B8FC /* HomePersonalizationTests.swift */; };
 		0D036DE21AD8ACF6F3052240 /* MusicPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5534EB0309DF3248B8DD64A6 /* MusicPlayer.swift */; };
 		0D1768BA01A3BE5B2913C054 /* SportsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92A57ECD46DFF66059C2CC2 /* SportsStoreTests.swift */; };
+		33F0DE87F8044F0ADD2A0B64 /* OfflineLibraryTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD7F773C3FFB4AE9FD4DCB4F /* OfflineLibraryTransportTests.swift */; };
+		24F25B24335622A99E98BEBF /* SessionRetirementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA5537D023782C7AEA00FCDB /* SessionRetirementTests.swift */; };
 		0DF3C0601DEE72C12B361DD7 /* LiveGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF2309B1CA75DF4B84355FB /* LiveGuide.swift */; };
 		0E4A6B58F65C68838B6EC22E /* ProviderHandoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D64C602C6429167CD4DF0ACF /* ProviderHandoffTests.swift */; };
 		10AC92F96554A7463AC9768C /* PagedMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A0761B9530242844AD8AB6 /* PagedMedia.swift */; };
@@ -330,6 +332,8 @@
 		C5C8F63F9166746987128869 /* MusicDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = C161B9D616DEA7BA78CA3269 /* MusicDesign.swift */; };
 		C6231739C6CA06F75BCD50C9 /* HomeAssistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 056DC1B10B8679BB4BFF9872 /* HomeAssistant.swift */; };
 		C6C5113C0D4CEEE467771A49 /* SportsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92A57ECD46DFF66059C2CC2 /* SportsStoreTests.swift */; };
+		707C69B2AF45FCA8182FEBD1 /* OfflineLibraryTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD7F773C3FFB4AE9FD4DCB4F /* OfflineLibraryTransportTests.swift */; };
+		16F4C01D26A0A445B665EBF1 /* SessionRetirementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA5537D023782C7AEA00FCDB /* SessionRetirementTests.swift */; };
 		C6FA6FBC3122D174C81DF986 /* NativeKaraokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4951D96A1B8535945F7F30B /* NativeKaraokeTests.swift */; };
 		C74034FB7E23FB1DFEE49248 /* HomeAssistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 056DC1B10B8679BB4BFF9872 /* HomeAssistant.swift */; };
 		C7411E5172D40837D1AB87CF /* PlaybackLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26DED8DE60C9EF16484D7401 /* PlaybackLifecycle.swift */; };
@@ -650,6 +654,8 @@
 		E7A0761B9530242844AD8AB6 /* PagedMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PagedMedia.swift; sourceTree = "<group>"; };
 		E88CF800F2A3D9B8F0779C5B /* NativeAudioDSP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAudioDSP.swift; sourceTree = "<group>"; };
 		E92A57ECD46DFF66059C2CC2 /* SportsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SportsStoreTests.swift; sourceTree = "<group>"; };
+		DD7F773C3FFB4AE9FD4DCB4F /* OfflineLibraryTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineLibraryTransportTests.swift; sourceTree = "<group>"; };
+		BA5537D023782C7AEA00FCDB /* SessionRetirementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRetirementTests.swift; sourceTree = "<group>"; };
 		EA793EB36B1D8E01F4C255B1 /* NoticeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoticeViews.swift; sourceTree = "<group>"; };
 		EF97159CEBF61BA7FDEB0061 /* MeshNearby.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshNearby.swift; sourceTree = "<group>"; };
 		F593F80CA8D70A19A7254966 /* WatchCompanionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCompanionTests.swift; sourceTree = "<group>"; };
@@ -765,6 +771,8 @@
 				65891F5D2882F27D8036F92D /* SportsFixtures.swift */,
 				FA08FC051213BA0AAC530C4F /* SportsPresentationTests.swift */,
 				E92A57ECD46DFF66059C2CC2 /* SportsStoreTests.swift */,
+				DD7F773C3FFB4AE9FD4DCB4F /* OfflineLibraryTransportTests.swift */,
+				BA5537D023782C7AEA00FCDB /* SessionRetirementTests.swift */,
 				F5FAAF9EEEE8712CF7973FC1 /* TrailersTests.swift */,
 				AD4BCBF72AAF97F87A0DEA95 /* UnifiedSearchTests.swift */,
 				DA97551F27E6883F1F505B4B /* CatalogLibraryTests.swift */,
@@ -1654,6 +1662,8 @@
 				F7F7E0F313D2A609CBBEBE50 /* SportsFixtures.swift in Sources */,
 				396332B5DD4ED02B4C5287F4 /* SportsPresentationTests.swift in Sources */,
 				C6C5113C0D4CEEE467771A49 /* SportsStoreTests.swift in Sources */,
+				707C69B2AF45FCA8182FEBD1 /* OfflineLibraryTransportTests.swift in Sources */,
+				16F4C01D26A0A445B665EBF1 /* SessionRetirementTests.swift in Sources */,
 				86FF5C2F89EAE5C62CC23125 /* TrailersTests.swift in Sources */,
 				4C534668F133F0AC756F0B40 /* UnifiedSearchTests.swift in Sources */,
 				C700D4220426FB90A8968FAA /* CatalogLibraryTests.swift in Sources */,
@@ -1781,6 +1791,8 @@
 				58175CB1DFFE1A4D2E2359F9 /* SportsFixtures.swift in Sources */,
 				AE564236AF23AC4D4B9FD6E6 /* SportsPresentationTests.swift in Sources */,
 				0D1768BA01A3BE5B2913C054 /* SportsStoreTests.swift in Sources */,
+				33F0DE87F8044F0ADD2A0B64 /* OfflineLibraryTransportTests.swift in Sources */,
+				24F25B24335622A99E98BEBF /* SessionRetirementTests.swift in Sources */,
 				DCDE9E29569A8E8BE797D593 /* TrailersTests.swift in Sources */,
 				7F7550C29AC6A32B5CCEF21B /* UnifiedSearchTests.swift in Sources */,
 				5BE8C04DFB2A67E1FB04BDF5 /* CatalogLibraryTests.swift in Sources */,
