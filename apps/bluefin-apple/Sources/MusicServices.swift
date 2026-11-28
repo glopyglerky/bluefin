@@ -47,6 +47,21 @@ struct MusicServicesMatch: Decodable, Sendable {
 private struct MusicServicesAdditions: Decodable, Sendable { let indices: [Int] }
 private struct MusicServicesImport: Decodable, Sendable { let name: String; let tracks: [MusicServiceTrack] }
 
+/// OS authorization alone does not restore a connection the user disconnected in Bluefin.
+struct MusicTransferDestinationScope: Equatable {
+    let account: UUID
+    let contentEpoch: UUID
+
+    init?(account: UUID, contentEpoch: UUID, connected: Bool, authorized: Bool) {
+        guard connected && authorized else { return nil }
+        self.account = account; self.contentEpoch = contentEpoch
+    }
+
+    func accepts(account: UUID, contentEpoch: UUID, connected: Bool, authorized: Bool) -> Bool {
+        self.account == account && self.contentEpoch == contentEpoch && connected && authorized
+    }
+}
+
 struct MusicTransferRow: Identifiable {
     let id: Int
     let source: MusicServiceTrack
@@ -100,7 +115,9 @@ private struct MusicServicesConfigurationReply: Decodable, Sendable {
 
 /// MusicKit owns Apple credentials. Only catalog identifiers and playlist metadata cross this adapter.
 enum AppleMusicTransferAPI {
-    static func request(_ path: String, method: String = "GET", body: [String: Any]? = nil) async throws -> [String: Any] {
+    @MainActor static func request(_ path: String, method: String = "GET", body: [String: Any]? = nil,
+        access: @MainActor () throws -> Void) async throws -> [String: Any] {
+        try access()
         guard MusicAuthorization.currentStatus == .authorized else {
             throw MusicServicesFailure.message("Connect Apple Music before copying a playlist.")
         }
@@ -117,7 +134,9 @@ enum AppleMusicTransferAPI {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
+        try access()
         let reply = try await MusicDataRequest(urlRequest: request).response()
+        try access()
         guard reply.data.count <= 4 * 1024 * 1024 else {
             throw MusicServicesFailure.message("Apple Music returned too much playlist data.")
         }
@@ -128,8 +147,8 @@ enum AppleMusicTransferAPI {
         return value
     }
 
-    static func storefront() async throws -> String {
-        let reply = try await request("/v1/me/storefront")
+    @MainActor static func storefront(access: @MainActor () throws -> Void) async throws -> String {
+        let reply = try await request("/v1/me/storefront", access: access)
         guard let id = (reply["data"] as? [[String: Any]])?.first?["id"] as? String,
               id.utf8.count == 2, id.utf8.allSatisfy({ (97...122).contains($0) }) else {
             throw MusicServicesFailure.message("Apple Music could not determine your catalog region.")
@@ -144,12 +163,13 @@ enum AppleMusicTransferAPI {
         return value
     }
 
-    static func candidates(for source: MusicServiceTrack, storefront: String) async throws -> [MusicServiceTrack] {
+    @MainActor static func candidates(for source: MusicServiceTrack, storefront: String,
+        access: @MainActor () throws -> Void) async throws -> [MusicServiceTrack] {
         guard source.playable != false else { return [] }
         if let raw = source.isrc {
             let isrc = raw.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
             if isrc.utf8.count == 12 {
-                let reply = try await request(path("/v1/catalog/\(storefront)/songs", query: [URLQueryItem(name: "filter[isrc]", value: isrc)]))
+                let reply = try await request(path("/v1/catalog/\(storefront)/songs", query: [URLQueryItem(name: "filter[isrc]", value: isrc)]), access: access)
                 let rows = tracks(reply["data"])
                 if !rows.isEmpty { return rows }
             }
@@ -157,7 +177,7 @@ enum AppleMusicTransferAPI {
         let term = ([source.title] + Array(source.artists.prefix(2))).joined(separator: " ")
         let reply = try await request(path("/v1/catalog/\(storefront)/search",
             query: [URLQueryItem(name: "term", value: String(term.prefix(500))), URLQueryItem(name: "types", value: "songs"),
-                    URLQueryItem(name: "limit", value: "10")]))
+                    URLQueryItem(name: "limit", value: "10")]), access: access)
         let songs = (reply["results"] as? [String: Any])?["songs"] as? [String: Any]
         return tracks(songs?["data"])
     }
@@ -181,7 +201,7 @@ enum AppleMusicTransferAPI {
         }
     }
 
-    static func destinationTracks(_ playlistID: String) async throws -> [String] {
+    @MainActor static func destinationTracks(_ playlistID: String, access: @MainActor () throws -> Void) async throws -> [String] {
         guard validID(playlistID) else { throw MusicServicesFailure.message("This Apple Music playlist is invalid.") }
         var next: String? = "/v1/me/library/playlists/\(playlistID)/tracks?limit=100"
         let expected = "/v1/me/library/playlists/\(playlistID)/tracks"
@@ -190,7 +210,7 @@ enum AppleMusicTransferAPI {
             guard visited.insert(path).inserted, visited.count <= 101 else {
                 throw MusicServicesFailure.message("Apple Music returned a repeating playlist page.")
             }
-            let reply = try await request(path)
+            let reply = try await request(path, access: access)
             guard let rows = reply["data"] as? [[String: Any]] else {
                 throw MusicServicesFailure.message("The destination playlist could not be verified.")
             }
@@ -220,32 +240,32 @@ enum AppleMusicTransferAPI {
         return result.percentEncodedPath + (result.percentEncodedQuery.map { "?" + $0 } ?? "")
     }
 
-    static func create(name: String, marker: String) async throws -> String {
+    @MainActor static func create(name: String, marker: String, access: @MainActor () throws -> Void) async throws -> String {
         let response = try await request("/v1/me/library/playlists", method: "POST", body: [
             "attributes": ["name": String(name.prefix(300)), "description": marker]
-        ])
+        ], access: access)
         guard let id = (response["data"] as? [[String: Any]])?.first?["id"] as? String, validID(id) else {
             throw MusicServicesFailure.message("Apple Music may have created the playlist, but its identity was not returned.")
         }
         return id
     }
 
-    static func append(_ ids: [String], to playlist: String) async throws {
+    @MainActor static func append(_ ids: [String], to playlist: String, access: @MainActor () throws -> Void) async throws {
         guard validID(playlist), (1...100).contains(ids.count), ids.allSatisfy(validID) else {
             throw MusicServicesFailure.message("This playlist addition is invalid.")
         }
         _ = try await request("/v1/me/library/playlists/\(playlist)/tracks", method: "POST",
-                              body: ["data": ids.map { ["id": $0, "type": "songs"] }])
+                              body: ["data": ids.map { ["id": $0, "type": "songs"] }], access: access)
     }
 
-    static func findCreatedPlaylist(marker: String) async throws -> String? {
+    @MainActor static func findCreatedPlaylist(marker: String, access: @MainActor () throws -> Void) async throws -> String? {
         var next: String? = "/v1/me/library/playlists?limit=100"
         var visited = Set<String>(), matches: [String] = []
         while let path = next {
             guard visited.insert(path).inserted, visited.count <= 100 else {
                 throw MusicServicesFailure.message("Your library is too large to finish this verification. The transfer remains paused.")
             }
-            let response = try await request(path)
+            let response = try await request(path, access: access)
             guard let rows = response["data"] as? [[String: Any]] else { throw MusicServicesFailure.message("Apple Music could not verify this transfer.") }
             for row in rows {
                 guard let attrs = row["attributes"] as? [String: Any], let id = row["id"] as? String, validID(id) else { continue }
@@ -280,6 +300,8 @@ enum AppleMusicTransferAPI {
     private var snapshot: SpotifySourceSnapshot?
     private var existingRecordID: UUID?
     private var subscription: AnyCancellable?
+    private var appleSubscription: AnyCancellable?
+    private var destinationScope: MusicTransferDestinationScope?
     private var work: Task<Void, Never>?
     private var configurationWork: Task<Void, Never>?
     private var lastAutomaticCheck = Date.distantPast
@@ -291,10 +313,21 @@ enum AppleMusicTransferAPI {
 
     var selectedCount: Int { rows.filter { $0.included && $0.selected != nil }.count }
     var unresolvedCount: Int { rows.filter { $0.included && $0.selected == nil }.count }
-    var canApply: Bool { !busy && reviewComplete && selectedCount > 0 && unresolvedCount == 0 && !destinationName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canApply: Bool { !busy && destinationIsCurrent && reviewComplete && selectedCount > 0 && unresolvedCount == 0 && !destinationName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var isSyncPreview: Bool { existingRecordID != nil }
+    var appleConnected: Bool {
+        guard let store, store.accountContext == accountEpoch, !store.preview, !store.signingOut else { return false }
+        return store.appleMusic.connected && MusicAuthorization.currentStatus == .authorized
+    }
+    var appleConnecting: Bool { store?.appleMusic.checking == true }
+    private var destinationIsCurrent: Bool {
+        guard let store, let destinationScope else { return false }
+        return destinationScope.accepts(account: store.accountContext, contentEpoch: store.appleMusic.contentEpoch,
+            connected: store.appleMusic.connected, authorized: MusicAuthorization.currentStatus == .authorized)
+    }
 
     func bind(to store: LibraryStore) {
+        if !store.preview && !store.signingOut { store.appleMusic.bind(to: store) }
         let next = !store.preview && !store.signingOut ? (store.session.map(OfflineLibrary.identity) ?? "device") : nil
         guard next != namespace || accountEpoch != store.accountContext else { return }
         retire()
@@ -307,6 +340,17 @@ enum AppleMusicTransferAPI {
         }
         spotify.bind(namespace: next)
         guard let next else { return }
+        appleSubscription = store.appleMusic.objectWillChange.sink { [weak self, weak store] _ in
+            Task { @MainActor in
+                guard let self, let store, self.accountEpoch == store.accountContext else { return }
+                self.objectWillChange.send()
+                if self.destinationScope != nil && !self.destinationIsCurrent {
+                    let interrupted = self.busy || self.previewName != nil
+                    self.cancelWork()
+                    if interrupted { self.problem = "The Apple Music connection changed. Reconnect and review this transfer again. Unverified writes remain paused." }
+                }
+            }
+        }
         do { records = try MusicServicesVault.load([MusicTransferRecord].self, namespace: next, item: "transfers") ?? [] }
         catch { problem = "Saved transfer history could not be read. No automatic sync will run." }
         if spotify.configuration == nil, let session = store.session {
@@ -327,6 +371,7 @@ enum AppleMusicTransferAPI {
     func retire() {
         generation = UUID(); work?.cancel(); work = nil; configurationWork?.cancel(); configurationWork = nil
         spotify.retire()
+        appleSubscription?.cancel(); appleSubscription = nil; destinationScope = nil
         namespace = nil; accountEpoch = nil; store = nil; records = []; rows = []; snapshot = nil; existingRecordID = nil
         busy = false; reviewComplete = false; progress = ""; problem = nil; completion = nil; previewName = nil; destinationName = ""; keepAdditions = false
         lastAutomaticCheck = .distantPast; automaticChecks = [:]
@@ -346,7 +391,8 @@ enum AppleMusicTransferAPI {
     private func check(_ epoch: UUID) throws {
         try Task.checkCancellation()
         guard generation == epoch, namespace != nil, let store,
-              store.accountContext == accountEpoch, !store.preview, !store.signingOut else { throw CancellationError() }
+              store.accountContext == accountEpoch, !store.preview, !store.signingOut,
+              destinationIsCurrent else { throw CancellationError() }
     }
     private func persist() throws {
         guard let namespace, let store, store.accountContext == accountEpoch,
@@ -358,18 +404,16 @@ enum AppleMusicTransferAPI {
         work?.cancel(); work = nil
         generation = UUID()
         busy = false; reviewComplete = false; progress = ""
-        rows = []; snapshot = nil; existingRecordID = nil; previewName = nil
+        rows = []; snapshot = nil; existingRecordID = nil; previewName = nil; destinationScope = nil
         // Pending effect records stay held. Cancellation is never treated as a remote rollback.
     }
 
     func connectApple() {
-        guard !busy else { return }
-        start { epoch in
-            let status = await MusicAuthorization.request()
-            try self.check(epoch)
-            guard status == .authorized else { throw MusicServicesFailure.message("Apple Music access was not approved. Allow Bluefin in system settings, then try again.") }
-            self.completion = "Apple Music access is ready. Choose a playlist to review."
-        }
+        guard !busy, namespace != nil, let store, store.accountContext == accountEpoch,
+              !store.preview, !store.signingOut else { return }
+        problem = nil; completion = nil
+        store.appleMusic.bind(to: store)
+        store.appleMusic.connect()
     }
 
     func prepare(_ source: SpotifyPlaylistReference, recordID: UUID? = nil, automatically: Bool = false) {
@@ -408,7 +452,8 @@ enum AppleMusicTransferAPI {
     }
 
     private func review(_ source: SpotifySourceSnapshot, provider: String, existing: MusicTransferRecord?, epoch: UUID) async throws {
-        guard MusicAuthorization.currentStatus == .authorized else {
+        try check(epoch)
+        guard appleConnected else {
             throw MusicServicesFailure.message("Connect Apple Music, then choose this playlist again.")
         }
         let subscription = try await MusicSubscription.current
@@ -416,7 +461,7 @@ enum AppleMusicTransferAPI {
         guard subscription.hasCloudLibraryEnabled else {
             throw MusicServicesFailure.message("Turn on Sync Library for your Apple Music account in the Music app's settings before copying playlists.")
         }
-        let country = try await AppleMusicTransferAPI.storefront()
+        let country = try await AppleMusicTransferAPI.storefront(access: { try self.check(epoch) })
         try check(epoch)
         let prior = existing?.previousIDs ?? []
         guard prior.count <= 10_000 else { throw MusicServicesFailure.message("This sync has reached its retained history limit. Keep this playlist and start a new destination.") }
@@ -450,7 +495,7 @@ enum AppleMusicTransferAPI {
             let candidates: [MusicServiceTrack]
             if let previous = cache[key] { candidates = previous }
             else {
-                candidates = try await AppleMusicTransferAPI.candidates(for: sourceTrack, storefront: country)
+                candidates = try await AppleMusicTransferAPI.candidates(for: sourceTrack, storefront: country, access: { try self.check(epoch) })
                 try check(epoch); cache[key] = candidates
             }
             let match: MusicServicesMatch = try await RustBridge.call("musicServicesMatch",
@@ -477,7 +522,7 @@ enum AppleMusicTransferAPI {
     }
     func applyReviewed() {
         guard canApply else { return }
-        start { epoch in try await self.apply(epoch: epoch) }
+        start(preservingDestination: true) { epoch in try await self.apply(epoch: epoch) }
     }
 
     private func apply(epoch: UUID) async throws {
@@ -519,7 +564,7 @@ enum AppleMusicTransferAPI {
             try persist()
             let name = records[index].destinationName, marker = records[index].marker
             do {
-                let id = try await AppleMusicTransferAPI.create(name: name, marker: marker)
+                let id = try await AppleMusicTransferAPI.create(name: name, marker: marker, access: { try self.check(epoch) })
                 try check(epoch)
                 guard self.namespace == namespace, let current = records.firstIndex(where: { $0.id == identifier }) else { throw CancellationError() }
                 index = current
@@ -538,7 +583,7 @@ enum AppleMusicTransferAPI {
             index = current
             let batch = Array(selected[start..<min(selected.count, start + 100)])
             let ids = batch.compactMap(\.selectedID)
-            let before = try await AppleMusicTransferAPI.destinationTracks(destination)
+            let before = try await AppleMusicTransferAPI.destinationTracks(destination, access: { try self.check(epoch) })
             try check(epoch)
             var nextWater = records[index].highWater
             for row in batch { nextWater[row.source.id] = max(nextWater[row.source.id] ?? 0, row.occurrence) }
@@ -546,7 +591,7 @@ enum AppleMusicTransferAPI {
             records[index].pending = MusicTransferPending(kind: .append, before: before, intended: ids, highWaterAfter: nextWater, createdAt: Date())
             try persist()
             do {
-                try await AppleMusicTransferAPI.append(ids, to: destination)
+                try await AppleMusicTransferAPI.append(ids, to: destination, access: { try self.check(epoch) })
                 try check(epoch)
                 records[index].highWater = nextWater; records[index].pending = nil
                 records[index].sourceRevision = source.revision; records[index].lastCompletedAt = Date()
@@ -574,7 +619,7 @@ enum AppleMusicTransferAPI {
             self.progress = "Checking Apple Music"
             switch pending.kind {
             case .create:
-                let destination = try await AppleMusicTransferAPI.findCreatedPlaylist(marker: self.records[index].marker)
+                let destination = try await AppleMusicTransferAPI.findCreatedPlaylist(marker: self.records[index].marker, access: { try self.check(epoch) })
                 try self.check(epoch)
                 guard let destination else {
                     throw MusicServicesFailure.message("Apple Music has not returned a matching playlist. This transfer remains paused to avoid a duplicate.")
@@ -582,7 +627,7 @@ enum AppleMusicTransferAPI {
                 self.records[index].destinationID = destination
             case .append:
                 guard let destination = self.records[index].destinationID else { throw MusicServicesFailure.message("The destination playlist is unknown.") }
-                let actual = try await AppleMusicTransferAPI.destinationTracks(destination)
+                let actual = try await AppleMusicTransferAPI.destinationTracks(destination, access: { try self.check(epoch) })
                 try self.check(epoch)
                 guard Self.confirmsAppend(before: pending.before, intended: pending.intended, actual: actual) else {
                     throw MusicServicesFailure.message("The playlist does not exactly confirm this addition. Check it in Apple Music. Bluefin will not repeat the uncertain write.")
@@ -612,7 +657,7 @@ enum AppleMusicTransferAPI {
     }
 
     func foregroundRefresh() {
-        guard !busy, previewName == nil, spotify.connected,
+        guard !busy, previewName == nil, spotify.connected, appleConnected,
               Date().timeIntervalSince(lastAutomaticCheck) >= 60,
               let record = records.first(where: {
                   $0.keepAdditions && $0.pending == nil && $0.spotifyAccountID == spotify.accountID &&
@@ -631,14 +676,29 @@ enum AppleMusicTransferAPI {
         do { try persist() } catch { records = previous; problem = error.localizedDescription }
     }
 
-    private func start(_ operation: @escaping (UUID) async throws -> Void) {
-        guard !busy, namespace != nil else { return }
+    private func start(preservingDestination: Bool = false, _ operation: @escaping (UUID) async throws -> Void) {
+        guard !busy, namespace != nil, let store, store.accountContext == accountEpoch,
+              !store.preview, !store.signingOut else { return }
+        if preservingDestination {
+            guard destinationIsCurrent else {
+                cancelWork(); problem = "Reconnect Apple Music and review the playlist again."
+                return
+            }
+        } else {
+            guard let scope = MusicTransferDestinationScope(account: store.accountContext,
+                contentEpoch: store.appleMusic.contentEpoch, connected: store.appleMusic.connected,
+                authorized: MusicAuthorization.currentStatus == .authorized) else {
+                problem = "Connect Apple Music before preparing or verifying a playlist transfer."
+                return
+            }
+            destinationScope = scope
+        }
         let epoch = generation
         busy = true; problem = nil; completion = nil
         work = Task { [weak self] in
             guard let self else { return }
             defer { if self.generation == epoch { self.busy = false; self.progress = ""; self.work = nil } }
-            do { try await operation(epoch) }
+            do { try self.check(epoch); try await operation(epoch) }
             catch is CancellationError {}
             catch { if self.generation == epoch { self.problem = error.localizedDescription } }
         }

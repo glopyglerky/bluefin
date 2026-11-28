@@ -20,7 +20,7 @@ struct MusicServicesView: View {
         List {
             Section("Your music") {
                 NavigationLink(destination: AppleMusicView()) {
-                    MusicServiceLabel(title: "Apple Music", subtitle: MusicAuthorization.currentStatus == .authorized ? "Library and playback" : "Connect your library", symbol: "music.note")
+                    MusicServiceLabel(title: "Apple Music", subtitle: model.appleConnected ? "Library and playback" : "Connect your library", symbol: "music.note")
                 }
                 if model.spotify.connected || model.spotify.authorizationURL != nil {
                     NavigationLink(destination: SpotifyServiceView(model: model)) {
@@ -274,8 +274,9 @@ private struct SpotifyServiceView: View {
             }
             if model.spotify.connected {
                 Section("Copy a playlist") {
-                    if MusicAuthorization.currentStatus != .authorized {
-                        Button("Connect Apple Music") { model.connectApple() }.disabled(model.busy)
+                    if !model.appleConnected {
+                        Button(model.appleConnecting ? "Connecting Apple Music…" : "Connect Apple Music") { model.connectApple() }
+                            .disabled(model.busy || model.appleConnecting)
                         Text("Connect the destination before reviewing songs.").font(.footnote).foregroundStyle(.secondary)
                     }
                     Button { model.prepare(.likedSongs) } label: { Label("Liked Songs", systemImage: "heart") }

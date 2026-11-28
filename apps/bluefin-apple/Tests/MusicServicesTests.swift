@@ -154,4 +154,16 @@ final class MusicServicesTests: XCTestCase {
         XCTAssertEqual(tracks[0].explicit, true)
 
     }
+    func testTransferDestinationRequiresCurrentLocalConsentAndAccountEpoch() throws {
+        let account = UUID(), epoch = UUID()
+        XCTAssertNil(MusicTransferDestinationScope(account: account, contentEpoch: epoch, connected: false, authorized: true))
+        XCTAssertNil(MusicTransferDestinationScope(account: account, contentEpoch: epoch, connected: true, authorized: false))
+        let scope = try XCTUnwrap(MusicTransferDestinationScope(account: account, contentEpoch: epoch, connected: true, authorized: true))
+        XCTAssertTrue(scope.accepts(account: account, contentEpoch: epoch, connected: true, authorized: true))
+        XCTAssertFalse(scope.accepts(account: account, contentEpoch: epoch, connected: false, authorized: true))
+        XCTAssertFalse(scope.accepts(account: account, contentEpoch: UUID(), connected: true, authorized: true))
+        XCTAssertFalse(scope.accepts(account: UUID(), contentEpoch: epoch, connected: true, authorized: true))
+        XCTAssertFalse(scope.accepts(account: account, contentEpoch: epoch, connected: true, authorized: false))
+    }
+
 }
