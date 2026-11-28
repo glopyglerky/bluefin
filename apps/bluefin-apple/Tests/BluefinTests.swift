@@ -57,6 +57,41 @@ final class BluefinTests: XCTestCase {
 }
 
 
+final class MeshReconnectTargetTests: XCTestCase {
+    private let userId = "423f3461-3b7b-46ae-83d6-034c11a78c13"
+
+    func testOnlyTheSameHTTPSOriginAndAccountCanReplaceTheSession() throws {
+        let session = AccountSession(server: "https://Example.com/", token: "", userId: userId,
+            username: "Fixture", deviceId: "fixture", allowHttp: false)
+        let target = try XCTUnwrap(MeshReconnectTarget(session: session))
+        XCTAssertTrue(target.matches(origin: "https://example.com:443", userId: "423F34613B7B46AE83D6034C11A78C13"))
+        XCTAssertFalse(target.matches(origin: "https://example.org", userId: userId))
+        XCTAssertFalse(target.matches(origin: "https://example.com:8443", userId: userId))
+        XCTAssertFalse(target.matches(origin: "https://example.com@other.example", userId: userId))
+        XCTAssertFalse(target.matches(origin: "https://example.com/other", userId: userId))
+        XCTAssertFalse(target.matches(origin: "https://example.com", userId: "dfdf0edd-a104-42af-9bea-25c61cbd043f"))
+    }
+
+    func testHTTPAndAlreadyPairedSessionsAreIneligible() {
+        var session = AccountSession(server: "http://example.com", token: "", userId: userId,
+            username: "Fixture", deviceId: "fixture", allowHttp: true)
+        XCTAssertNil(MeshReconnectTarget(session: session))
+        session.server = "https://example.com"
+        session.meshSessionId = "existing-mesh-session"
+        XCTAssertNil(MeshReconnectTarget(session: session))
+    }
+
+    func testTheBridgeCanKeepExistingLocalAccountSpelling() {
+        var session = AccountSession(server: "https://example.com:443/", token: "", userId: userId,
+            username: "Fixture", deviceId: "fixture", allowHttp: false)
+        let mesh = MeshSavedSession(serverAddress: .null, sessionId: "fixture-session", deviceSeed: "",
+            apiOrigin: "https://example.com", deviceId: "fixture", userId: "423F34613B7B46AE83D6034C11A78C13")
+        XCTAssertTrue(MeshReconnectTarget.sameAccount(session, as: mesh))
+        session.server = "https://example.com/other-library"
+        XCTAssertFalse(MeshReconnectTarget.sameAccount(session, as: mesh))
+    }
+}
+
 /// These fixtures hold the same task used by the real decoder/FFI. They exercise
 /// presentation ownership without opening a browser or changing saved accounts.
 @MainActor final class MeshPairingPresentationTests: XCTestCase {

@@ -100,6 +100,52 @@ struct MeshSavedSession: Codable, Sendable {
          "deviceSeed": deviceSeed, "apiOrigin": apiOrigin]
     }
 }
+struct MeshReconnectTarget: Codable, Equatable {
+    private let origin: String
+    private let accountID: String
+
+    init?(session: AccountSession) {
+        guard session.meshSessionId == nil else { return nil }
+        self.init(origin: session.server, userId: session.userId)
+    }
+
+    private init?(origin: String, userId: String) {
+        guard let normalizedOrigin = Self.httpsOrigin(origin),
+              let accountID = Self.normalizedAccountID(userId) else { return nil }
+        self.origin = normalizedOrigin
+        self.accountID = accountID
+    }
+
+    static func sameAccount(_ session: AccountSession, as connection: MeshSavedSession) -> Bool {
+        if session.server == connection.apiOrigin && session.userId == connection.userId { return true }
+        return Self(origin: session.server, userId: session.userId)?
+            .matches(origin: connection.apiOrigin, userId: connection.userId) == true
+    }
+
+    func matches(origin: String, userId: String) -> Bool {
+        matches(origin: origin) && Self.normalizedAccountID(userId) == accountID
+    }
+
+    func matches(origin: String) -> Bool { Self.httpsOrigin(origin) == self.origin }
+
+    private static func httpsOrigin(_ value: String) -> String? {
+        guard let components = URLComponents(string: value),
+              components.scheme?.lowercased() == "https",
+              let host = components.host?.lowercased(), !host.isEmpty,
+              components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil,
+              components.path.isEmpty || components.path == "/" else { return nil }
+        return "https://\(host):\(components.port ?? 443)"
+    }
+
+    private static func normalizedAccountID(_ value: String) -> String? {
+        let hex = value.replacingOccurrences(of: "-", with: "").lowercased()
+        guard hex.utf8.count == 32,
+              hex.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return hex
+    }
+}
+
 struct MeshPending: Codable {
     let identity: MeshIdentity
     var code: String?
@@ -109,6 +155,7 @@ struct MeshPending: Codable {
     var signupHandle: String?
     var completion: MeshCompletion?
     var discardRequested: Bool?
+    var reconnectTarget: MeshReconnectTarget?
 }
 enum MeshPendingVault {
     private static var query: [String: Any] {

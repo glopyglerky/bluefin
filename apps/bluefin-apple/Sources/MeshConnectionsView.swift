@@ -16,6 +16,12 @@ private struct MeshInviteState: Decodable, Sendable {
     let state: String
     let expiresAtUnixMs: UInt64
 }
+private struct SameDevicePairing: Identifiable {
+    let id = UUID()
+    let target: MeshReconnectTarget
+    let context: UUID
+    let code: String?
+}
 
 struct MeshConnectionsView: View {
     @EnvironmentObject private var store: LibraryStore
@@ -26,12 +32,19 @@ struct MeshConnectionsView: View {
     @State private var problem: String?
     @State private var sharing = false
     @State private var forgetConfirmation = false
+    @State private var sameDevicePairing: SameDevicePairing?
     private var identity: String { TrailersAccount.identity(store.session) }
 
     var body: some View {
         Form {
             Section("This device") {
                 Text(store.session?.meshSessionId == nil ? "Signed in through the server address" : "Connected through the encrypted Bluefin mesh")
+                if let session = store.session, let target = MeshReconnectTarget(session: session) {
+                    Button("Connect this device through Iroh") { Task { await connectThisDevice(target) } }
+                        .disabled(busy || store.signingOut)
+                    Text("Approve your passkey once to use this library away from home.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Text("Your device's private connection key stays in this device's protected storage.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -74,6 +87,10 @@ struct MeshConnectionsView: View {
         .task(id: invitation?.handle) { await observe() }
         .onChange(of: identity) { _ in invitation = nil; image = nil; problem = nil }
         .onDisappear { invitation = nil; image = nil }
+        .sheet(item: $sameDevicePairing) { pairing in
+            MeshPairingView(initialCode: pairing.code, reconnectTarget: pairing.target,
+                reconnectContext: pairing.context)
+        }
         .confirmationDialog("Erase pending sign-out keys?", isPresented: $forgetConfirmation, titleVisibility: .visible) {
             Button("Erase local keys", role: .destructive) {
                 do { try revocations.forget() } catch { problem = error.localizedDescription }
@@ -86,6 +103,31 @@ struct MeshConnectionsView: View {
             if let image { MeshInviteShare(image: image) }
         }
         #endif
+    }
+
+    @MainActor private func connectThisDevice(_ target: MeshReconnectTarget) async {
+        guard !busy, !store.signingOut, let session = store.session,
+              MeshReconnectTarget(session: session) == target else { return }
+        let context = store.accountContext
+        busy = true; problem = nil
+        defer { busy = false }
+        do {
+            let code: String?
+            if try MeshPendingVault.load() != nil {
+                code = nil
+            } else {
+                let issued: MeshIssuedInvite = try await RustBridge.call("meshAccountInvite", session: session)
+                guard issued.singleUse, issued.intent == "login" else {
+                    throw BluefinError.message("The server returned an invalid invitation.")
+                }
+                code = issued.code
+            }
+            try Task.checkCancellation()
+            guard context == store.accountContext, !store.signingOut else { return }
+            sameDevicePairing = SameDevicePairing(target: target, context: context, code: code)
+        } catch is CancellationError {} catch {
+            if context == store.accountContext { problem = error.localizedDescription }
+        }
     }
 
     @MainActor private func create() async {
