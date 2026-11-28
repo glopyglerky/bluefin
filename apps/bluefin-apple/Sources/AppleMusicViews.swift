@@ -674,29 +674,45 @@ private struct AppleMusicMiniPlayer: View {
     @ObservedObject var model: AppleMusicConnection
     @ObservedObject var queue: ApplicationMusicPlayer.Queue
     @ObservedObject var state: MusicKit.MusicPlayer.State
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        HStack(spacing: 16) {
-            Button { model.expanded = true } label: {
-                HStack(spacing: 12) {
-                    AppleMusicArtwork(artwork: queue.currentEntry?.artwork, size: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(queue.currentEntry?.title ?? "Apple Music").font(.headline).lineLimit(1)
-                        Text("Apple Music" + (queue.currentEntry?.subtitle.map { " · " + $0 } ?? ""))
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer()
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Open Apple Music Now Playing")
-            Button { model.togglePlayback() } label: {
-                Image(systemName: state.playbackStatus == .playing ? "pause.fill" : "play.fill")
-                    .frame(minWidth: 44, minHeight: 44)
-            }.accessibilityLabel(state.playbackStatus == .playing ? "Pause" : "Play")
-                .disabled(model.changingPlayback)
-            Button { model.skip(forward: true) } label: { Image(systemName: "forward.fill").frame(minWidth: 44, minHeight: 44) }
-                .accessibilityLabel("Next Apple Music song").disabled(model.changingPlayback)
-            Button { model.stopPlayback() } label: { Image(systemName: "stop.fill").frame(minWidth: 44, minHeight: 44) }
-                .accessibilityLabel("Stop Apple Music")
-        }.padding(.horizontal, 20).padding(.vertical, 10).background(.regularMaterial)
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    selection
+                    HStack(spacing: 8) { Spacer(); controls }
+                }
+            } else {
+                HStack(spacing: 8) { selection; controls }
+            }
+        }.padding(.horizontal, 12).padding(.vertical, 8).background(.regularMaterial)
+    }
+
+    private var selection: some View {
+        Button { model.expanded = true } label: {
+            HStack(spacing: 8) {
+                AppleMusicArtwork(artwork: queue.currentEntry?.artwork, size: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(queue.currentEntry?.title ?? "Apple Music")
+                        .font(.headline).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    Text("Apple Music" + (queue.currentEntry?.subtitle.map { " · " + $0 } ?? ""))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel("Open Apple Music Now Playing")
+    }
+
+    @ViewBuilder private var controls: some View {
+        Button { model.togglePlayback() } label: {
+            Image(systemName: state.playbackStatus == .playing ? "pause.fill" : "play.fill")
+                .font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44)
+        }.accessibilityLabel(state.playbackStatus == .playing ? "Pause" : "Play")
+            .disabled(model.changingPlayback)
+        Button { model.skip(forward: true) } label: {
+            Image(systemName: "forward.fill").font(.system(size: 20, weight: .semibold))
+                .frame(width: 44, height: 44)
+        }.accessibilityLabel("Next Apple Music song").disabled(model.changingPlayback)
     }
 }
 
@@ -713,6 +729,7 @@ private struct AppleMusicPlayerContent: View {
     @ObservedObject var queue: ApplicationMusicPlayer.Queue
     @ObservedObject var state: MusicKit.MusicPlayer.State
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var visibleQueueEntries = 100
 
     private var currentSong: MusicKit.Song? {
@@ -720,16 +737,17 @@ private struct AppleMusicPlayerContent: View {
         return nil
     }
     var body: some View {
+        GeometryReader { geometry in
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack {
                     Button("Close") { dismiss() }
                     Spacer()
-                    Text("Apple Music").font(.headline)
+                    if !typeSize.isAccessibilitySize { Text("Apple Music").font(.headline) }
                     Spacer()
                     Button("Stop") { model.stopPlayback(); dismiss() }
                 }
-                HStack { Spacer(); AppleMusicArtwork(artwork: queue.currentEntry?.artwork, size: 280); Spacer() }
+                HStack { Spacer(); AppleMusicArtwork(artwork: queue.currentEntry?.artwork, size: min(280, max(1, geometry.size.width - 32))); Spacer() }
                 Text(queue.currentEntry?.title ?? "Apple Music").font(.title.bold())
                 if let subtitle = queue.currentEntry?.subtitle { Text(subtitle).font(.title3).foregroundStyle(.secondary) }
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -750,27 +768,24 @@ private struct AppleMusicPlayerContent: View {
                             .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
-                HStack(spacing: 32) {
+                HStack(spacing: 16) {
                     Spacer()
-                    Button { model.skip(forward: false) } label: { Image(systemName: "backward.fill").font(.title).frame(minWidth: 48, minHeight: 48) }
+                    Button { model.skip(forward: false) } label: { Image(systemName: "backward.fill").font(.system(size: 28, weight: .semibold)).frame(width: 48, height: 48) }
                         .accessibilityLabel("Previous song")
                     Button { model.togglePlayback() } label: {
                         Image(systemName: state.playbackStatus == .playing ? "pause.fill" : "play.fill")
-                            .font(.largeTitle).frame(minWidth: 60, minHeight: 60)
+                            .font(.system(size: 36, weight: .semibold)).frame(width: 60, height: 60)
                     }.accessibilityLabel(state.playbackStatus == .playing ? "Pause" : "Play")
-                    Button { model.skip(forward: true) } label: { Image(systemName: "forward.fill").font(.title).frame(minWidth: 48, minHeight: 48) }
+                    Button { model.skip(forward: true) } label: { Image(systemName: "forward.fill").font(.system(size: 28, weight: .semibold)).frame(width: 48, height: 48) }
                         .accessibilityLabel("Next song")
                     Spacer()
                 }.disabled(model.changingPlayback)
-                HStack {
-                    Button { model.toggleShuffle() } label: { Label("Shuffle", systemImage: "shuffle") }
-                        .tint(state.shuffleMode == .songs ? .accentColor : .secondary)
-                        .accessibilityValue(state.shuffleMode == .songs ? "On" : "Off")
-                    Spacer()
-                    Button { model.cycleRepeat() } label: {
-                        Label(state.repeatMode == .one ? "Repeat One" : "Repeat", systemImage: state.repeatMode == .one ? "repeat.1" : "repeat")
-                    }.tint(state.repeatMode == .all || state.repeatMode == .one ? .accentColor : .secondary)
-                        .accessibilityValue(state.repeatMode == .one ? "One song" : state.repeatMode == .all ? "All" : "Off")
+                Group {
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 16) { shuffleButton; repeatButton }
+                    } else {
+                        HStack { shuffleButton; Spacer(); repeatButton }
+                    }
                 }.disabled(model.changingPlayback)
                 if let problem = model.problem { Text(problem).foregroundStyle(.secondary) }
                 if model.loadingQueue { ProgressView("Adding more songs to the queue…") }
@@ -797,7 +812,20 @@ private struct AppleMusicPlayerContent: View {
                         Button("Show more of the queue") { visibleQueueEntries += 100 }
                     }
                 }
-            }.padding(24).frame(maxWidth: 760).frame(maxWidth: .infinity)
+            }.padding(16).frame(maxWidth: 760).frame(maxWidth: .infinity)
         }.background(BluefinBackground())
+        }
+    }
+
+    private var shuffleButton: some View {
+        Button { model.toggleShuffle() } label: { Label("Shuffle", systemImage: "shuffle") }
+            .tint(state.shuffleMode == .songs ? .accentColor : .secondary)
+            .accessibilityValue(state.shuffleMode == .songs ? "On" : "Off")
+    }
+    private var repeatButton: some View {
+        Button { model.cycleRepeat() } label: {
+            Label(state.repeatMode == .one ? "Repeat One" : "Repeat", systemImage: state.repeatMode == .one ? "repeat.1" : "repeat")
+        }.tint(state.repeatMode == .all || state.repeatMode == .one ? .accentColor : .secondary)
+            .accessibilityValue(state.repeatMode == .one ? "One song" : state.repeatMode == .all ? "All" : "Off")
     }
 }
