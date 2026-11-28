@@ -27,6 +27,12 @@ private final class BluefinPlaybackIdentity: NSObject, AVPlayerPlaybackCoordinat
 @MainActor final class NativeSharePlay: ObservableObject {
     @Published private(set) var pending: GroupSession<BluefinGroupActivity>?
     @Published private(set) var joined = false
+    @Published private(set) var activating = false
+    private let gate: NativeSharingGate
+    private var activationLease: NativeSharingGate.Lease?
+    private var joinedLease: NativeSharingGate.Lease?
+    private var generation = UUID()
+    init(gate: NativeSharingGate) { self.gate = gate }
     private weak var store: LibraryStore?
     private var listener: Task<Void, Never>?
     private var joinTask: Task<Void, Never>?
@@ -72,11 +78,23 @@ private final class BluefinPlaybackIdentity: NSObject, AVPlayerPlaybackCoordinat
 
     func start(_ item: MediaItem) async throws {
         guard let store, let account = store.session, !store.preview, !item.isContainer else { throw BluefinError.message("Sign in and choose a playable library item.") }
+        let context = store.accountContext, epoch = generation
+        let lease = try gate.acquire(.sharePlay)
+        activationLease = lease; activating = true
+        defer {
+            if activationLease == lease {
+                activationLease = nil; activating = false
+                if joinedLease != lease { gate.release(lease) }
+            }
+        }
         let activity = BluefinGroupActivity(serverIdentity: try serverKey(account), itemID: item.Id, mediaKind: item.Type)
-        switch await activity.prepareForActivation() {
+        let disposition = await activity.prepareForActivation()
+        guard store.accountContext == context, generation == epoch else { throw CancellationError() }
+        switch disposition {
         case .activationPreferred:
             guard store.session.map(NativeIntegrations.identity) == NativeIntegrations.identity(account) else { throw CancellationError() }
             guard try await activity.activate() else { throw BluefinError.message("SharePlay was not activated.") }
+            guard store.accountContext == context, generation == epoch else { throw CancellationError() }
         case .activationDisabled: throw BluefinError.message("SharePlay is unavailable for this build or session.")
         case .cancelled: return
         @unknown default: return
@@ -85,10 +103,20 @@ private final class BluefinPlaybackIdentity: NSObject, AVPlayerPlaybackCoordinat
 
     /// Explicit local consent, including for incoming sessions. Never accepts a remote token or stream.
     func acceptPending() {
-        joinTask?.cancel()
         guard let session = pending, let store, let account = store.session, !store.preview else { return }
+        let lease: NativeSharingGate.Lease
+        do {
+            if let existing = joinedLease ?? activationLease { lease = existing }
+            else { lease = try gate.acquire(.sharePlay) }
+        } catch { store.error = error.localizedDescription; return }
+        let previous = joinTask
+        previous?.cancel()
+        joinedLease = lease
+        let context = store.accountContext
+        let epoch = UUID(); generation = epoch
         joinTask = Task { [weak self] in
-            guard let self else { return }
+            if let previous { await previous.value }
+            guard let self, self.generation == epoch, !Task.isCancelled else { return }
             do {
                 guard session.activity.serverIdentity == (try self.serverKey(account)),
                       !session.activity.itemID.isEmpty, session.activity.itemID.count <= 512 else {
@@ -96,24 +124,33 @@ private final class BluefinPlaybackIdentity: NSObject, AVPlayerPlaybackCoordinat
                 }
                 let item = try await store.detail(MediaItem(Id: session.activity.itemID))
                 try Task.checkCancellation()
-                guard store.session.map(NativeIntegrations.identity) == NativeIntegrations.identity(account), self.pending === session,
-                      !item.isContainer else { throw CancellationError() }
-                self.leave()
+                guard store.accountContext == context, self.generation == epoch,
+                      store.session.map(NativeIntegrations.identity) == NativeIntegrations.identity(account),
+                      self.pending === session, !item.isContainer else { throw CancellationError() }
+                self.leaveSession()
                 self.pending = nil
                 self.active = session
                 session.$state.sink { [weak self] state in
                     if case .invalidated = state { self?.leave() }
                 }.store(in: &self.sessionSubscriptions)
                 session.$activity.dropFirst().sink { [weak self] _ in self?.leave() }.store(in: &self.sessionSubscriptions)
+                try Task.checkCancellation()
+                guard self.generation == epoch, store.accountContext == context else { throw CancellationError() }
                 session.join()
+                guard self.generation == epoch, !Task.isCancelled else { throw CancellationError() }
                 self.joined = true
                 await store.play(item)
+                guard self.generation == epoch, store.accountContext == context else { return }
                 if store.playback?.item.Id != item.Id { self.leave() }
-            } catch is CancellationError {} catch { store.error = error.localizedDescription }
+            } catch is CancellationError {
+                if self.generation == epoch { self.leave() }
+            } catch {
+                if self.generation == epoch { store.error = error.localizedDescription; self.leave() }
+            }
         }
     }
 
-    func leave() {
+    private func leaveSession() {
         playbackSubscriptions.removeAll()
         sessionSubscriptions.removeAll()
         if active != nil { store?.playback?.player.pause() }
@@ -122,6 +159,18 @@ private final class BluefinPlaybackIdentity: NSObject, AVPlayerPlaybackCoordinat
         playbackIdentity = nil
         active = nil
         joined = false
+    }
+    func leave() {
+        generation = UUID()
+        let previous = joinTask; joinTask = nil; previous?.cancel()
+        let leases = [activationLease, joinedLease].compactMap { $0 }
+        activationLease = nil; joinedLease = nil; activating = false
+        leaveSession()
+        // The next owner waits until an in-flight authorized player load is drained.
+        Task { [gate] in
+            if let previous { await previous.value }
+            for lease in leases { gate.release(lease) }
+        }
     }
     func accountChanged() {
         joinTask?.cancel()
@@ -141,7 +190,7 @@ private final class BluefinPlaybackIdentity: NSObject, AVPlayerPlaybackCoordinat
     @ObservedObject private var sharing = NativeIntegrations.shared.sharing
     var body: some View {
         if sharing.pending != nil { Button("Join SharePlay with this library account") { sharing.acceptPending() } }
-        if sharing.joined { Button("Leave SharePlay") { sharing.leave() } }
+        if sharing.joined || sharing.activating { Button("Leave SharePlay") { sharing.leave() } }
     }
 }
 #endif

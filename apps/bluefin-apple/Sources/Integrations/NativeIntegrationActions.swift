@@ -66,6 +66,7 @@ struct NativeProviderLink: Identifiable, Hashable {
                 .buttonStyle(.plain)
                 #endif
             }
+            NativeWatchTogetherButton(item: item)
             #if BLUEFIN_SHAREPLAY
             if store.session != nil && !store.preview {
                 Button {
