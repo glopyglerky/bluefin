@@ -1749,7 +1749,8 @@ async function loadRegionalOffers(route,country,parentSignal=routeController?.si
   if(countries.status==='fulfilled'){
    route.offerCountries=countries.value.countries;
    route.offerRegistrySources=Array.isArray(countries.value.sources)?countries.value.sources:[];
-   route.offerRegistryUnavailable=route.offerRegistrySources.some(source=>!['complete','partial','noOffers'].includes(source?.status));
+   route.offerRegistryUnavailable=!route.offerCountries.length&&
+    route.offerRegistrySources.some(source=>!['complete','partial','noOffers'].includes(source?.status));
   }else{
    route.offerRegistryUnavailable=true;
    route.offerRegistrySources=[{source:'catalog',status:'unavailable',scope:'regionalAvailability',coverage:'unknown',attributions:[]}];

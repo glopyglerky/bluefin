@@ -858,7 +858,8 @@ test('typed regional offers use real countries, dynamic services, evidence and e
    assert.equal(url.searchParams.get('id'),'movie/597');
    const country=url.searchParams.get('country');
    return jsonReply({schemaVersion:1,countries:country?[{code:country,name:country==='US'?'United States':'United Kingdom',
-    services:[{service:service('registry-new','New Registry Service'),accessTypes:[],addons:[]}]}]:countries,sources:[]});
+    services:[{service:service('registry-new','New Registry Service'),accessTypes:[],addons:[]}]}]:countries,
+    sources:country?[]:[{source:'movieofthenight',status:'missingCredentials',coverage:'unknown',scope:'regionalAvailability',attributions:[]}]});
   }
   if(url.pathname==='/Bluefin/Catalog/Offers'){
    assert.equal(url.searchParams.get('kind'),'movie');assert.equal(url.searchParams.get('source'),'tmdb');
@@ -880,6 +881,8 @@ test('typed regional offers use real countries, dynamic services, evidence and e
  assert.deepEqual(initialLookups.map(row=>new URL(row.url).searchParams.get('country')),['US']);
  let country=findElement(t.root,e=>e.tagName==='SELECT'&&e.id==='search-offer-country');
  assert.equal(country.value,'US');
+ assert(t.root.textContent.includes('This source is not configured.'));
+ assert(!t.root.textContent.includes('The country registry is temporarily unavailable.'));
  assert(findElement(t.root,e=>e.href==='https://www.netflix.com/watch/12345678'));
  assert(!findElement(t.root,e=>e.href==='https://www.netflix.com/title/12345678'));
  assert(findElement(t.root,e=>e.href==='https://independent.example/title/597'));
