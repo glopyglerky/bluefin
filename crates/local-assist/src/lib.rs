@@ -1,12 +1,16 @@
 //! Small read-only assistance owner. Models may select supplied catalog slots
-//! or supplied sentences; they cannot invent item IDs, text, authority or effects.
-//! Inputs and results are ephemeral. Apple-derived outputs are display-only and
+//! or supplied sentences, or interpret query-only music filters. Models cannot
+//! invent item IDs, catalog facts, authority or effects.
+//! Inputs and results are ephemeral. Apple-derived outputs serve local user-facing assistance and
 //! must never enter training, fine-tuning or improvement of another model.
 #![forbid(unsafe_code)]
 
 use std::{collections::BTreeSet, net::{IpAddr, SocketAddr}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+mod music_intent;
+pub use music_intent::MusicSearchIntent;
 
 /// Maximum candidates from the user's already authorized, visible catalog.
 pub const MAX_ITEMS: usize = 12;
@@ -53,6 +57,8 @@ pub enum DownloadStatus {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "task", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AssistanceInput {
+    /// Query text only: no library records, provider content or listening history.
+    MusicIntent { query: String },
     Catalog { query: String, items: Vec<CatalogItem> },
     Summary { item: CatalogItem },
     Playback { status: PlaybackStatus },
@@ -87,12 +93,18 @@ impl Default for Provenance {
     }
 }
 
+/// The adapter selects one typed output schema without changing model ownership.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ResponseFormat { Selection, MusicIntent }
+
 /// The platform adapter receives only this minimized model request.
 #[derive(Clone, Serialize)]
 pub struct PreparedRequest {
     pub ticket: Ticket,
     pub instructions: &'static str,
     pub prompt: String,
+    pub response_format: ResponseFormat,
     pub maximum_response_tokens: u16,
     pub timeout_ms: u64,
     pub provenance: Provenance,
@@ -108,6 +120,9 @@ pub struct AssistanceResult {
     pub items: Vec<SuggestedItem>,
     pub excerpts: Vec<String>,
     pub source_item_id: Option<String>,
+    /// A proposed local search interpretation, never an account or playback action.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub music_intent: Option<MusicSearchIntent>,
     pub provenance: Provenance,
 }
 
@@ -153,6 +168,7 @@ impl std::error::Error for AssistError {}
 struct ModelSelection { items: Vec<String>, sentences: Vec<usize> }
 
 enum Grounding {
+    MusicIntent,
     Catalog(Vec<CatalogItem>),
     Sentences { source: Option<String>, values: Vec<String> },
 }
@@ -186,7 +202,12 @@ impl AssistanceController {
         self.pending.retain(|pending| pending.deadline > now_ms);
         if self.pending.len() >= MAX_PENDING { return Err(AssistError::Capacity); }
         let (prompt, grounding) = prepare_input(input)?;
-        if prompt.len() + INSTRUCTIONS.len() > MAX_PROMPT_BYTES { return Err(AssistError::TooLarge); }
+        let (instructions, response_format) = if matches!(&grounding, Grounding::MusicIntent) {
+            (music_intent::INSTRUCTIONS, ResponseFormat::MusicIntent)
+        } else {
+            (INSTRUCTIONS, ResponseFormat::Selection)
+        };
+        if prompt.len() + instructions.len() > MAX_PROMPT_BYTES { return Err(AssistError::TooLarge); }
         self.generation = self.generation.checked_add(1).ok_or(AssistError::Capacity)?;
         let ticket = Ticket { id: self.generation, generation: self.generation };
         self.pending.push(Pending {
@@ -195,8 +216,9 @@ impl AssistanceController {
             grounding,
         });
         Ok(PreparedRequest {
-            ticket, instructions: INSTRUCTIONS, prompt,
-            maximum_response_tokens: 192, timeout_ms: DEADLINE_MS,
+            ticket, instructions, prompt, response_format,
+            maximum_response_tokens: if response_format == ResponseFormat::MusicIntent { 256 } else { 192 },
+            timeout_ms: DEADLINE_MS,
             provenance: Provenance::default(),
         })
     }
@@ -221,15 +243,26 @@ impl AssistanceController {
         let pending = self.pending.remove(index);
         if now_ms >= pending.deadline { return Err(AssistError::Expired); }
         if output.is_empty() || output.len() > MAX_OUTPUT_BYTES { return Err(AssistError::TooLarge); }
+        if matches!(&pending.grounding, Grounding::MusicIntent) {
+            let result = AssistanceResult {
+                items: Vec::new(), excerpts: Vec::new(), source_item_id: None,
+                music_intent: Some(music_intent::parse_output(output)?),
+                provenance: Provenance::default(),
+            };
+            result.authorize_use(ResultPurpose::UserDisplay)?;
+            return Ok(result);
+        }
         let selection: ModelSelection = serde_json::from_slice(output).map_err(|_| AssistError::InvalidOutput)?;
         if selection.items.len() > 5 || selection.sentences.len() > 3 {
             return Err(AssistError::InvalidOutput);
         }
         let mut result = AssistanceResult {
             items: Vec::new(), excerpts: Vec::new(), source_item_id: None,
+            music_intent: None,
             provenance: Provenance::default(),
         };
         match pending.grounding {
+            Grounding::MusicIntent => return Err(AssistError::InvalidOutput),
             Grounding::Catalog(items) => {
                 if !selection.sentences.is_empty() { return Err(AssistError::InvalidOutput); }
                 let mut seen = BTreeSet::new();
@@ -264,6 +297,11 @@ impl AssistanceController {
 
 fn prepare_input(input: AssistanceInput) -> Result<(String, Grounding), AssistError> {
     let prepared = match input {
+        AssistanceInput::MusicIntent { query } => {
+            safe_text(&query, 1024, false)?;
+            if query.trim().is_empty() { return Err(AssistError::InvalidInput); }
+            (json!({"task":"music_intent","query":query}), Grounding::MusicIntent)
+        }
         AssistanceInput::Catalog {query, items} => {
             safe_text(&query, 512, false)?;
             if query.trim().is_empty() || items.is_empty() || items.len() > MAX_ITEMS {
