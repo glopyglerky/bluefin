@@ -1517,6 +1517,9 @@ async function loadPublicDetail(route,signal,current){
     const response=await publicCatalogJson(url,signal);current();
     const details=specialistRecord(response);
     if(!details||details.id!==item.id)throw Error('Invalid catalog identity');
+    details.identityUnavailable=!!(item.identityUnavailable||details.identityUnavailable||
+     (item.imdbId&&details.imdbId&&item.imdbId!==details.imdbId));
+    if(item.imdbId)details.imdbId=item.imdbId;
     for(const [key,value] of Object.entries(details))if(value!==null&&value!=='')item[key]=value;
     if(catalogLibraryIdentity(item))route.owned=(route.owned||[]).filter(media=>catalogLibraryMatch(item,media));
     else clearPublicLibraryLookup(route);render();

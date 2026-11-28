@@ -2582,3 +2582,40 @@ test('a server ignoring the exact library filter reports unsupported matching in
  assert(!findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Play in Bluefin'));
  assert.equal(t.ui.state.route.libraryNext,null);
 });
+
+test('catalog detail enrichment preserves initial identity constraints',async()=>{
+ for(const [initial,detail,allowed] of [
+  ['tt0120338',undefined,true],['tt0120338','TT0120338',true],
+  ['tt0120338','tt9999999',false],['invalid',undefined,false],['invalid','tt0120338',false]
+ ]){
+  const initialValid=initial==='tt0120338';
+  const movie={id:{kind:'tmdbMovie',value:597},title:'Identity constraint fixture',imdbId:initial};
+  const response={id:movie.id,title:movie.title,...(detail===undefined?{}:{imdbId:detail})};
+  const copy={Id:'66666666666646668666666666666666',Name:movie.title,Type:'Movie'};
+  let finishDetails;
+  const t=setup({language:'en',apiResponse:url=>{
+   if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
+   if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return new Promise(resolve=>finishDetails=()=>resolve(jsonReply(response)));
+   if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+   if(url.pathname.startsWith('/Users/')&&url.pathname.endsWith('/Items')){
+    const ids=url.searchParams.get('AnyProviderIdEquals');
+    if(ids)return jsonReply({Items:[{...copy,ProviderIds:{Tmdb:'597',Imdb:ids.includes('Imdb.tt9999999')?'tt9999999':'tt0120338'}}],TotalRecordCount:1});
+    if(url.searchParams.has('SearchTerm'))return jsonReply({Items:[],TotalRecordCount:0});
+   }
+  }});
+  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+  await t.ui.startSearch(movie.title,{scope:'movies'});
+  const opening=findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+  const ready=()=>findElement(t.root,e=>e.dataset.focusKey==='film-play|66666666666646668666666666666666');
+  await until(()=>finishDetails&&(!initialValid||ready()));const previous=ready();
+  finishDetails();await opening;
+  assert.equal(t.ui.state.route.kind,'public-detail');assert.equal(!!ready(),allowed);
+  const lookups=t.requests.filter(row=>new URL(row.url).searchParams.has('AnyProviderIdEquals'));
+  assert.equal(lookups.length,initialValid?1:0);
+  if(initialValid)assert.equal(t.ui.state.route.item.imdbId,'tt0120338');
+  if(!allowed&&previous){
+   await previous.listeners.click();assert.equal(t.video.playCalls||0,0);
+   assert(!t.requests.some(row=>row.options.method==='POST'&&new URL(row.url).pathname==='/Bluefin/Web/v1/leases'));
+  }
+ }
+});
