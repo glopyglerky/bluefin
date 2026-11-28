@@ -42,6 +42,45 @@ struct LocalAssistancePrepared: Decodable, Sendable {
     let maximum_response_tokens: Int
     let timeout_ms: UInt64
     let provenance: LocalAssistanceProvenance
+    var response_format: String? = nil
+}
+
+struct MusicSearchIntent: Codable, Equatable, Sendable {
+    var terms: String?
+    var artist: String?
+    var album: String?
+    var genre: String?
+    var yearMin: Int?
+    var yearMax: Int?
+    var excludeLive: Bool?
+    var explicit: Bool?
+
+    var fields: [String: Any] {
+        var value: [String: Any] = [:]
+        if let terms { value["terms"] = terms }
+        if let artist { value["artist"] = artist }
+        if let album { value["album"] = album }
+        if let genre { value["genre"] = genre }
+        if let yearMin { value["yearMin"] = yearMin }
+        if let yearMax { value["yearMax"] = yearMax }
+        if let excludeLive { value["excludeLive"] = excludeLive }
+        if let explicit { value["explicit"] = explicit }
+        return value
+    }
+
+    var summary: String {
+        var parts: [String] = []
+        if let terms, !terms.isEmpty { parts.append(terms) }
+        if let artist, !artist.isEmpty { parts.append("Artist: " + artist) }
+        if let album, !album.isEmpty { parts.append("Album: " + album) }
+        if let genre, !genre.isEmpty { parts.append(genre) }
+        if let yearMin, let yearMax { parts.append(yearMin == yearMax ? String(yearMin) : "\(yearMin)–\(yearMax)") }
+        else if let yearMin { parts.append("From \(yearMin)") }
+        else if let yearMax { parts.append("Before \(yearMax + 1)") }
+        if excludeLive == true { parts.append("Studio recordings") }
+        if let explicit { parts.append(explicit ? "Explicit" : "Clean") }
+        return parts.joined(separator: " · ")
+    }
 }
 
 struct LocalAssistanceSuggestion: Decodable, Sendable {
@@ -54,6 +93,7 @@ struct LocalAssistanceResult: Decodable, Sendable {
     let excerpts: [String]
     let source_item_id: String?
     let provenance: LocalAssistanceProvenance
+    var music_intent: MusicSearchIntent? = nil
 }
 
 /// Pure policy seam can be tested without implying hardware model availability.
@@ -116,6 +156,26 @@ private struct LocalAssistanceSelection {
     @Guide(description: "Supplied sentence indices in source order, or empty for catalog selection.", .maximumCount(3))
     var sentences: [Int]
 }
+@available(iOS 26.0, macOS 26.0, visionOS 26.0, *)
+@Generable
+private struct LocalMusicIntentSelection {
+    @Guide(description: "Literal remaining music search terms, at most 512 UTF-8 bytes. Omit if not requested.")
+    var terms: String?
+    @Guide(description: "Artist explicitly requested by the user, at most 256 UTF-8 bytes.")
+    var artist: String?
+    @Guide(description: "Album explicitly requested by the user, at most 256 UTF-8 bytes.")
+    var album: String?
+    @Guide(description: "Genre explicitly requested by the user, at most 128 UTF-8 bytes.")
+    var genre: String?
+    @Guide(description: "First requested release year, between 1000 and 3000.")
+    var yearMin: Int?
+    @Guide(description: "Last requested release year, between 1000 and 3000.")
+    var yearMax: Int?
+    @Guide(description: "True only when the user asks to exclude live recordings.")
+    var excludeLive: Bool?
+    @Guide(description: "True for an explicit-version request, false for a clean-version request, otherwise omitted.")
+    var explicit: Bool?
+}
 #endif
 
 @MainActor private enum LocalAssistanceRunner {
@@ -145,6 +205,22 @@ private struct LocalAssistanceSelection {
             let session = LanguageModelSession(model: model, tools: []) {
                 request.instructions
             }
+            if request.response_format == "music_intent" {
+                // Only the user's query is supplied. Catalogs, provider metadata and listening history are never model input.
+                let response = try await session.respond(
+                    to: request.prompt, generating: LocalMusicIntentSelection.self,
+                    options: GenerationOptions(samplingMode: .greedy, maximumResponseTokens: request.maximum_response_tokens)
+                )
+                try Task.checkCancellation()
+                guard !permit.cancellationRequested else { throw LocalAssistanceFailure.invalid }
+                let intent = MusicSearchIntent(terms: response.content.terms, artist: response.content.artist,
+                    album: response.content.album, genre: response.content.genre, yearMin: response.content.yearMin,
+                    yearMax: response.content.yearMax, excludeLive: response.content.excludeLive, explicit: response.content.explicit)
+                let data = try JSONSerialization.data(withJSONObject: ["music_intent": intent.fields])
+                guard data.count <= 2048, let output = String(data: data, encoding: .utf8) else { throw LocalAssistanceFailure.invalid }
+                return output
+            }
+            guard request.response_format == nil || request.response_format == "selection" else { throw LocalAssistanceFailure.invalid }
             let response = try await session.respond(
                 to: request.prompt,
                 generating: LocalAssistanceSelection.self,
@@ -237,7 +313,7 @@ private struct LocalAssistanceSelection {
                     throw CancellationError()
                 }
                 self.result = completed
-                if completed.items.isEmpty && completed.excerpts.isEmpty {
+                if completed.items.isEmpty && completed.excerpts.isEmpty && completed.music_intent == nil {
                     self.message = "No supported suggestion in this supplied text."
                 }
             } catch is CancellationError {
@@ -276,6 +352,10 @@ private struct LocalAssistanceSelection {
 
 /// Only these fields from an already authorized MediaItem can be model input.
 enum LocalAssistanceInput {
+    static func musicIntent(query: String) -> [String: Any] {
+        ["task": "music_intent", "query": query]
+    }
+
     static func catalog(query: String, items: [MediaItem]) -> [String: Any] {
         var seen = Set<String>()
         let selected = items.filter { seen.insert($0.Id).inserted }.prefix(12)

@@ -15,7 +15,7 @@ struct MusicServiceTrack: Codable, Identifiable, Equatable, Sendable {
     var canMatch: Bool {
         func validText(_ value: String, bytes: Int) -> Bool {
             !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && value.utf8.count <= bytes &&
-                !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) && !["\\r", "\\n", "\\t"].contains(String($0)) })
+                !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) && ![9, 10, 13].contains($0.value) })
         }
         let normalized = artists.map { $0.lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") }
         return playable != false && !id.isEmpty && id.utf8.count <= 256 &&

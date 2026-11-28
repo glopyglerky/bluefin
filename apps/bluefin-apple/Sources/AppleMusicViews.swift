@@ -798,3 +798,24 @@ private struct AppleMusicPlayerContent: View {
         }.background(BluefinBackground())
     }
 }
+
+
+// The unified library reuses the existing MusicKit owner and collection screens.
+struct AppleMusicUnifiedDestination: View {
+    @ObservedObject var model: AppleMusicConnection
+    let item: UnifiedMusicAction
+    let epoch: UUID
+
+    @ViewBuilder var body: some View {
+        switch item {
+        case .album(let album):
+            AppleMusicAlbumView(model: model, album: album, source: .library, epoch: epoch)
+        case .artist(let artist):
+            AppleMusicArtistView(model: model, artist: artist, source: .library, epoch: epoch)
+        case .playlist(let playlist):
+            AppleMusicPlaylistDestination(model: model, playlist: playlist, source: .library, epoch: epoch)
+        default:
+            Text("Open this music from its current library entry.")
+        }
+    }
+}

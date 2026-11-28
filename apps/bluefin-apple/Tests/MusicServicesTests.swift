@@ -130,7 +130,7 @@ final class MusicServicesTests: XCTestCase {
         XCTAssertFalse(SpotifyLibraryConnection.track(nil, ordinal: 0).canMatch)
         XCTAssertFalse(SpotifyLibraryConnection.track(["id": "abc", "type": "track", "name": "Removed", "artists": []], ordinal: 1).canMatch)
         XCTAssertFalse(SpotifyLibraryConnection.track(["id": "abc", "type": "track", "name": "Unavailable", "artists": [["name": "Artist"]], "is_playable": false], ordinal: 2).canMatch)
-        let manyArtists = (0..<17).map { ["name": "Artist \\($0)"] }
+        let manyArtists = (0..<17).map { ["name": "Artist \($0)"] }
         let overLimit = SpotifyLibraryConnection.track(["id": "abc", "type": "track", "name": "Song", "artists": manyArtists], ordinal: 3)
         XCTAssertFalse(overLimit.canMatch)
         XCTAssertEqual(overLimit.playable, false)
