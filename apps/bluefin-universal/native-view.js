@@ -6,8 +6,8 @@
 const app=document.getElementById('app'), media=document.getElementById('media');
 const runtime=()=>window.BluefinRuntime;
 const launched=globalThis.takeBluefinLaunch?.()||'';
-const state={phase:'connect',base:hostedBase(),server:null,options:{},session:null,mode:'https',
-  tab:'Home',route:{kind:'home'},rows:[],shelves:[],back:[],sheet:launched?'invite':null,
+const state={phase:'browse',base:hostedBase(),server:null,options:{},session:null,mode:'https',
+  tab:'Home',route:{kind:'public_home'},rows:[],shelves:[],back:[],sheet:launched?'invite':null,
   code:launched,remember:false,pairing:null,pairingView:0,device:null,invitation:null,inviteTimer:null,
   busy:false,error:'',notice:'',epoch:0,capabilities:null,capability:null,player:null,expanded:false,nowPanel:'artwork',
   featured:null,homeHistory:null,facets:null,search:null,sportsPreferences:null,
@@ -95,7 +95,11 @@ function localPicker(){
  input.onchange=()=>{const selected=Array.from(input.files||[]);input.value='';if(selected.length)perform(()=>addLocalFiles(selected));};
  label.append(input);return label;
 }
-async function openAccountConnection(){await stopPlayback();assertLive();state.local=false;state.phase='connect';state.route={kind:'home'};state.rows=[];state.shelves=[];state.back=[];state.query='';state.sheet=null;render();}
+async function openAccountConnection(){
+ await stopPlayback();assertLive();routeController?.abort();clearTimeout(sportsRefreshTimer);
+ state.local=false;state.phase='connect';state.route={kind:'home'};state.rows=[];state.shelves=[];state.featured=null;
+ state.back=[];state.search=null;state.query='';state.sheet=null;state.error='';state.notice='';render();
+}
 function localMusicView(main){
  main.append(node('h2','Music on this device'),node('p','Temporary files · never uploaded','secondary'));
  if(state.route.kind==='local_music'||state.route.kind==='local_search'){
@@ -106,7 +110,7 @@ function localMusicView(main){
    state.localQuery=input.value;state.rows=localOwner().search(state.localQuery).map(localItem);state.route={kind:'local_search'};
   });};main.append(form);
  }
- const actions=node('div',undefined,'actions');actions.append(localPicker());
+ const actions=node('div',undefined,'actions');actions.append(localPicker(),action('Apple Music',openAppleMusicPage,'','music'));
  if(state.rows.length)actions.append(action('Play',()=>playLocal(state.rows[0],state.rows,0),'primary','play'),
   action('Shuffle',()=>playShuffled(state.rows),'','shuffle'));
  main.append(actions);
@@ -1059,10 +1063,14 @@ async function navigate(tab){
   return openSearch();
  }
  if(tab==='Library'||tab==='Collections'){
+  if(!state.session)return openAccountConnection();
   state.route={kind:'library',title:'Collections'};state.back=[];return loadRoute();
  }
  state.tab=tab;state.back=[];
- if(!state.session&&state.local){state.route={kind:tab==='Music'?'local_music':'local_connect',title:tab};return loadRoute();}
+ if(!state.session){
+  if(state.local&&tab==='Music'){state.phase='library';state.route={kind:'local_music',title:'Music'};return loadRoute();}
+  return openPublicBrowse(tab);
+ }
  if(tab==='Movies'||tab==='TV Shows')state.route={kind:'catalog',title:tab,type:tab==='Movies'?'Movie':'Series',start:0,recent:[],favorites:[]};
  else state.route={kind:({Home:'home',Sports:'sports',Music:'music','Live TV':'live'})[tab]||'home'};
  await loadRoute();
@@ -1350,9 +1358,11 @@ function toolbar(title,back=false){
  else d.append(node('h1',title));
  const utilities=node('div',undefined,'utility-actions');
  const search=button('',()=>openSearch(),'round-control','search');search.setAttribute('aria-label','Search all media');
- const collections=action('',()=>navigate('Collections'),'round-control','library');collections.setAttribute('aria-label','Collections');
- const account=button('',()=>{state.sheet='account';render();},'round-control account-control','account');account.setAttribute('aria-label','Account and settings');
- utilities.append(search,collections,account);d.append(utilities);return d;
+ utilities.append(search);
+ if(state.session){const collections=action('',()=>navigate('Collections'),'round-control','library');collections.setAttribute('aria-label','Collections');utilities.append(collections);}
+ else utilities.append(connectButton());
+ if(state.session||state.local){const account=button('',()=>{state.sheet='account';render();},'round-control account-control','account');account.setAttribute('aria-label','Account and settings');utilities.append(account);}
+ d.append(utilities);return d;
 }
 function installationLink(){
  const link=node('a','Install Bluefin','capability-link');
@@ -1362,8 +1372,140 @@ function installationLink(){
  return link;
 }
 function sourceFooter(){const p=node('p',undefined,'source-links');for(const [label,file]of[['Source code','SOURCE.txt'],['License','LICENSE']]){const link=node('a',label);link.href=new URL('./'+file,document.baseURI).href;link.target='_blank';link.rel='noopener noreferrer';p.append(link);}return p;}
-function welcome(){const main=node('main',undefined,'welcome');main.id='content';const mark=node('div',undefined,'wordmark');mark.append(icon('waves'),node('h1','Bluefin'));main.append(mark);const stack=node('section',undefined,'account-stack');
- if(state.phase==='connect'){stack.append(button('Search media',openSearch,'','search'));stack.append(button('Connect with QR and passkey',()=>{state.sheet='invite';state.error='';render();},'primary'));stack.append(action('Open local music',openLocalMusic,'','music'));const form=node('form');form.append(node('h2','Connect to your server'));const [w,i]=field('Server address','url',state.base,'server');i.autocomplete='url';i.placeholder='https://media.example.com';i.required=true;form.append(w);const submit=node('button','Continue','primary');submit.disabled=state.busy;form.append(submit);form.onsubmit=e=>{e.preventDefault();perform(()=>connect(i.value.trim()));};stack.append(form);}
+// Public navigation does not establish an account or request private library data.
+const publicCategories=[
+ {title:'Movies',scope:'movies',symbol:'movies',summary:'Find films, credits and official places to watch.',ideas:['Arrival','Spirited Away','Dune']},
+ {title:'TV Shows',scope:'tvShows',symbol:'shows',summary:'Explore series, cast and episode information.',ideas:['Blue Planet','Severance','Doctor Who']},
+ {title:'Music',scope:'music',symbol:'music',summary:'Discover artists, albums and recordings.',ideas:['Miles Davis','Björk','Stevie Wonder']},
+ {title:'Sports',scope:'sports',symbol:'sports',summary:'Find information about sporting events and competitions.',ideas:['Olympic Games','World Cup','Wimbledon']}
+];
+function connectButton(){
+ const connect=action('Connect',openAccountConnection,'primary connect-button','qr');
+ connect.setAttribute('aria-label','Connect');return connect;
+}
+function publicHeader(title,back){
+ const header=node('header',undefined,'toolbar page-header public-header'),heading=node('div',undefined,'public-heading');
+ if(back)heading.append(action('Back',back,'plain back-button','back'));
+ heading.append(node('h1',title));header.append(heading,connectButton());return header;
+}
+function openPublicBrowse(tab='Home'){
+ assertLive();routeController?.abort();clearTimeout(sportsRefreshTimer);
+ state.phase='browse';state.tab=categories.some(([title])=>title===tab)?tab:'Home';
+ state.route=state.tab==='Home'?{kind:'public_home'}:{kind:'public_category',title:state.tab};
+ state.back=[];state.rows=[];state.shelves=[];state.featured=null;state.search=null;state.query='';state.error='';state.notice='';
+ render();
+}
+async function searchPublicCatalog(query='',scope='all'){
+ assertLive();
+ if(!state.session&&!state.local)state.phase='public-search';
+ if(state.route.kind!=='search')state.back.push({...state.route});
+ return startSearch(query,{scope},false,true);
+}
+function publicSearchForm(scope='all'){
+ const form=node('form',undefined,'search-form public-search-form'),input=node('input');
+ form.setAttribute('role','search');input.type='search';input.id='bluefin-public-search';input.maxLength=160;
+ input.placeholder=scope==='music'?'Artists, albums or songs':scope==='movies'?'Movie title':scope==='tvShows'?'TV show title':scope==='sports'?'Sporting event or competition':'Movies, shows, music and more';
+ input.setAttribute('aria-label','Search public catalogs');
+ const submit=node('button','Search','primary');submit.type='submit';
+ form.append(icon('search'),input,submit);
+ form.onsubmit=event=>{event.preventDefault();searchPublicCatalog(input.value,scope);};
+ return form;
+}
+function publicSearchIdeas(main,category){
+ const section=node('section',undefined,'public-section search-ideas');
+ section.append(node('h2','Search ideas'),node('p','Starting points for a public catalog search.','secondary'));
+ const ideas=node('div',undefined,'search-idea-list');
+ for(const entry of category?[category]:publicCategories.slice(0,3)){
+  for(const query of category?entry.ideas:entry.ideas.slice(0,2)){
+   const choice=button(query,()=>searchPublicCatalog(query,entry.scope),'search-idea','search');
+   choice.setAttribute('aria-label','Search '+entry.title+' for '+query);ideas.append(choice);
+  }
+ }
+ section.append(ideas);main.append(section);
+}
+function gettingStarted(main){
+ const section=node('section',undefined,'public-section getting-started');
+ section.append(node('h2','Make Bluefin yours'));
+ const grid=node('div',undefined,'getting-started-grid');
+ const connection=node('article',undefined,'getting-started-card');
+ connection.append(icon('qr'),node('h3','Connect your library'),node('p','Use your Bluefin server address or a device invitation to bring in your movies, shows, music and channels.','secondary'),
+  connectButton(),action('Connect with QR and passkey',()=>{state.sheet='invite';state.error='';render();},'plain'));
+ const music=node('article',undefined,'getting-started-card');
+ music.append(icon('music'),node('h3','Listen on this device'),node('p','Open your own audio files now. They stay in this tab and are never uploaded.','secondary'),
+  action('Open local music',openLocalMusic,'','music'));
+ const install=node('article',undefined,'getting-started-card');
+ install.append(icon('download'),node('h3','Take Bluefin with you'),node('p','Find the Bluefin app for your device and continue with its native controls.','secondary'),installationLink());
+ grid.append(connection,music,install);section.append(grid);main.append(section);
+}
+function publicMusicSources(main){
+ const section=node('section',undefined,'public-section');
+ section.append(node('h2','Your music'));
+ const grid=node('div',undefined,'getting-started-grid music-source-grid');
+ const device=node('article',undefined,'getting-started-card');
+ device.append(icon('download'),node('h3','On this device'),node('p','Play audio files you choose. No account is required.','secondary'),action('Open local music',openLocalMusic,'','music'));
+ const apple=node('article',undefined,'getting-started-card');
+ apple.append(icon('music'),node('h3','Apple Music'),node('p','Browse your Apple Music library and play with an active subscription. On the web, first connect to a Bluefin server with Apple Music enabled.','secondary'),
+  action('Open Apple Music',openAppleMusicPage,'','music'));
+ grid.append(device,apple);section.append(grid);main.append(section);
+}
+function publicBrowseView(){
+ const main=node('main',undefined,'app-main public-browse');main.id='content';
+ const home=state.route.kind!=='public_category',category=publicCategories.find(entry=>entry.title===state.route.title);
+ main.dataset.page=home?'public_home':'public_category';main.append(publicHeader(home?'Home':state.route.title||'Explore'));
+ if(home){
+  const hero=node('section',undefined,'public-home-hero'),copy=node('div',undefined,'public-home-copy'),mark=icon('waves');
+  mark.setAttribute('class','public-home-mark');mark.setAttribute('aria-hidden','true');
+  copy.append(node('p','Welcome to Bluefin','public-eyebrow'),node('h2','Find something worth watching. Or listening to.'),
+   node('p','Explore public catalogs, find official services and bring your own library into Bluefin.','secondary'),publicSearchForm());
+  hero.append(copy,mark);main.append(hero);
+  const section=node('section',undefined,'public-section');section.append(node('h2','Explore'));
+  const grid=node('div',undefined,'public-category-grid');
+  for(const entry of publicCategories){
+   const tile=action('',()=>navigate(entry.title),'public-category-card',entry.symbol);tile.setAttribute('aria-label',entry.title);
+   const copy=node('span',undefined,'grow');copy.append(node('strong',entry.title),node('small',entry.summary));tile.append(copy,icon('chevron'));grid.append(tile);
+  }
+  section.append(grid);main.append(section);publicSearchIdeas(main);gettingStarted(main);
+ }else if(category){
+  const introduction=node('section',undefined,'public-category-intro');
+  introduction.append(node('p',category.summary,'public-introduction'),publicSearchForm(category.scope));
+  if(category.scope==='sports')introduction.append(node('p','Public search provides information. Connect a library for its sports coverage and channel guide.','secondary'));
+  else introduction.append(node('p','Catalog information is available without an account. Playback depends on the service, your subscription and regional availability.','secondary'));
+  main.append(introduction);
+  if(category.scope==='music')publicMusicSources(main);
+  publicSearchIdeas(main,category);
+  if(category.scope!=='music'){
+   const connection=node('section',undefined,'public-connect-banner'),copy=node('div');
+   copy.append(node('h2','Have a library?'),node('p','Connect to browse and play the '+(category.scope==='sports'?'sports coverage':category.title.toLowerCase())+' available to your account.','secondary'));
+   connection.append(icon('library'),copy,connectButton());main.append(connection);
+  }
+ }else{
+  const guide=node('section',undefined,'public-live-intro');
+  guide.append(icon('live'),node('h2','Your channels, in Bluefin'),node('p','Connect a Bluefin library to browse its live channels and program guide. Live playback needs a paired connection and an available channel.','secondary'),connectButton(),
+   action('Explore TV shows',()=>navigate('TV Shows'),'','shows'));main.append(guide);
+ }
+ main.append(status(),sourceFooter());return main;
+}
+async function openAppleMusicPage(){
+ if(!appleMusic)throw Error('Reload Bluefin to load Apple Music controls.');
+ assertLive();routeController?.abort();appleMusic.bind();if(!state.session&&!state.local)state.phase='browse';
+ if(state.route.kind!=='apple_music')state.back.push({...state.route});
+ state.tab='Music';state.route={kind:'apple_music',title:'Apple Music'};state.sheet=null;state.expanded=false;render();
+ await appleMusic.prepare().catch(()=>{});
+}
+function appleMusicPage(){
+ const main=node('main',undefined,'app-main apple-music-page');main.id='content';main.dataset.page='apple_music';
+ const back=async()=>{state.route=state.back.pop()||{kind:state.session?'music':'public_category',title:'Music'};await loadRoute();render();};
+ main.append(state.session?toolbar('Apple Music',true):publicHeader('Apple Music',back));
+ if(state.session)main.append(node('h1','Apple Music'));
+ if(appleMusic)main.append(appleMusic.renderPanel());
+ else main.append(empty('Apple Music controls could not load','Reload this page to try again.'));
+ main.append(status());return main;
+}
+function welcome(){const main=node('main',undefined,'app-main connection-screen');main.id='content';
+ const header=node('header',undefined,'toolbar page-header');header.append(action('Back to Home',()=>openPublicBrowse('Home'),'plain','back'));main.append(header);
+ const mark=node('div',undefined,'wordmark');mark.append(icon('waves'),node('h1','Connect'));main.append(mark);
+ const stack=node('section',undefined,'account-stack');
+ if(state.phase==='connect'){stack.append(node('p','Connect your Bluefin library with a device invitation or sign in at its trusted server address.','secondary'));stack.append(button('Connect with QR and passkey',()=>{state.sheet='invite';state.error='';render();},'primary'));const form=node('form');form.append(node('h2','Connect to your server'));const [w,i]=field('Server address','url',state.base,'server');i.autocomplete='url';i.placeholder='https://media.example.com';i.required=true;form.append(w);const submit=node('button','Continue','primary');submit.disabled=state.busy;form.append(submit);form.onsubmit=e=>{e.preventDefault();perform(()=>connect(i.value.trim()));};stack.append(form);}
  else if(state.phase==='options'){stack.append(node('h2',state.server||'Sign in'));stack.append(button('Sign in with password',()=>{state.phase='password';render();},'primary'));if(state.options.passkeys)stack.append(action('Sign in with a passkey',startPasskey));if(state.options.quickConnect)stack.append(action('Quick Connect',startQuick));if(state.options.allowSignups)stack.append(button('Create account',()=>{state.phase='create';render();}));stack.append(button('Change server',()=>{state.phase='connect';render();},'plain'));}
  else if(state.phase==='password'||state.phase==='create'){const create=state.phase==='create';const f=node('form');f.append(node('h2',create?'Create account':'Sign in'));const [nw,ni]=field('Username','text','', 'username'),[pw,pi]=field('Password','password','','password');ni.autocomplete='username';pi.autocomplete=create?'new-password':'current-password';ni.required=true;pi.required=true;f.append(nw,pw);let confirm;if(create){const [w,i]=field('Confirm password','password','','confirm');confirm=i;i.autocomplete='new-password';f.append(w,node('p','Use at least 15 characters.','secondary'));}const b=node('button',create?'Create account':'Sign in','primary');b.disabled=state.busy;f.append(b);f.onsubmit=e=>{e.preventDefault();const password=pi.value,name=ni.value.trim();if(create&&password!==confirm.value){state.error='The passwords do not match.';render();return;}pi.value='';if(confirm)confirm.value='';perform(()=>signIn(name,password,create));};stack.append(f,button('Back to sign-in options',()=>{state.phase='options';render();},'plain'));}
  else if(state.phase==='device'){const d=state.device;stack.append(node('h2',d?.kind==='passkey'?'Sign in with a passkey':'Quick Connect'),node('p',d?.code||'','confirmation-code'));if(d?.url){const link=node('a','Open passkey page');link.href=d.url;link.target='_blank';link.rel='noopener noreferrer';stack.append(link,node('p','After verifying, return here to finish.','secondary'));}else stack.append(node('p','Enter this code in another client signed in to your server.'));stack.append(action('Finish sign-in',finishDevice,'primary'),action('Cancel',cancelDevice));}
@@ -2406,14 +2548,14 @@ function discoveryRequests(route){
 function publicSearchView(){
  const main=node('main',undefined,'app-main search-screen');main.id='content';
  if(state.route.kind==='public-detail'){
-  main.append(button('Back',backFromPublicTitle,'plain','back'),node('h1',state.route.title));
-  publicTitleDetail(main,state.route);return main;
+  main.append(publicHeader(state.route.title,backFromPublicTitle));publicTitleDetail(main,state.route);return main;
  }
- main.append(button('Back',()=>{
-  routeController?.abort();state.phase='connect';state.route={kind:'home'};state.back=[];state.search=null;state.query='';render();
- },'plain','back'),node('h1','Search media'));
- searchView(main);
- return main;
+ main.append(publicHeader('Search media',()=>{
+  routeController?.abort();const previous=state.back.pop();
+  if(previous&&['public_home','public_category'].includes(previous.kind)){state.route=previous;state.phase='browse';state.search=null;state.query='';render();}
+  else openPublicBrowse(state.tab);
+ }));
+ searchView(main);main.append(status());return main;
 }
 function searchBrowse(main,search){
  const genres=search?.browse?.length?node('section',undefined,'browse-section'):null;
@@ -2421,7 +2563,7 @@ function searchBrowse(main,search){
  if(genres&&search.browseMusic)main.append(genres);
  const section=node('section',undefined,'browse-section');section.append(node('h2','Browse Categories'));
  const grid=node('div',undefined,'browse-grid'),types=[['movies','Movies','movies'],['tvShows','TV Shows','shows'],['music','Music','music'],['sports','Sports','sports'],['liveTv','Live TV','live']];
- types.forEach(([scope,label,symbol],index)=>{const tile=button(label,()=>startSearch('',{scope}),'browse-tile',symbol);tile.dataset.tone=String(index);grid.append(tile);});
+ types.forEach(([scope,label,symbol],index)=>{const tile=button(label,()=>!state.session&&scope==='liveTv'?openPublicBrowse('Live TV'):startSearch('',{scope}),'browse-tile',symbol);tile.dataset.tone=String(index);grid.append(tile);});
  section.append(grid);main.append(section);
  if(genres&&!search.browseMusic)main.append(genres);
 }
@@ -2473,7 +2615,7 @@ function searchView(main){
  form.append(icon('search'),input,submit);
  form.onsubmit=event=>{event.preventDefault();startSearch(input.value,filters,true);};
  main.append(form);
- if(filters.scope==='all')main.append(node('p',state.session?'Searches your connected sources.':'Searches TVmaze and Wikidata.','secondary'));
+ if(filters.scope==='all')main.append(node('p',state.session?'Searches your connected sources.':'Searches public film, TV and music catalogs. Each result shows its source.','secondary'));
  if(state.session&&filters.scope==='publicTv')main.append(node('p','Searches the public TVmaze catalog.','secondary'));
  if(state.session&&filters.scope==='publicMovies')main.append(node('p','Searches the public Wikidata film catalog.','secondary'));
  const search=state.search;
@@ -2795,6 +2937,9 @@ function genreGrid(entries,music=false){
  });return grid;
 }
 function musicLibraryView(main){
+ const service=node('section',undefined,'music-service-banner'),copy=node('div');
+ copy.append(node('h2','Apple Music'),node('p',appleMusic?.connected?'Open your songs, albums, artists and playlists.':'Connect Apple Music to browse your library and play with an active subscription.','secondary'));
+ service.append(icon('music'),copy,action('Open Apple Music',openAppleMusicPage,'primary','music'));main.append(service,node('h2','Bluefin library'));
  const browse=node('div',undefined,'music-browse');
  const entries=[
   ['Playlists','queue',()=>openCollection('Playlists','Playlist')],
@@ -2804,7 +2949,6 @@ function musicLibraryView(main){
   ['Favorites','star',()=>openCollection('Favorites','MusicAlbum,Audio',null,null,{favorite:true})],
   ['Music Videos','shows',()=>openCollection('Music Videos','MusicVideo')],
   ['Genres','genres',async()=>{state.back.push({...state.route});state.route={kind:'genres',title:'Genres'};await loadRoute();}],
-  ['Apple Music','music',()=>openAppleMusic()],
   ['On This Device','download',openLocalMusic]
  ];
  for(const [name,symbol,task]of entries){
@@ -2845,7 +2989,7 @@ function collectionView(main,route){
 }
 function libraryView(){
  const main=node('main',undefined,'app-main');main.id='content';
- const route=state.route,title=route.kind==='music'?'Library':route.title||(route.kind==='detail'?route.item.Name:state.tab);
+ const route=state.route,title=route.kind==='music'?'Music':route.title||(route.kind==='detail'?route.item.Name:state.tab);
  main.dataset.page=route.kind;main.append(toolbar(title,state.back.length>0));
  if(state.back.length&&!['detail','sports_detail'].includes(route.kind))main.append(node('h1',title));
  if(route.kind==='search')main.classList.add('search-screen');
@@ -2891,17 +3035,18 @@ function libraryView(){
 function tabbar(){
  const nav=node('nav',undefined,'tabbar');nav.setAttribute('aria-label','Categories');
  const brand=node('div',undefined,'nav-brand');brand.append(icon('waves'),node('strong','Bluefin'));nav.append(brand);
- const searching=['search','local_search'].includes(state.route.kind);
+ const searching=['search','local_search'].includes(state.route.kind),connecting=!state.session&&!state.local&&!['browse','public-search'].includes(state.phase);
  for(const [title,symbol]of categories){
   const entry=action(title,()=>navigate(title),'',symbol);
-  entry.setAttribute('aria-current',!searching&&state.tab===title?'page':'false');
+  entry.setAttribute('aria-current',!searching&&!connecting&&state.tab===title?'page':'false');
   nav.append(entry);
   if(title==='Home'){
    const group=node('div',undefined,'rail-search'),search=button('Search',()=>openSearch(),'','search');
-   search.setAttribute('aria-current',searching?'page':'false');
+   search.id='bluefin-navigation-search';search.setAttribute('aria-current',searching?'page':'false');
    group.append(search);nav.append(group);
   }
  }
+ if(!state.session){const connect=connectButton();connect.classList.add('nav-connect');nav.append(connect);}
  return nav;
 }
 function sheet(){if(state.expanded)return nowPlaying();const outer=node('section',undefined,'sheet');outer.setAttribute('role','dialog');outer.setAttribute('aria-modal','true');outer.id='bluefin-dialog';outer.tabIndex=-1;outer.setAttribute('aria-label',state.sheet==='invite'?'Connect Bluefin':state.sheet==='connections'?'Connections':state.sheet==='watchRoom'?'Watch together':state.sheet==='appleMusic'?'Apple Music':'Account and settings');const inner=node('div',undefined,'sheet-inner'),bar=node('div',undefined,'toolbar');bar.append(node('h2',state.sheet==='invite'?'Connect Bluefin':state.sheet==='connections'?'Connections':state.sheet==='watchRoom'?'Watch together':state.sheet==='appleMusic'?'Apple Music':'Account and settings'),button('Done',closeSheet,'plain'));inner.append(bar);
@@ -3669,7 +3814,7 @@ function updatePlayback(){
 async function signOut(){
  appleMusic?.disconnect().catch(()=>{});
  const session=state.session,mode=state.mode,base=state.base;retireWatchRoom();state.epoch++;state.pairingView++;
- clearTimeout(state.inviteTimer);state.sheet=null;state.phase='connect';state.session=null;clearPrivateView();clearImages();
+ clearTimeout(state.inviteTimer);state.sheet=null;state.phase='browse';state.session=null;clearPrivateView();state.tab='Home';state.route={kind:'public_home'};clearImages();
  let cleanup;
  try{await stopPlayback();}catch(error){cleanup=error;}
  try{localLibrary?.clear();}catch(error){cleanup=cleanup||error;}
@@ -3695,11 +3840,16 @@ function render(){
  const modal=!!state.capability||!!state.sheet||state.expanded||videoModal||!!youtubePlayback;
  if(modal&&!modalWasOpen)focusReturn={id:activeId,key:activeKey};
  document.body.classList.toggle('signed-in',!!state.session||state.local);
+ document.body.classList.toggle('with-navigation',true);
  document.body.classList.toggle('with-apple-music',!!appleMusic?.hasPlayback);
  const fragment=document.createDocumentFragment();
- const main=state.session||state.local?libraryView():state.phase==='public-search'?publicSearchView():welcome();
+ const connecting=!state.session&&!state.local&&!['browse','public-search'].includes(state.phase);
+ const main=connecting?welcome():state.route.kind==='apple_music'?appleMusicPage():
+  ['public_home','public_category'].includes(state.route.kind)?publicBrowseView():
+  state.session||state.local?libraryView():state.phase==='public-search'?publicSearchView():publicBrowseView();
  if(modal){main.inert=true;main.setAttribute('aria-hidden','true');}fragment.append(main);
- if(state.session||state.local){const nav=tabbar(),mini=miniPlayer();if(modal){nav.inert=true;mini.inert=true;nav.setAttribute('aria-hidden','true');mini.setAttribute('aria-hidden','true');}fragment.append(nav,mini);}
+ const nav=tabbar();if(modal){nav.inert=true;nav.setAttribute('aria-hidden','true');}fragment.append(nav);
+ if(state.session||state.local){const mini=miniPlayer();if(modal){mini.inert=true;mini.setAttribute('aria-hidden','true');}fragment.append(mini);}
  const appleMini=appleMusic?.renderMini();if(appleMini){if(modal){appleMini.inert=true;appleMini.setAttribute('aria-hidden','true');}fragment.append(appleMini);}
  if(state.sheet||state.expanded){
   const sheetRoot=sheet();

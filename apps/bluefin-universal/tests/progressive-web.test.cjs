@@ -21,7 +21,7 @@ class Element{
  get textContent(){return this.text+this.children.map(c=>c.textContent||'').join(' ');}
 }
 function browserFailure(message){return Object.assign(Error(message),{bluefinBrowserCapability:true});}
-function setup({meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false,cookieStatus=200,cookieMalformed=false,cookieCreateStatus=200,tvAdvertisement=true,nativeHls=true,audioPlayable=true,launchCode='',engine,apiResponse,language="en-US"}={}){
+function setup({meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false,cookieStatus=200,cookieMalformed=false,cookieCreateStatus=200,tvAdvertisement=true,nativeHls=true,audioPlayable=true,launchCode='',engine,apiResponse,appleMusicCreate,language="en-US"}={}){
  const root=new Element('div'),video=new Element('video'),labels=new Map(),events={},documentEvents={},requests=[],pending={};
  Object.assign(video,{paused:true,duration:60,currentTime:0,src:'',
   pause(){this.paused=true;},load(){},play(){this.paused=false;this.playCalls=(this.playCalls||0)+1;return Promise.resolve();},canPlayType(type){return (type==='audio/mpeg'?audioPlayable:nativeHls)?'probably':'';}});
@@ -68,6 +68,7 @@ function setup({meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false
    CustomEvent:class {constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchEvent:event=>events[event.type]?.(event),
   isSecureContext:true,WebAssembly:undefined});
  context.window=context;
+  if(appleMusicCreate)context.BluefinAppleMusic={create:appleMusicCreate};
  context.takeBluefinLaunch=()=>{const code=launchCode;launchCode='';return code;};
  context.BluefinRuntime={engine:engine||(async()=>{throw browserFailure(meshFailure?'Blocked optional engine':'Wasm unavailable');}),ready:()=>null,
   bounded:promise=>promise};
@@ -76,7 +77,7 @@ function setup({meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false
  Object.defineProperty(context,'sessionStorage',{get(){throw Error('Default view touched sessionStorage');}});
  vm.runInContext(source('local-music.js'),context);
  vm.runInContext(source('browse-window.js'),context);
- const script=source('native-view.js').replace(/\}\)\(\);\s*$/,'globalThis.contract={youtubeVideoDestination,openYouTubePlayer,closeYouTubePlayer,offerRow,enterWatchRoom,leaveWatchRoom,perform,lookupSearchFacet,artworkSource,artKey,validateSingManifest,singPcm,singLyrics,prepareSing,activateSing,retireSing,runSing,seekLyric,sportsLogo,followSportsTeam,loadLyrics,pumpArtwork,clearImages,state,connect,signIn,navigate,openItem,beginMesh,play,signOut,stopPlayback,render,nativeLeasePath,tvLeasePath,leaseRequest,issueInvite,openLocalMusic,addLocalFiles,localItems,localOwner,loadRoute,reportProgress,playbackTimeline,seekPlayback,toggleShuffle,playShuffled,startSearch,openSearch,searchCall,loadMoreSearch,loadSearchFacets,recordHomeSearch,clearHomeSearchHistory,importInvitationImage:readInvitationImage};})();');
+ const script=source('native-view.js').replace(/\}\)\(\);\s*$/,'globalThis.contract={openPublicBrowse,searchPublicCatalog,openAppleMusicPage,openAccountConnection,youtubeVideoDestination,openYouTubePlayer,closeYouTubePlayer,offerRow,enterWatchRoom,leaveWatchRoom,perform,lookupSearchFacet,artworkSource,artKey,validateSingManifest,singPcm,singLyrics,prepareSing,activateSing,retireSing,runSing,seekLyric,sportsLogo,followSportsTeam,loadLyrics,pumpArtwork,clearImages,state,connect,signIn,navigate,openItem,beginMesh,play,signOut,stopPlayback,render,nativeLeasePath,tvLeasePath,leaseRequest,issueInvite,openLocalMusic,addLocalFiles,localItems,localOwner,loadRoute,reportProgress,playbackTimeline,seekPlayback,toggleShuffle,playShuffled,startSearch,openSearch,searchCall,loadMoreSearch,loadSearchFacets,recordHomeSearch,clearHomeSearchHistory,importInvitationImage:readInvitationImage};})();');
  vm.runInContext(script,context);
  return {context,ui:context.contract,root,video,requests,events,documentEvents,item,pending};
 }
@@ -729,7 +730,7 @@ test('default public search discovers TV, movies, music, credited people, and da
    }});
   }
  }});
- await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.includes('Search media')).listeners.click();
+ await findElement(t.root,e=>e.id==='bluefin-navigation-search').listeners.click();
  await t.ui.startSearch('fixture');
  assert.equal(t.requests.filter(request=>new URL(request.url).hostname!=='bluefin.test').length,4);
  assert.equal(t.requests.filter(request=>new URL(request.url).pathname==='/Bluefin/Catalog/Search').length,6);
@@ -762,7 +763,7 @@ test('public film search uses a bounded close-match lookup when the exact catalo
    {mainsnak:{datavalue:{value:{id:'Q20650540'}}}}
   ]}}}});
  }});
- await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.includes('Search media')).listeners.click();
+ await findElement(t.root,e=>e.id==='bluefin-navigation-search').listeners.click();
  await t.ui.startSearch('Spirted Away',{scope:'movies'});
  assert.match(t.root.textContent,/Spirited Away.*Anime film/);
  assert.equal(t.requests.filter(request=>new URL(request.url).hostname==='www.wikidata.org').length,4);
@@ -1066,7 +1067,7 @@ test('a film result displays a licensed Commons poster and exact watch links bef
     claim('https://www.netflix.com/title/80112233/redirect'),claim('https://www.netflix.com')]
   }}}});
  }});
- await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.includes('Search media')).listeners.click();
+ await findElement(t.root,e=>e.id==='bluefin-navigation-search').listeners.click();
  await t.ui.startSearch('Film Fixture',{scope:'movies'});
  assert(findElement(t.root,e=>e.src==='https://thumb.wikimedia.org/wikipedia/commons/thumb/0/00/Film_poster.png/250px-Film_poster.png'));
  assert.equal(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Poster Artist').href,'https://commons.wikimedia.org/wiki/File:Film_poster.png');
@@ -1110,7 +1111,7 @@ test('film selection stays in Bluefin and offers a direct player or exact provid
    P9586:[claim('unused')]
   }}}});
  }});
- await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.includes('Search media')).listeners.click();
+ await findElement(t.root,e=>e.id==='bluefin-navigation-search').listeners.click();
  await t.ui.startSearch('Blade Runner',{scope:'movies'});
  assert.equal(t.ui.state.session,null);
  const selection=findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|Q184843');
@@ -1146,7 +1147,7 @@ test('series lookup resolves an exact TVmaze identity and goes straight to the p
    return jsonReply({entities:{Q1234:{claims:{P1874:[claim('80057281')],P6467:[claim('e47078f3-1c0e-49a8-9da9-c571a7a20fec')]}}}});
   }
  }});
- await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.includes('Search media')).listeners.click();
+ await findElement(t.root,e=>e.id==='bluefin-navigation-search').listeners.click();
  await t.ui.startSearch('example',{scope:'tvShows'});
  await findElement(t.root,e=>e.dataset.focusKey==='public-title|series|47').listeners.click();
  assert.equal(t.ui.state.route.kind,'public-detail');
@@ -2721,4 +2722,110 @@ test('another provider destroys YouTube output without resuming it automatically
  t.events['bluefin-external-playback']({detail:{provider:'appleMusic'}});
  assert.equal(players[0].destroys,1);assert.equal(players[0].frame.src,'about:blank');
  assert.equal(t.video.src,'');
+});
+
+
+test('first-run Home offers real public browsing and Connect without account or provider requests',()=>{
+ const t=setup();
+ assert.equal(t.ui.state.phase,'browse');assert.equal(t.ui.state.route.kind,'public_home');
+ assert.equal(t.ui.state.session,null);assert.equal(t.requests.length,0);
+ assert(findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Connect'));
+ assert(findElement(t.root,e=>e.id==='bluefin-public-search'&&e.type==='search'));
+ assert.match(t.root.textContent,/Search ideas/);assert.match(t.root.textContent,/Starting points for a public catalog search/);
+ assert.match(t.root.textContent,/Open local music/);assert.match(t.root.textContent,/Install Bluefin/);
+ assert(!/Continue Watching|Picked for You|Trending|Popular now/.test(t.root.textContent));
+});
+test('anonymous category navigation keeps public functions available and names live-TV prerequisites',async()=>{
+ const t=setup();
+ for(const title of ['Movies','TV Shows','Music','Sports']){
+  await t.ui.navigate(title);t.ui.render();
+  assert.equal(t.ui.state.route.kind,'public_category');assert.equal(t.ui.state.route.title,title);
+  assert(findElement(t.root,e=>e.id==='bluefin-public-search'));assert.equal(t.ui.state.session,null);
+ }
+ await t.ui.navigate('Live TV');t.ui.render();
+ assert.match(t.root.textContent,/Connect a Bluefin library to browse its live channels and program guide/);
+ assert(!findElement(t.root,e=>e.id==='bluefin-public-search'));
+ assert.equal(t.requests.length,0);
+ await t.ui.navigate('Home');t.ui.render();assert.equal(t.ui.state.route.kind,'public_home');
+});
+test('the prominent Connect action opens existing trusted connection choices without signing in',async()=>{
+ const t=setup();
+ await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Connect').listeners.click();
+ assert.equal(t.ui.state.phase,'connect');assert.equal(t.ui.state.session,null);assert.equal(t.requests.length,0);
+ assert.match(t.root.textContent,/Connect with QR and passkey/);assert.match(t.root.textContent,/Server address/);
+ assert(findElement(t.root,e=>e.tagName==='INPUT'&&e.type==='url'));
+ await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Back to Home').listeners.click();
+ assert.equal(t.ui.state.route.kind,'public_home');assert.equal(t.requests.length,0);
+ await t.ui.navigate('Collections');t.ui.render();
+ assert.equal(t.ui.state.phase,'connect');assert.equal(t.ui.state.session,null);assert.equal(t.requests.length,0);
+});
+test('a labeled Home search idea queries real public adapters without credentials and returns to Home',async()=>{
+ const t=setup({apiResponse:url=>{
+  if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[],nextPage:null});
+  if(url.hostname==='www.wikidata.org')return jsonReply(url.searchParams.get('action')==='query'?{query:{search:[]}}:{search:[],entities:{}});
+ }});
+ await findElement(t.root,e=>e.getAttribute('aria-label')==='Search Movies for Arrival').listeners.click();
+ assert.equal(t.ui.state.route.kind,'search');assert.equal(t.ui.state.route.query,'Arrival');
+ assert.equal(t.ui.state.route.filters.scope,'movies');assert.equal(t.ui.state.session,null);
+ assert(t.requests.some(r=>new URL(r.url).pathname==='/Bluefin/Catalog/Search'&&new URL(r.url).searchParams.get('query')==='Arrival'));
+ assert(t.requests.every(r=>r.options.credentials==='omit'&&r.options.redirect==='error'&&!r.options.headers?.Authorization));
+ assert(!t.requests.some(r=>/Users|Authenticate|Discovery|YouTube|AppleMusic/.test(new URL(r.url).pathname)));
+ await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Back').listeners.click();
+ assert.equal(t.ui.state.route.kind,'public_home');assert.equal(t.ui.state.phase,'browse');
+});
+test('public search from a category returns to that category and never loads private library rows',async()=>{
+ const t=setup({apiResponse:url=>{
+  if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[],nextPage:null});
+  if(url.hostname==='api.tvmaze.com')return jsonReply([]);
+  if(url.hostname==='www.wikidata.org')return jsonReply({search:[],entities:{}});
+ }});
+ await t.ui.navigate('TV Shows');
+ const input=findElement(t.root,e=>e.id==='bluefin-public-search');input.value='Blue Planet';
+ const form=findElement(t.root,e=>e.tagName==='FORM'&&e.children.includes(input));
+ form.onsubmit({preventDefault(){}});
+ await until(()=>t.ui.state.route.kind==='search'&&!t.ui.state.route.loading);
+ assert.equal(t.ui.state.route.filters.scope,'tvShows');assert.equal(t.ui.state.session,null);
+ await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Back').listeners.click();
+ assert.equal(t.ui.state.route.kind,'public_category');assert.equal(t.ui.state.route.title,'TV Shows');
+ assert(!t.requests.some(r=>/\/Users\/|\/Items/.test(new URL(r.url).pathname)));
+});
+test('leaving a pending public search cannot replace Home with a late result',async()=>{
+ let finish;
+ const t=setup({apiResponse:async url=>{
+  if(url.pathname==='/Bluefin/Catalog/Search'&&url.searchParams.get('kind')==='movie')return new Promise(resolve=>{finish=()=>resolve(jsonReply({results:[],nextPage:null}));});
+  if(url.hostname==='www.wikidata.org')return jsonReply({search:[],entities:{}});
+ }});
+ const pending=t.ui.searchPublicCatalog('Arrival','movies');await until(()=>finish);
+ await t.ui.navigate('Home');finish();await pending;t.ui.render();
+ assert.equal(t.ui.state.route.kind,'public_home');assert.equal(t.ui.state.search,null);
+ assert.equal(t.ui.state.session,null);assert.match(t.root.textContent,/Welcome to Bluefin/);
+});
+test('public navigation preserves the local music library and keeps its route account-free',async()=>{
+ const t=setup();t.ui.openLocalMusic();
+ await t.ui.addLocalFiles([new File(['ID3synthetic local bytes'],'First track.mp3',{type:'audio/mpeg'})]);
+ const ids=t.ui.localItems().map(item=>item.Id);
+ await t.ui.navigate('Home');t.ui.render();assert.equal(t.ui.state.route.kind,'public_home');
+ assert.equal(t.ui.state.local,true);assert.deepEqual(t.ui.localItems().map(item=>item.Id),ids);
+ await t.ui.navigate('Music');t.ui.render();
+ assert.equal(t.ui.state.route.kind,'local_music');assert.match(t.root.textContent,/First track/);
+ assert.equal(t.ui.state.session,null);assert.equal(t.requests.length,0);
+});
+test('Apple Music opens a full Music page through its explicit provider interface',async()=>{
+ let hooks,prepares=0,renders=0;
+ const t=setup({appleMusicCreate:options=>{
+  hooks=options;return {bind(){},prepare:async()=>{prepares++;},stop:async()=>{},disconnect:async()=>{},
+   renderMini:()=>null,renderPanel:()=>{renders++;const panel=new Element('section');panel.className='apple-music-panel';panel.textContent='Apple Music library';return panel;}};
+ }});
+ await t.ui.navigate('Music');t.ui.render();
+ await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Open Apple Music').listeners.click();
+ assert.equal(t.ui.state.route.kind,'apple_music');assert.equal(t.ui.state.sheet,null);
+ assert.equal(prepares,1);assert(renders>0);assert.equal(hooks.context().available,false);
+ assert(findElement(t.root,e=>e.tagName==='MAIN'&&e.dataset.page==='apple_music'));
+ assert(!findElement(t.root,e=>e.getAttribute('role')==='dialog'));
+ assert.equal(t.requests.length,0);
+ await t.ui.navigate('Home');await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ await t.ui.navigate('Music');t.ui.render();
+ await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.includes('Apple Music')).listeners.click();
+ assert.equal(t.ui.state.route.kind,'apple_music');assert.equal(t.ui.state.sheet,null);assert.equal(prepares,2);
+ assert.equal(hooks.context().available,true);
 });
