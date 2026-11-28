@@ -732,18 +732,19 @@ svg{stroke-width:1.9}
 /* Apple Music library and catalog views share the full page and offer sheet. */
 .apple-music-panel{min-width:0}
 .apple-music-panel button{min-width:44px;min-height:44px}
+.apple-music-panel a{display:inline-flex;align-items:center;min-height:44px}
 .apple-music-panel .actions{gap:8px}
 .apple-music-panel .actions>*{flex:0 1 auto}
-.apple-music-search{min-width:0}
+.apple-music-search{min-width:0;margin-bottom:18px}
 .apple-music-search>label{flex:1 1 180px;min-width:0;margin:0}
 .apple-music-search>input{flex:1 1 240px}
 .apple-music-search>select{flex:0 1 180px}
 .apple-music-search input,.apple-music-search select{min-width:0;max-width:100%;margin:0}
-.apple-music-categories{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
+.apple-music-categories{display:flex;flex-wrap:wrap;gap:8px;min-width:0;margin-bottom:24px}
 .apple-music-categories button{border-radius:999px;padding:10px 16px}
 .apple-music-categories button[aria-pressed=true],.apple-music-categories button[aria-current=page]{background:var(--primary);border-color:var(--primary);color:var(--on-primary);font-weight:650}
 .apple-music-section{display:grid;gap:14px;min-width:0}
-.apple-music-section+.apple-music-section{margin-top:12px}
+.apple-music-section+.apple-music-section{margin-top:28px}
 .apple-music-section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .apple-music-section-heading h3{margin:0}
 .apple-music-section-heading button{flex:none}
@@ -755,6 +756,7 @@ svg{stroke-width:1.9}
 .apple-music-item-row{display:flex;align-items:center;gap:14px;min-width:0;min-height:76px;padding:12px 0}
 .apple-music-item-row>img{display:block;flex:none;width:56px;height:56px;object-fit:cover;border-radius:9px;background:var(--tint)}
 .apple-music-item-row>.grow{display:grid;gap:4px;flex:1;min-width:0}
+.apple-music-item-row>button.grow{text-align:start;padding:8px 0;border:0;background:transparent}
 .apple-music-item-row strong,.apple-music-item-row small{display:block;overflow-wrap:anywhere}
 .apple-music-item-row>.actions{flex:0 1 auto;flex-wrap:wrap;margin:0;justify-content:flex-end}
 .apple-music-results>.apple-music-item-row+.apple-music-item-row{border-top:1px solid var(--line)}

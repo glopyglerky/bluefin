@@ -33,7 +33,7 @@ const appleMusic=window.BluefinAppleMusic?.create({
  changed:()=>{if(!pageRetired)render();},
  beforePlay:async()=>{if(watchRoom)await leaveWatchRoom();await stopPlayback();},
  broadcast:beginExternalPlayback,
- open:()=>openAppleMusicPage()
+ open:()=>openAppleMusicPage(true)
 });
 // Account identity survives a reload; epoch invalidates work from retired sessions.
 let musicServicesLaunch=new URL(location.href).searchParams.get('music-services')==='1';
@@ -1552,12 +1552,17 @@ function publicBrowseView(){
  }
  main.append(status(),sourceFooter());return main;
 }
-async function openAppleMusicPage(){
+async function openAppleMusicPage(showPlayer=false){
  if(!appleMusic)throw Error('Reload Bluefin to load Apple Music controls.');
  assertLive();routeController?.abort();appleMusic.bind();if(!state.session&&!state.local)state.phase='browse';
  if(state.route.kind!=='apple_music')state.back.push({...state.route});
- state.tab='Music';state.route={kind:'apple_music',title:'Apple Music'};state.sheet=null;state.expanded=false;render();
+ state.tab='Music';state.route={kind:'apple_music',title:'Apple Music'};state.sheet=null;state.expanded=false;
+ const route=state.route;render();
  await appleMusic.prepare().catch(()=>{});
+ if(showPlayer&&!pageRetired&&state.route===route){
+  const player=root.querySelector?.('.apple-music-player');
+  if(player){player.tabIndex=-1;player.setAttribute('aria-label','Apple Music Now Playing');player.focus?.({preventScroll:true});player.scrollIntoView?.({block:'start'});}
+ }
 }
 function appleMusicPage(){
  const main=node('main',undefined,'app-main apple-music-page');main.id='content';main.dataset.page='apple_music';
