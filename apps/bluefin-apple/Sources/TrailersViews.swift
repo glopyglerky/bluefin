@@ -114,7 +114,11 @@ struct TrailersDetailView: View {
                     Label("Play \(trailer.Name ?? "trailer")", systemImage: "play.fill")
                 }.disabled(busy || library.startingPlayback)
             }
-            ForEach(detail.providers) { provider in TrailersProviderButton(provider: provider) }
+            ForEach(detail.providers) { provider in
+                if YouTubeVideoButton.supports(url: provider.url) {
+                    YouTubeVideoButton(url: provider.url, title: detail.item.Name ?? "YouTube trailer")
+                } else { TrailersProviderButton(provider: provider) }
+            }
             if detail.localTrailers.isEmpty && detail.providers.isEmpty {
                 Text("No trailers available for this title.").foregroundStyle(.secondary)
             }

@@ -42,6 +42,7 @@ function setup({meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false
   if(u.pathname==='/System/Info/Public')body={ServerName:'Bluefin'};
   else if(u.pathname==='/Bluefin/Accounts/Options')body={passkeys:true,quickConnect:true};
   else if(u.pathname==='/Users/AuthenticateByName')body={AccessToken:'synthetic-private-bearer',User:{Id:user,Name:'Listener'}};
+  else if(u.pathname==='/Bluefin/YouTube/Prepare')body={schemaVersion:1,videoId:JSON.parse(options.body).videoId,availability:'ready',embeddable:true,madeForKids:false,checkedAt:Math.floor(Date.now()/1000),expiresAt:Math.floor(Date.now()/1000)+300};
   else if(u.pathname==='/Bluefin/Home/Recommendations')return new Response('{}',{status:404});
   else if(u.pathname==='/Movies/Recommendations')body=[];
   else if(u.pathname==='/Bluefin/Capabilities')body={protocolVersion:1,viewer:{userId:user},librarySearch:{version:1,explicitSort:true,sortBy:['SortName','DateCreated','PremiereDate'],sortOrder:['Ascending','Descending']}};
@@ -64,6 +65,7 @@ function setup({meshFailure=false,leaseOrigin='',holdLogin=false,holdLease=false
  const context=vm.createContext({document,location:new URL(document.baseURI),navigator:{language},
   crypto:webcrypto,URL,Uint8Array,Uint32Array,Blob,File,TextEncoder,TextDecoder,AbortController,Response,fetch,
   performance,setTimeout,clearTimeout,setInterval:()=>1,clearInterval(){},addEventListener:register,
+   CustomEvent:class {constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchEvent:event=>events[event.type]?.(event),
   isSecureContext:true,WebAssembly:undefined});
  context.window=context;
  context.takeBluefinLaunch=()=>{const code=launchCode;launchCode='';return code;};
@@ -2091,6 +2093,17 @@ test('missing primary art falls back to a title thumbnail without losing the aut
  t.context.document.querySelectorAll=()=>[];t.ui.clearImages();await t.ui.signOut();
 });
 
+function youtubeAccount(t){
+ if(!t.ui.state.session)t.ui.state.session={token:'synthetic-private-bearer',user:'11111111111141118111111111111111',name:'Listener'};
+ t.ui.state.base=new URL('/',t.context.location).href;
+}
+async function openTestYouTube(t,...args){
+ youtubeAccount(t);
+ await t.ui.openYouTubePlayer(...args);
+ const dialog=t.context.document.body.children.filter(e=>e.id==='bluefin-provider-player'&&!e.removed).at(-1);
+ const consent=dialog&&findElement(dialog,e=>e.dataset.focusKey==='youtube-consent');
+ if(consent)return consent.listeners.click();
+}
 function fakeYouTube(t){
  const players=[];
  t.context.YT={Player:function(frame,options){
@@ -2110,7 +2123,7 @@ test('YouTube embedding accepts only an exact video on a known HTTPS YouTube hos
  const t=setup(),id='M7lc1UVf-VE';
  for(const url of [
   'https://www.youtube.com/watch?v='+id,'https://youtube.com/watch?v='+id,
-  'https://m.youtube.com/watch?v='+id,'https://music.youtube.com/watch?v='+id,
+  'https://m.youtube.com/watch?v='+id,
   'https://youtu.be/'+id,'https://www.youtube.com/shorts/'+id,
   'https://www.youtube.com/live/'+id,'https://www.youtube.com/embed/'+id,
  ])assert.equal(t.ui.youtubeVideoDestination(url)?.videoId,id,url);
@@ -2118,7 +2131,8 @@ test('YouTube embedding accepts only an exact video on a known HTTPS YouTube hos
  assert.equal(t.ui.youtubeVideoDestination(source).url,source);
  assert.equal(t.ui.youtubeVideoDestination(source).start,3723);
  for(const url of [
-  'http://www.youtube.com/watch?v='+id,'https://youtube.com.evil.example/watch?v='+id,
+  'https://music.youtube.com/watch?v='+id,'https://youtu.be/'+id+'?t=1&start=2','https://youtu.be/'+id+'?t=-1','https://youtu.be:443/'+id,
+   'http://www.youtube.com/watch?v='+id,'https://youtube.com.evil.example/watch?v='+id,
   'https://www.youtube.com@evil.example/watch?v='+id,'https://evil.example@www.youtube.com/watch?v='+id,
   'https://www.youtube.com/watch?v='+id+'&v=AAAAAAAAAAA','https://www.youtube.com/watch?v=too-short',
   'https://www.youtube.com/playlist?list=PL123','https://www.youtube.com/@channel',
@@ -2146,7 +2160,7 @@ test('offers keep exact external actions and load no YouTube resources before a 
 });
 test('official YouTube player stays mounted through catalog renders and never uses a media lease',async()=>{
  const t=setup(),players=fakeYouTube(t),source='https://www.youtube.com/watch?v=M7lc1UVf-VE&t=62&feature=share';
- await t.ui.openYouTubePlayer(source,'Public catalog video');
+ await openTestYouTube(t,source,'Public catalog video');
  try{
   assert.equal(players.length,1);
   const {frame,options}=players[0],url=new URL(frame.src);
@@ -2177,7 +2191,7 @@ test('official YouTube player stays mounted through catalog renders and never us
 test('YouTube denial and unavailable errors retire playback but keep the exact external fallback',async()=>{
  for(const code of [2,5,100,101,150,153]){
   const t=setup(),players=fakeYouTube(t),source='https://youtu.be/M7lc1UVf-VE?feature=share';
-  await t.ui.openYouTubePlayer(source,'Video');
+  await openTestYouTube(t,source,'Video');
   try{
    const player=players[0],dialog=findElement(t.context.document.body,e=>e.id==='bluefin-provider-player');
    player.options.events.onError({data:code,target:player});
@@ -2191,12 +2205,12 @@ test('YouTube denial and unavailable errors retire playback but keep the exact e
    const fallback=findElement(dialog,e=>e.tagName==='A'&&e.href===source);
    assert(fallback);assert.equal(fallback.target,'_blank');assert.equal(fallback.rel,'noopener noreferrer');
    fallback.listeners.click();assert.equal(dialog.removed,true);
-   assert.equal(t.video.src,'');assert.equal(t.requests.length,0);
+   assert.equal(t.video.src,'');assert.equal(t.requests.length,1);
   }finally{t.ui.closeYouTubePlayer();}
  }
 });
 test('closing a player while the official API loads cannot create a late iframe',async()=>{
- const t=setup(),pending=t.ui.openYouTubePlayer('https://youtu.be/M7lc1UVf-VE','Video');
+ const t=setup(),pending=openTestYouTube(t,'https://youtu.be/M7lc1UVf-VE','Video');
  await until(()=>t.context.document.head.children.length===1);
  const script=t.context.document.head.children[0],dialog=findElement(t.context.document.body,e=>e.id==='bluefin-provider-player');
  assert.equal(script.src,'https://www.youtube.com/iframe_api');
@@ -2204,10 +2218,10 @@ test('closing a player while the official API loads cannot create a late iframe'
  t.ui.closeYouTubePlayer();assert.equal(dialog.removed,true);
  const players=fakeYouTube(t);t.context.onYouTubeIframeAPIReady();await pending;
  assert.equal(players.length,0);assert(!findElement(dialog,e=>e.tagName==='IFRAME'));
- assert.equal(t.video.src,'');assert.equal(t.requests.length,0);
+ assert.equal(t.video.src,'');assert.equal(t.requests.length,1);
 });
 test('YouTube script failure and player timeout leave the exact link usable',async()=>{
- const t=setup(),source='https://youtu.be/M7lc1UVf-VE?feature=share',pending=t.ui.openYouTubePlayer(source,'Video');
+ const t=setup(),source='https://youtu.be/M7lc1UVf-VE?feature=share',pending=openTestYouTube(t,source,'Video');
  await until(()=>t.context.document.head.children.length===1);
  const script=t.context.document.head.children[0];script.onerror();await pending;
  let dialog=findElement(t.context.document.body,e=>e.id==='bluefin-provider-player');
@@ -2216,7 +2230,7 @@ test('YouTube script failure and player timeout leave the exact link usable',asy
  const deadlines=new Map();let next=1;
  t.context.setTimeout=(callback,delay)=>{const id=next++;deadlines.set(id,{callback,delay});return id;};
  t.context.clearTimeout=id=>deadlines.delete(id);
- const players=fakeYouTube(t);await t.ui.openYouTubePlayer(source,'Video');
+ const players=fakeYouTube(t);await openTestYouTube(t,source,'Video');
  dialog=t.context.document.body.children.at(-1);
  const timeout=[...deadlines.values()].find(entry=>entry.delay===15000);assert(timeout);timeout.callback();
  assert.match(dialog.textContent,/did not become ready/);assert(findElement(dialog,e=>e.href===source));
@@ -2225,7 +2239,7 @@ test('YouTube script failure and player timeout leave the exact link usable',asy
 test('navigation, Escape, account exit and page exit destroy the active YouTube player',async()=>{
  for(const exit of ['close','route','escape','signout','pagehide']){
   const t=setup(),players=fakeYouTube(t);
-  await t.ui.openYouTubePlayer('https://youtu.be/M7lc1UVf-VE','Video');
+  await openTestYouTube(t,'https://youtu.be/M7lc1UVf-VE','Video');
   const player=players[0],dialog=t.context.document.body.children.at(-1);
   player.options.events.onReady({target:player});
   if(exit==='close')findElement(dialog,e=>e.tagName==='BUTTON').listeners.click();
@@ -2258,7 +2272,7 @@ test('starting YouTube retires the existing library lease without using the prov
  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);await t.ui.play(t.item);
  const count=t.requests.filter(r=>r.options.method==='POST'&&new URL(r.url).pathname.endsWith('/leases')).length;
  assert.equal(count,1);
- await t.ui.openYouTubePlayer('https://youtu.be/M7lc1UVf-VE','Video');
+ await openTestYouTube(t,'https://youtu.be/M7lc1UVf-VE','Video');
  try{
   players[0].options.events.onReady({target:players[0]});
   assert.equal(t.video.src,'');assert.equal(t.ui.state.player,null);
@@ -2298,11 +2312,12 @@ test('YouTube offer action keeps keyboard focus inside the dialog and returns to
  const country=findElement(t.root,e=>e.tagName==='SELECT'&&e.id==='search-offer-country');
  country.value='US';await country.onchange();
  const key='youtube-play|youtube-fixture',start=findElement(t.root,e=>e.dataset.focusKey===key);
- assert(start);start.focus();await start.listeners.click();
+ assert(start);youtubeAccount(t);start.focus();await start.listeners.click();
+  await findElement(document.body.children.at(-1),e=>e.dataset.focusKey==='youtube-consent').listeners.click();
  try{
   assert.equal(players.length,1);players[0].options.events.onReady({target:players[0]});
   const dialog=findElement(document.body,e=>e.id==='bluefin-provider-player'),close=findElement(dialog,e=>e.tagName==='BUTTON');
-  const fallback=findElement(dialog,e=>e.tagName==='A');
+  const fallback=findElement(dialog,e=>e.tagName==='A'&&e.href===offer.destinations[0].url);
   assert.equal(document.activeElement,close);
   fallback.focus();let prevented=false;
   t.documentEvents.keydown({key:'Tab',shiftKey:false,preventDefault(){prevented=true;}});
@@ -2322,7 +2337,7 @@ test('HTTP application origins can embed the HTTPS YouTube player with their exa
  t.context.origin='http://192.0.2.10:8096';t.context.isSecureContext=false;
  const row=t.ui.offerRow(youtubeOffer(source));
  assert(findElement(row,e=>e.tagName==='BUTTON'&&e.textContent.includes('Play in Bluefin')));
- await t.ui.openYouTubePlayer(source,'Video');
+ await openTestYouTube(t,source,'Video');
  try{
   assert.equal(players.length,1);players[0].options.events.onReady({target:players[0]});
   const url=new URL(players[0].frame.src);
@@ -2330,7 +2345,7 @@ test('HTTP application origins can embed the HTTPS YouTube player with their exa
   assert.equal(url.searchParams.get('origin'),'http://192.0.2.10:8096');
   assert.equal(players[0].frame.referrerPolicy,'strict-origin-when-cross-origin');
   assert(!players[0].frame.src.includes('view=public'));assert(!players[0].frame.src.includes('#detail'));
-  assert.equal(t.requests.length,0);assert.equal(t.video.src,'');
+  assert.equal(t.requests.length,1);assert.equal(t.video.src,'');
  }finally{t.ui.closeYouTubePlayer();}
 });
 
@@ -2626,4 +2641,84 @@ test('catalog detail enrichment preserves initial identity constraints',async()=
    assert(!t.requests.some(row=>row.options.method==='POST'&&new URL(row.url).pathname==='/Bluefin/Web/v1/leases'));
   }
  }
+});
+test('YouTube requires consent and a connected account before any eligibility or player request',async()=>{
+ const t=setup(),players=fakeYouTube(t),source='https://youtu.be/M7lc1UVf-VE';
+ await t.ui.openYouTubePlayer(source,'Video');
+ let dialog=t.context.document.body.children.at(-1);
+ assert.match(dialog.textContent,/Connect your Bluefin library/);
+ assert(!findElement(dialog,e=>e.dataset.focusKey==='youtube-consent'));
+ assert.equal(t.requests.length,0);assert.equal(players.length,0);t.ui.closeYouTubePlayer();
+ youtubeAccount(t);await t.ui.openYouTubePlayer(source,'Video');
+ dialog=t.context.document.body.children.at(-1);
+ assert(findElement(dialog,e=>e.dataset.focusKey==='youtube-consent'));
+ assert.match(dialog.textContent,/Made for Kids/);
+ assert(findElement(dialog,e=>e.href==='https://www.youtube.com/t/terms'));
+ assert(findElement(dialog,e=>e.href==='https://policies.google.com/privacy'));
+ assert.equal(t.requests.length,0);assert.equal(players.length,0);
+ t.ui.closeYouTubePlayer();
+});
+test('YouTube unknown, stale, mismatched and denied metadata keep external fallback without loading the SDK',async()=>{
+ const now=Math.floor(Date.now()/1000),source='https://youtu.be/M7lc1UVf-VE';
+ const valid={schemaVersion:1,videoId:'M7lc1UVf-VE',availability:'ready',embeddable:true,madeForKids:false,checkedAt:now,expiresAt:now+300};
+ for(const change of [
+  {availability:'notConfigured',madeForKids:null,embeddable:null,checkedAt:null,expiresAt:null},
+  {availability:'notFound'}, {availability:'notEmbeddable',embeddable:false},
+  {videoId:'AAAAAAAAAAA'}, {madeForKids:undefined}, {madeForKids:null},
+  {checkedAt:now-301,expiresAt:now-1}, {checkedAt:now+60,expiresAt:now+300},
+  {expiresAt:now+301}, {schemaVersion:2},
+ ]){
+  const t=setup({apiResponse:url=>url.pathname==='/Bluefin/YouTube/Prepare'?jsonReply({...valid,...change}):undefined});
+  await openTestYouTube(t,source,'Video');
+  const dialog=t.context.document.body.children.at(-1);
+  assert(findElement(dialog,e=>e.href===source));
+  assert.equal(t.context.document.head.children.length,0);
+  assert(!findElement(dialog,e=>e.tagName==='IFRAME'));
+  assert.match(dialog.textContent,/Open (?:this video|it) on YouTube/);
+  assert.equal(t.requests.length,1);t.ui.closeYouTubePlayer();
+ }
+});
+test('YouTube Made for Kids plays without Bluefin playback history or analytics',async()=>{
+ const now=Math.floor(Date.now()/1000);
+ const t=setup({apiResponse:url=>url.pathname==='/Bluefin/YouTube/Prepare'?jsonReply({
+  schemaVersion:1,videoId:'M7lc1UVf-VE',availability:'ready',embeddable:true,madeForKids:true,checkedAt:now,expiresAt:now+300}):undefined});
+ const players=fakeYouTube(t);
+ await openTestYouTube(t,'https://youtu.be/M7lc1UVf-VE','Video');
+ players[0].options.events.onReady();
+ assert.equal(t.requests.length,1);
+ const request=t.requests[0];
+ assert.equal(new URL(request.url).pathname,'/Bluefin/YouTube/Prepare');
+ assert.equal(request.options.method,'POST');
+ assert.deepEqual(JSON.parse(request.options.body),{videoId:'M7lc1UVf-VE'});
+ assert(request.options.headers.Authorization.includes('synthetic-private-bearer'));
+ assert(!request.url.includes('synthetic-private-bearer'));
+ assert(!players[0].frame.src.includes('synthetic-private-bearer'));
+ assert.equal(players[0].options.events.onStateChange,undefined);
+ assert(!players[0].frame.attributes.allow.includes('picture-in-picture'));
+ t.ui.closeYouTubePlayer();
+});
+test('late YouTube eligibility cannot attach a player after close, account change, or another provider',async()=>{
+ for(const exit of ['close','account','provider']){
+  let release;
+  const gate=new Promise(resolve=>release=resolve),now=Math.floor(Date.now()/1000);
+  const t=setup({apiResponse:async url=>{
+   if(url.pathname==='/Bluefin/YouTube/Prepare'){await gate;return jsonReply({schemaVersion:1,videoId:'M7lc1UVf-VE',
+    availability:'ready',embeddable:true,madeForKids:false,checkedAt:now,expiresAt:now+300});}
+  }}),players=fakeYouTube(t);
+  const pending=openTestYouTube(t,'https://youtu.be/M7lc1UVf-VE','Video');
+  await until(()=>t.requests.length===1);
+  if(exit==='close')t.ui.closeYouTubePlayer();
+  if(exit==='account'){t.ui.state.session={token:'new-fixture',user:'22222222222242228222222222222222'};t.ui.state.epoch++;t.ui.render();}
+  if(exit==='provider')t.events['bluefin-external-playback']({detail:{provider:'appleMusic'}});
+  release();await pending;
+  assert.equal(players.length,0,exit);assert.equal(t.context.document.head.children.length,0,exit);
+  t.ui.closeYouTubePlayer();
+ }
+});
+test('another provider destroys YouTube output without resuming it automatically',async()=>{
+ const t=setup(),players=fakeYouTube(t);
+ await openTestYouTube(t,'https://youtu.be/M7lc1UVf-VE','Video');
+ t.events['bluefin-external-playback']({detail:{provider:'appleMusic'}});
+ assert.equal(players[0].destroys,1);assert.equal(players[0].frame.src,'about:blank');
+ assert.equal(t.video.src,'');
 });

@@ -1812,24 +1812,41 @@ function offerTarget(value,provider='',allowArtistRoot=false){
 // Provider pages never enter the library media/lease pipeline. This adapter
 // presents only a validated video through YouTube's official embedded player.
 function youtubeVideoDestination(value){
+ if(typeof value!=='string'||value.length>2048||!/^https:\/\//.test(value)||/[\\%#\x00-\x20\x7f-\uffff]/.test(value))return null;
  const safe=offerTarget(value,'YouTube');if(!safe)return null;
- const url=new URL(safe),host=url.hostname.toLowerCase();
+ const exact=value.slice(8).split('/')[0],url=new URL(safe),host=url.hostname.toLowerCase();
+ if(exact!==host)return null;
+ const seen=new Set();for(const key of url.searchParams.keys()){if(seen.has(key))return null;seen.add(key);}
  let videoId='';
- if(['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com'].includes(host)){
+ if(['youtube.com','www.youtube.com','m.youtube.com'].includes(host)){
   if(url.pathname==='/watch'&&url.searchParams.getAll('v').length===1)videoId=url.searchParams.get('v');
-  else{
-   const match=url.pathname.match(/^\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{11})\/?$/);
-   if(match)videoId=match[1];
-  }
+  else{if(url.searchParams.has('v'))return null;const match=url.pathname.match(/^\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{11})\/?$/);if(match)videoId=match[1];}
  }else if(host==='youtu.be'){
-  const match=url.pathname.match(/^\/([A-Za-z0-9_-]{11})\/?$/);if(match)videoId=match[1];
+  if(url.searchParams.has('v'))return null;const match=url.pathname.match(/^\/([A-Za-z0-9_-]{11})\/?$/);if(match)videoId=match[1];
  }
- if(!/^[A-Za-z0-9_-]{11}$/.test(videoId))return null;
- const rawStart=url.searchParams.get('start')||url.searchParams.get('t')||'';
- const seconds=rawStart.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
- const start=/^\d+$/.test(rawStart)?Number(rawStart):seconds?
-  Number(seconds[1]||0)*3600+Number(seconds[2]||0)*60+Number(seconds[3]||0):0;
- return {url:safe,videoId,start:Number.isSafeInteger(start)&&start>=0&&start<=2147483647?start:0};
+ if(!/^[A-Za-z0-9_-]{11}$/.test(videoId)||url.searchParams.has('start')&&url.searchParams.has('t'))return null;
+ const rawStart=url.searchParams.get('start')??url.searchParams.get('t');
+ let start=0;
+ if(rawStart!==null){
+  if(!rawStart||rawStart.length>32)return null;
+  const seconds=rawStart.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+  if(!/^\d+$/.test(rawStart)&&!seconds)return null;
+  start=/^\d+$/.test(rawStart)?Number(rawStart):Number(seconds[1]||0)*3600+Number(seconds[2]||0)*60+Number(seconds[3]||0);
+  if(!Number.isSafeInteger(start)||start<0||start>2147483647)return null;
+ }
+ return {url:safe,videoId,start};
+}
+function youtubeAdmission(value,videoId){
+ const now=Math.floor(Date.now()/1000);
+ return value?.schemaVersion===1&&value.videoId===videoId&&value.availability==='ready'&&value.embeddable===true&&
+  typeof value.madeForKids==='boolean'&&Number.isSafeInteger(value.checkedAt)&&Number.isSafeInteger(value.expiresAt)&&
+  value.checkedAt>=0&&value.checkedAt<=now+30&&value.expiresAt>now&&value.expiresAt>value.checkedAt&&value.expiresAt-value.checkedAt<=300;
+}
+function youtubeFallback(value){
+ if(value?.availability==='notConfigured')return 'The in-app YouTube player is unavailable on this Bluefin server. Open this video on YouTube.';
+ if(value?.availability==='notEmbeddable')return 'This video’s owner does not allow embedded playback. Open it on YouTube.';
+ if(value?.availability==='notFound')return 'This video is unavailable or private. Open it on YouTube to check access.';
+ return 'This video’s playback status could not be verified. Open it on YouTube.';
 }
 function youtubePageOrigin(){
  try{const page=new URL(location.href);return ['http:','https:'].includes(page.protocol)&&!page.username&&!page.password&&page.origin!=='null'&&window.origin!=='null'?page.origin:null;}
@@ -1867,6 +1884,7 @@ function youtubeApi(){
 }
 function retireYouTubeOutput(player){
  if(!player)return;
+ player.controller?.abort();
  clearTimeout(player.timer);player.timer=null;
  try{player.api?.stopVideo?.();}catch(_){}
  try{player.api?.destroy?.();}catch(_){}
@@ -1891,7 +1909,7 @@ function youtubePlayerError(code){
 async function openYouTubePlayer(value,title,returnFocusKey){
  const destination=youtubeVideoDestination(value),origin=youtubePageOrigin();
  if(!destination||!origin)return;
- const epoch=state.epoch,route=state.route;assertLive(epoch);
+ const epoch=state.epoch,route=state.route,session=state.session;assertLive(epoch);
  const stopping=stopPlayback(),generation=youtubeGeneration;
  await stopping;
  if(pageRetired||epoch!==state.epoch||route!==state.route||generation!==youtubeGeneration)return;
@@ -1901,44 +1919,66 @@ async function openYouTubePlayer(value,title,returnFocusKey){
  heading.id='bluefin-youtube-title';dialog.setAttribute('aria-labelledby',heading.id);
  const toolbar=node('div',undefined,'toolbar'),done=button('Close player',()=>closeYouTubePlayer(),'plain');
  toolbar.append(heading,done);
- const slot=node('div',undefined,'youtube-player-slot'),message=node('p','Loading YouTube’s player…','secondary');
+ const slot=node('div',undefined,'youtube-player-slot'),message=node('p',session?'YouTube provides this video through its official player. Continue to accept YouTube’s Terms of Service and the Bluefin YouTube privacy notice below.':'Connect your Bluefin library to use the in-app player, or open this video on YouTube.','secondary');
  message.id='bluefin-youtube-status';message.setAttribute('role','status');message.setAttribute('aria-live','polite');
  dialog.setAttribute('aria-describedby',message.id);
+ const privacy=node('details'),summary=node('summary','Bluefin YouTube privacy notice');
+ privacy.append(summary,node('p','Bluefin uses YouTube API Services. When you continue, your Bluefin server sends the video ID to Google to check playback eligibility and keeps only that video’s status in memory for up to five minutes. The server does not link that metadata cache to your account.'),
+  node('p','YouTube’s player connects directly to Google and may receive your IP address, app or page identity, device information and cookies under Google’s Privacy Policy. Bluefin does not collect YouTube playback events, add these videos to your watch history, store Google credentials, or download their media. This applies to every video, including videos marked Made for Kids. Close the player to stop playback; external YouTube links use YouTube’s own service.'));
+ const policies=node('p');
+ for(const [label,href]of [['YouTube Terms of Service','https://www.youtube.com/t/terms'],['Google Privacy Policy','https://policies.google.com/privacy']]){
+  const link=node('a',label);link.href=href;link.target='_blank';link.rel='noopener noreferrer';policies.append(link,node('span',' '));
+ }
+ privacy.append(policies);
  const fallback=node('a','Open on YouTube');fallback.href=destination.url;fallback.target='_blank';fallback.rel='noopener noreferrer';
  fallback.addEventListener('click',()=>closeYouTubePlayer());
- const actions=node('div',undefined,'actions');actions.append(fallback);
- dialog.append(toolbar,slot,message,actions);
- const player=youtubePlayback={dialog,slot,message,destination,route,epoch,api:null,frame:null,timer:null,failed:false};
- const current=()=>!pageRetired&&!player.failed&&youtubePlayback===player&&epoch===state.epoch&&route===state.route;
+ const actions=node('div',undefined,'actions');
+ const player=youtubePlayback={dialog,slot,message,destination,route,epoch,session,api:null,frame:null,timer:null,failed:false,controller:new AbortController(),loading:false};
+ const current=()=>!pageRetired&&!player.failed&&youtubePlayback===player&&epoch===state.epoch&&route===state.route&&session===state.session;
  const fail=text=>{
   if(!current())return;
   player.failed=true;retireYouTubeOutput(player);message.textContent=text;message.setAttribute('role','alert');
  };
+ const consent=button('Agree and continue with YouTube',async()=>{
+  if(!current()||player.loading||!session)return;
+  player.loading=true;consent.disabled=true;message.textContent='Checking this video’s playback availability…';
+  try{
+   const eligibility=await api('Bluefin/YouTube/Prepare','POST',{videoId:destination.videoId},[],player.controller.signal);
+   if(!current())return;
+   if(!youtubeAdmission(eligibility,destination.videoId)){fail(youtubeFallback(eligibility));return;}
+   // No Bluefin analytics or history are collected for any embedded player,
+   // including madeForKids=true. The provider owns media, ads and controls.
+   if(document.hidden){fail('Return to this page and reopen the player to watch.');return;}
+   window.dispatchEvent?.(new CustomEvent('bluefin-external-playback',{detail:{provider:'youtube'}}));
+   message.textContent='Loading YouTube’s player…';
+   const api=await youtubeApi();if(!current())return;
+   if(!youtubeAdmission(eligibility,destination.videoId)||document.hidden){fail('Playback eligibility expired. Reopen the player or open this video on YouTube.');return;}
+   const frame=node('iframe');frame.id='bluefin-youtube-frame';frame.title='YouTube player: '+(catalogText(title,256)||'Video');
+   frame.width='960';frame.height='540';frame.allowFullscreen=true;
+   frame.setAttribute('allow','encrypted-media; fullscreen');
+   frame.referrerPolicy='strict-origin-when-cross-origin';
+   const embed=new URL('https://www.youtube.com/embed/'+destination.videoId);
+   for(const [key,value]of Object.entries({enablejsapi:'1',origin,playsinline:'1',controls:'1',autoplay:'0'}))embed.searchParams.set(key,value);
+   if(destination.start)embed.searchParams.set('start',String(destination.start));
+   frame.src=embed.href;player.frame=frame;slot.append(frame);consent.remove();privacy.open=false;
+   player.timer=setTimeout(()=>fail('YouTube’s player did not become ready. Open this video on YouTube.'),15000);
+   const instance=new api.Player(frame,{
+    events:{
+     onReady:()=>{if(current()){clearTimeout(player.timer);player.timer=null;message.textContent='Use YouTube’s controls to play.';}},
+     onError:event=>fail(youtubePlayerError(event.data)),
+     onAutoplayBlocked:()=>{if(current())message.textContent='Press Play in YouTube’s controls to begin.';},
+    },
+   });
+   if(current())player.api=instance;else{try{instance.stopVideo?.();}catch(_){}try{instance.destroy?.();}catch(_){}}
+  }catch(error){if(current())fail('This video’s player could not load or its availability could not be verified. Open this video on YouTube.');}
+ });
+ consent.dataset.focusKey='youtube-consent';if(session)actions.append(consent);
+ actions.append(fallback);dialog.append(toolbar,slot,message,privacy,actions);
  dialog.addEventListener('cancel',event=>{event.preventDefault();closeYouTubePlayer();});
  dialog.addEventListener('close',()=>{if(youtubePlayback===player)closeYouTubePlayer();});
  document.body.append(dialog);render();if(returnFocusKey)focusReturn={key:returnFocusKey};
  try{if(typeof dialog.showModal==='function')dialog.showModal();else dialog.setAttribute('open','');}catch(_){dialog.setAttribute('open','');}
  done.focus?.({preventScroll:true});
- try{
-  const api=await youtubeApi();if(!current())return;
-  const frame=node('iframe');frame.id='bluefin-youtube-frame';frame.title='YouTube player: '+(catalogText(title,256)||'Video');
-  frame.width='960';frame.height='540';frame.allowFullscreen=true;
-  frame.setAttribute('allow','autoplay; encrypted-media; picture-in-picture; fullscreen');
-  frame.referrerPolicy='strict-origin-when-cross-origin';
-  const embed=new URL('https://www.youtube.com/embed/'+destination.videoId);
-  for(const [key,value]of Object.entries({enablejsapi:'1',origin,playsinline:'1',controls:'1',autoplay:'0'}))embed.searchParams.set(key,value);
-  if(destination.start)embed.searchParams.set('start',String(destination.start));
-  frame.src=embed.href;player.frame=frame;slot.append(frame);
-  player.timer=setTimeout(()=>fail('YouTube’s player did not become ready. Open this video on YouTube.'),15000);
-  const instance=new api.Player(frame,{
-   events:{
-    onReady:()=>{if(current()){clearTimeout(player.timer);player.timer=null;message.textContent='Use YouTube’s controls to play.';}},
-    onError:event=>fail(youtubePlayerError(event.data)),
-    onAutoplayBlocked:()=>{if(current())message.textContent='Press Play in YouTube’s controls to begin.';},
-   },
-  });
-  if(current())player.api=instance;else{try{instance.stopVideo?.();}catch(_){}try{instance.destroy?.();}catch(_){}}
- }catch(error){fail(String(error.message||error));}
 }
 function serviceKey(service){
  return typeof service?.source==='string'&&typeof service?.id==='string'&&service.source&&service.id?
@@ -3641,6 +3681,7 @@ function render(){
  }
  scheduleVirtualViews();pumpArtwork();updateLyrics(true);syncLyricsAnimation();
 }
+window.addEventListener('bluefin-external-playback',event=>{if(event.detail?.provider!=='youtube')closeYouTubePlayer();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){try{youtubePlayback?.api?.pauseVideo?.();}catch(_){}}updateLyrics(true);syncLyricsAnimation();});
 document.addEventListener('keydown',event=>{
  if(state.capability)return;

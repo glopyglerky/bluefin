@@ -12,9 +12,13 @@ Swift shell uses Keychain, SwiftUI, AVPlayerViewController, AVAudioSession, and
 the system Now Playing and remote command APIs. Artwork uses a bounded memory
 cache, same-origin authenticated requests, and native thumbnail decoding.
 
-There is no JavaScript runtime, web view, bundled FFmpeg, or software video
-decoder in this client. Unsupported media must be remuxed or transcoded by the
-server. That decision trades broader direct-play format coverage for native
+Library and device-file playback use native AVFoundation without a web view,
+bundled FFmpeg, or software video decoder. The official YouTube video adapter
+uses Apple’s WKWebView on iOS solely to render YouTube’s visible IFrame Player,
+with its controls, ads and branding. It stops when dismissed or backgrounded;
+tvOS keeps YouTube links external. YouTube media never enters the library
+streaming, download, transcoding or watch-history path. Unsupported library
+media must be remuxed or transcoded by the server. That decision trades broader direct-play format coverage for native
 playback and a smaller client. Hardware-specific HDR, Dolby Vision, Atmos, and
 AV1 support need real-device capability checks before being advertised.
 

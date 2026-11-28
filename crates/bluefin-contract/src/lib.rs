@@ -9,6 +9,7 @@ pub mod public_catalog;
 pub mod search;
 pub mod sports;
 pub mod transport;
+pub mod youtube;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const MAX_QUEUE_ITEMS: usize = 512;
