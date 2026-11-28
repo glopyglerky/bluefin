@@ -53,6 +53,11 @@ struct RootView: View {
             if let playback = store.playback, playback.item.Type == "Audio" { MusicPlayer(playback: playback).environmentObject(store).id(playback.id) }
         }
         .environmentObject(nearby)
+        .safeAreaInset(edge: .bottom, spacing: 0) { AppleMusicAccessory(model: store.appleMusic) }
+        .task(id: store.signingOut ? nil : accountContext) {
+            guard !Task.isCancelled, accountContext == store.accountContext else { return }
+            store.appleMusic.bind(to: store)
+        }
         #if !os(tvOS)
         .sheet(isPresented: $store.deviceMusicVisible) { DeviceMusicView().environmentObject(store) }
         .safeAreaInset(edge: .bottom) { DeviceMusicAccessory(model: store.deviceMusic).environmentObject(store) }
@@ -76,7 +81,7 @@ struct RootView: View {
             store.openMeshPairing(code: url.absoluteString)
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { nearby.start(); Task { await MeshRevocationQueue.shared.retry() } }
+            if phase == .active { nearby.start(); store.appleMusic.refreshIfConnected(); Task { await MeshRevocationQueue.shared.retry() } }
             else if phase == .background { nearby.stop() }
             Task { await store.handleMeshScene(phase) }
         }
@@ -1108,6 +1113,11 @@ struct SettingsView: View {
                 Button { store.deviceMusicVisible = true } label: { Label("Music on this device", systemImage: "music.note.house") }
             }
             #endif
+            if !store.preview {
+                Section("Music services") {
+                    NavigationLink(destination: AppleMusicView()) { Label("Apple Music", systemImage: "music.note") }
+                }
+            }
             Section("Playback") {
                 NavigationLink(destination: AudioSettingsView(preferences: store.audio)) { Label("Audio and equalizer", systemImage: "slider.horizontal.3") }
                 if !store.preview { NavigationLink(destination: IrohSettingsView()) { Label("Direct Iroh transport", systemImage: "network") } }

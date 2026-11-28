@@ -46,6 +46,19 @@ struct MusicHomeView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 32) {
+                if !store.preview {
+                    NavigationLink(destination: AppleMusicView()) {
+                        HStack(spacing: 14) {
+                            Image(systemName: "music.note").font(.title2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Apple Music").font(.headline)
+                                Text("Connect your subscription and listen in Bluefin").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                        }.padding(18).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    }.buttonStyle(.plain).padding(.horizontal, 20)
+                }
                 if let featured = recommendations.first ?? recent.items.first {
                     MusicFeaturedCard(item: featured, personalized: !recommendations.isEmpty)
                         .padding(.horizontal, 20)

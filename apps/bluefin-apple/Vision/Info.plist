@@ -42,6 +42,8 @@
 	<array>
 		<string>_bluefin-mesh._udp.</string>
 	</array>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Connect Apple Music to show your library and play the music you choose in Bluefin.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to your chosen media server.</string>
 	<key>UIApplicationSceneManifest</key>

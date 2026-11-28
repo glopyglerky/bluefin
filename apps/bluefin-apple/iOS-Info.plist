@@ -57,6 +57,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan Bluefin invitation QR codes. Camera images stay on this device.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Connect Apple Music to show your library and play the music you choose in Bluefin.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to the media server you choose on your home network.</string>
 	<key>NSMicrophoneUsageDescription</key>
