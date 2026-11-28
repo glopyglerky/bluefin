@@ -33,7 +33,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var nearby = MeshNearbyBrowser()
     var body: some View {
-        Group {
+        let accountContext = store.accountContext
+        return Group {
             if store.signedIn { LibraryTabs() }
             else { TVWelcomeView() }
         }
@@ -84,9 +85,12 @@ struct RootView: View {
         .task(id: nearby.revision.uuidString + (store.session?.meshSessionId ?? "")) {
             await nearby.refresh(store.session)
         }
-        .task(id: store.session.map(OfflineLibrary.identity)) { await store.offline.connect(store.session) }
-        .task(id: store.initialHomeLoaded ? store.session.map(OfflineLibrary.identity) : nil) {
-            guard store.initialHomeLoaded else { return }
+        .task(id: store.signingOut ? nil : accountContext) {
+            guard !Task.isCancelled, !store.signingOut, accountContext == store.accountContext else { return }
+            await store.offline.connect(store.session, context: accountContext)
+        }
+        .task(id: store.initialHomeLoaded ? accountContext : nil) {
+            guard !Task.isCancelled, !store.signingOut, accountContext == store.accountContext, store.initialHomeLoaded else { return }
             await store.sports.connect(store.session)
         }
         #if BLUEFIN_SHAREPLAY

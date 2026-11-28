@@ -172,7 +172,7 @@ import CryptoKit
             // The replacement is already authorized and durable. Retire only
             // the old HTTPS session; a lost logout must not undo the switch.
             Task {
-                do { try await RustBridge.notify("logout", session: previous) }
+                do { try await RustBridge.notify("retirePreviousServerSession", session: previous) }
                 catch {
                     if session?.meshSessionId == mesh.sessionId {
                         self.error = "Connected through Iroh. Signing out the previous server-address session could not be confirmed."

@@ -24,6 +24,7 @@ private struct OfflinePage: Decodable { var Items: [OfflineRecord] }
     @Published private(set) var loading = false
     @Published var failure: String?
     private var account: String?
+    private var context: UUID?
     private var monitor: Task<Void, Never>?
     private var generation = UUID()
 
@@ -55,16 +56,16 @@ private struct OfflinePage: Decodable { var Items: [OfflineRecord] }
     func disconnect() {
         generation = UUID()
         monitor?.cancel(); monitor = nil
-        account = nil; records = []; failure = nil; loading = false
+        account = nil; context = nil; records = []; failure = nil; loading = false
     }
 
-    func connect(_ session: AccountSession?) async {
+    func connect(_ session: AccountSession?, context: UUID) async {
+        guard !Task.isCancelled else { return }
         let identity = session.map(Self.identity)
-        if account != identity {
-            generation = UUID()
-            monitor?.cancel(); monitor = nil
+        if self.context != context || account != identity {
+            disconnect()
             account = identity
-            records = []; failure = nil; loading = false
+            self.context = context
         }
         guard let session else { return }
         await refresh(session)
@@ -82,29 +83,45 @@ private struct OfflinePage: Decodable { var Items: [OfflineRecord] }
             guard generation == current, account == identity else { return }
             records = page.Items
             failure = nil
+            if records.contains(where: { $0.state == "downloading" }) {
+                monitorDownloads(session, generation: current)
+            }
         } catch is CancellationError {} catch { if generation == current { failure = error.localizedDescription } }
     }
 
+    private func monitorDownloads(_ session: AccountSession, generation current: UUID) {
+        guard generation == current, monitor == nil else { return }
+        monitor = Task { [weak self] in
+            defer {
+                if let self, self.generation == current { self.monitor = nil }
+            }
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+                guard let self, self.generation == current else { return }
+                guard !self.loading else { continue }
+                await self.refresh(session)
+                guard self.generation == current else { return }
+                if self.failure == nil && !self.records.contains(where: { $0.state == "downloading" }) { return }
+            }
+        }
+    }
+
     func download(_ item: MediaItem, session: AccountSession) async {
+        guard account == Self.identity(session) else { return }
         guard item.Type == "Audio" else { failure = "Only music can be downloaded here."; return }
         let current = generation
         do {
-            let _: OfflineRecord = try await RustBridge.call("downloadStart", session: session, fields: ["cacheRoot": try root().path, "itemId": item.Id])
-            guard generation == current, account == Self.identity(session) else { return }
-            await refresh(session)
-            monitor?.cancel()
-            monitor = Task { [weak self] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
-                    guard let self, self.generation == current else { return }
-                    await self.refresh(session)
-                    if let record = self.records.first(where: { $0.itemId == item.Id }), record.state != "downloading" { return }
-                }
+            let started: OfflineRecord = try await RustBridge.call("downloadStart", session: session, fields: ["cacheRoot": try root().path, "itemId": item.Id])
+            guard generation == current else { return }
+            if started.state == "downloading" {
+                monitorDownloads(session, generation: current)
             }
+            await refresh(session)
         } catch { if generation == current { failure = error.localizedDescription } }
     }
 
     func remove(_ record: OfflineRecord, session: AccountSession) async {
+        guard account == Self.identity(session) else { return }
         let current = generation
         do {
             let _: EmptyValue = try await RustBridge.call("downloadRemove", session: session, fields: ["cacheRoot": try root().path, "itemId": record.itemId])
@@ -113,6 +130,7 @@ private struct OfflinePage: Decodable { var Items: [OfflineRecord] }
     }
 
     func cancel(_ record: OfflineRecord, session: AccountSession) async {
+        guard account == Self.identity(session) else { return }
         let current = generation
         do {
             let _: EmptyValue = try await RustBridge.call("downloadCancel", session: session, fields: ["cacheRoot": try root().path, "itemId": record.itemId])
@@ -177,7 +195,6 @@ struct DownloadsView: View {
                 }
             }
         }.navigationTitle("Downloads")
-        .task(id: store.session.map(OfflineLibrary.identity)) { await offline.connect(store.session) }
         .bluefinRefresh { if let session = store.session { await offline.refresh(session) } }
         .alert("Downloads", isPresented: Binding(get: { offline.failure != nil }, set: { if !$0 { offline.failure = nil } })) {
             Button("OK") { offline.failure = nil }

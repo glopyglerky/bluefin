@@ -654,6 +654,10 @@ pub fn call(v: &Value) -> Result<Value> {
     if op == "logout" {
         offline::logout(v)?;
     }
+    // A same-account route replacement leaves the local download namespace active.
+    if op == "retirePreviousServerSession" && v.get("mesh").is_some() {
+        return Err(err("A replaced server session must use its original server credential."));
+    }
     let api = Api::new(v)?;
     if op == "meshAccountInvite" {
         return api.post(&["Bluefin","Accounts","Mesh","Invite"], json!({"intent":"login","lifetimeSeconds":600}));
@@ -897,7 +901,9 @@ pub fn call(v: &Value) -> Result<Value> {
                 api.post(&["Sessions", "Playing", endpoint], b)
             }
         }
-        "logout" => api.post(&["Sessions", "Logout"], Value::Null),
+        "logout" | "retirePreviousServerSession" => {
+            api.post(&["Sessions", "Logout"], Value::Null)
+        }
         "quickConnectInitiate" => api.request(
             Method::POST,
             &["QuickConnect", "Initiate"],
