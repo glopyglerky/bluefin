@@ -79,6 +79,34 @@ final class AppleMusicConnectionTests: XCTestCase {
         }
     }
     @MainActor
+    func testCatalogSearchAndItsContinuationsRespectEndpointLimit() async throws {
+        let request = AppleMusicConnection.catalogSearchRequest(term: "Fixture search")
+        XCTAssertEqual(request.term, "Fixture search")
+        XCTAssertEqual(request.limit, 25)
+        XCTAssertEqual(request.types.count, 4)
+
+        var limits: [Int] = []
+        let final = AppleMusicPage<MusicKit.Song>([])
+        let second = AppleMusicPage<MusicKit.Song>([]) { limit in
+            limits.append(limit)
+            return final
+        }
+        let original = AppleMusicPage<MusicKit.Song>([]) { limit in
+            limits.append(limit)
+            return second
+        }
+        let search = original.limitingBatchSize(to: AppleMusicConnection.catalogSearchPageSize)
+        let firstResult = try await search.nextBatch(limit: 50)
+        let next = try XCTUnwrap(firstResult)
+        _ = try await next.nextBatch(limit: 100)
+        XCTAssertEqual(limits, [25, 25], "The search ceiling must survive every page, including a retained playback continuation.")
+
+        limits.removeAll()
+        _ = try await original.nextBatch(limit: 50)
+        XCTAssertEqual(limits, [50], "Ordinary library and chart pages retain their own requested size.")
+    }
+
+    @MainActor
     func testApprovalLoadsLibraryWithoutSearchOrBluefinServer() async throws {
         guard #available(iOS 16.0, tvOS 16.0, macCatalyst 17.0, *) else { throw XCTSkip("Library requests require system version 16.") }
         let fixture = AppleMusicRequestFixture()
