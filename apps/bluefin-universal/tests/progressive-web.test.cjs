@@ -2812,9 +2812,9 @@ test('public navigation preserves the local music library and keeps its route ac
  assert.equal(t.ui.state.session,null);assert.equal(t.requests.length,0);
 });
 test('Apple Music opens a full Music page through its explicit provider interface',async()=>{
- let hooks,prepares=0,renders=0;
+ let hooks,prepares=0,renders=0,stops=0;
  const t=setup({appleMusicCreate:options=>{
-  hooks=options;return {bind(){},prepare:async()=>{prepares++;},stop:async()=>{},disconnect:async()=>{},
+  hooks=options;return {bind(){},prepare:async()=>{prepares++;},stop:async()=>{stops++;},disconnect:async()=>{},
    renderMini:()=>null,renderPanel:()=>{renders++;const panel=new Element('section');panel.className='apple-music-panel';panel.textContent='Apple Music library';return panel;}};
  }});
  await t.ui.navigate('Music');t.ui.render();
@@ -2829,6 +2829,16 @@ test('Apple Music opens a full Music page through its explicit provider interfac
  await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.includes('Apple Music')).listeners.click();
  assert.equal(t.ui.state.route.kind,'apple_music');assert.equal(t.ui.state.sheet,null);assert.equal(prepares,2);
  assert.equal(hooks.context().available,true);
+ await t.ui.navigate('Home');
+ const stopsBefore=stops;
+ await hooks.open();
+ assert.equal(t.ui.state.route.kind,'apple_music');assert.equal(t.ui.state.sheet,null);
+ assert.equal(prepares,3);assert.equal(stops,stopsBefore);
+ assert(!findElement(t.root,e=>e.getAttribute('role')==='dialog'));
+ const backCount=t.ui.state.back.length;
+ await hooks.open();
+ assert.equal(t.ui.state.back.length,backCount);assert.equal(stops,stopsBefore);
+ assert.equal(t.ui.state.sheet,null);
 });
 
 test('Music keeps source browsing available when its local unified engine cannot load',async()=>{

@@ -33,7 +33,7 @@ const appleMusic=window.BluefinAppleMusic?.create({
  changed:()=>{if(!pageRetired)render();},
  beforePlay:async()=>{if(watchRoom)await leaveWatchRoom();await stopPlayback();},
  broadcast:beginExternalPlayback,
- open:()=>{state.sheet='appleMusic';state.expanded=false;render();}
+ open:()=>openAppleMusicPage()
 });
 // Account identity survives a reload; epoch invalidates work from retired sessions.
 let musicServicesLaunch=new URL(location.href).searchParams.get('music-services')==='1';
