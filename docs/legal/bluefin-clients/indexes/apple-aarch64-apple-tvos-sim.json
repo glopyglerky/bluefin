@@ -1899,6 +1899,14 @@
         "../third-party/texts/d5c22aa3118d240e877ad41c5d9fa232f9c77d757d4aac0c2f943afc0a95e0ef.txt"
       ],
       "reference": "https://crates.io/crates/block-buffer/0.10.4"
+    },
+    {
+      "package": "T3 Code LS Unicode search module",
+      "version": "git-32fc114a",
+      "texts": [
+        "../third-party/texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt"
+      ],
+      "reference": "https://github.com/glopyglerky/t3code-ls"
     }
   ]
 }

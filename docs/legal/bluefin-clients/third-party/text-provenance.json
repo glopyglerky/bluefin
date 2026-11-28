@@ -911,6 +911,9 @@
   "934887691e05d69d7c86ad3f2c360980fa30c15b035e351f3c9865e99da4debc": [
     "https://crates.io/crates/httpdate/1.0.3 : LICENSE-MIT"
   ],
+  "935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43": [
+    "https://github.com/glopyglerky/t3code-ls : LICENSE (source 32fc114ab9f54c16e3b6f35fc99979da226fdcd3)"
+  ],
   "9402692c74f89b04ce902cd171656d5c8a29ef5b8b5643130c820c9bac4808f1": [
     "https://dl.google.com/dl/android/maven2/androidx/savedstate/savedstate-android/1.3.0/savedstate-android-1.3.0-sources.jar"
   ],

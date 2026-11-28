@@ -135,6 +135,7 @@ function packageWeb(engineInput,output,sourceRoot){
  callback=replace(callback,'./assets/bluefin-app-512.png','./'+iconName,'callback app icon');
  write(output,'spotify-callback.html',callback);
  for(const name of ['spotify-logo-black.png','spotify-logo-white.png'])write(output,'assets/providers/'+name,read(app,'assets/providers/'+name));
+ write(output,'licenses/T3-Code-LS-LICENSE.txt',read(sourceRoot,'crates/bluefin-contract/third-party/T3-MIT-LICENSE.txt'));
  write(output,iconName,icon);
  write(output,webManifestName,webManifest);
  write(output,'index.html',installationMetadata(index));

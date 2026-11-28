@@ -49817,5 +49817,214 @@
     "reference": "https://github.com/android/ndk/releases/tag/r28c",
     "scope": "reference evidence only: libc++_shared.so absent from exact APK; static native runtime coverage unresolved",
     "sha256": "f96f763beb66a7ba7a667647fc64c0226ace875e590c831fdd9579ec1c1d91e1"
+  },
+  {
+    "package": "T3 Code LS Unicode search module",
+    "version": "32fc114ab9f54c16e3b6f35fc99979da226fdcd3",
+    "ecosystem": "vendored-source",
+    "platform": "android",
+    "target": "aarch64-linux-android",
+    "scope": "normal-runtime-source-candidate",
+    "declared_license": "MIT",
+    "reference": "https://github.com/glopyglerky/t3code-ls",
+    "source_file": "crates/bluefin-contract/src/unified_music/search_unicode.rs",
+    "source_blob": "953d4cc0de4cf53f561b164bfeb41772e6df99e3",
+    "licenses": [
+      {
+        "name": "LICENSE",
+        "text": "texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt",
+        "evidence_status": "verbatim license from pinned source revision; original SQLite public-domain provenance is retained in the imported module"
+      }
+    ]
+  },
+  {
+    "package": "T3 Code LS Unicode search module",
+    "version": "32fc114ab9f54c16e3b6f35fc99979da226fdcd3",
+    "ecosystem": "vendored-source",
+    "platform": "android",
+    "target": "armv7-linux-androideabi",
+    "scope": "normal-runtime-source-candidate",
+    "declared_license": "MIT",
+    "reference": "https://github.com/glopyglerky/t3code-ls",
+    "source_file": "crates/bluefin-contract/src/unified_music/search_unicode.rs",
+    "source_blob": "953d4cc0de4cf53f561b164bfeb41772e6df99e3",
+    "licenses": [
+      {
+        "name": "LICENSE",
+        "text": "texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt",
+        "evidence_status": "verbatim license from pinned source revision; original SQLite public-domain provenance is retained in the imported module"
+      }
+    ]
+  },
+  {
+    "package": "T3 Code LS Unicode search module",
+    "version": "32fc114ab9f54c16e3b6f35fc99979da226fdcd3",
+    "ecosystem": "vendored-source",
+    "platform": "android",
+    "target": "x86_64-linux-android",
+    "scope": "normal-runtime-source-candidate",
+    "declared_license": "MIT",
+    "reference": "https://github.com/glopyglerky/t3code-ls",
+    "source_file": "crates/bluefin-contract/src/unified_music/search_unicode.rs",
+    "source_blob": "953d4cc0de4cf53f561b164bfeb41772e6df99e3",
+    "licenses": [
+      {
+        "name": "LICENSE",
+        "text": "texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt",
+        "evidence_status": "verbatim license from pinned source revision; original SQLite public-domain provenance is retained in the imported module"
+      }
+    ]
+  },
+  {
+    "package": "T3 Code LS Unicode search module",
+    "version": "32fc114ab9f54c16e3b6f35fc99979da226fdcd3",
+    "ecosystem": "vendored-source",
+    "platform": "apple",
+    "target": "aarch64-apple-ios-macabi",
+    "scope": "normal-runtime-source-candidate",
+    "declared_license": "MIT",
+    "reference": "https://github.com/glopyglerky/t3code-ls",
+    "source_file": "crates/bluefin-contract/src/unified_music/search_unicode.rs",
+    "source_blob": "953d4cc0de4cf53f561b164bfeb41772e6df99e3",
+    "licenses": [
+      {
+        "name": "LICENSE",
+        "text": "texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt",
+        "evidence_status": "verbatim license from pinned source revision; original SQLite public-domain provenance is retained in the imported module"
+      }
+    ]
+  },
+  {
+    "package": "T3 Code LS Unicode search module",
+    "version": "32fc114ab9f54c16e3b6f35fc99979da226fdcd3",
+    "ecosystem": "vendored-source",
+    "platform": "apple",
+    "target": "aarch64-apple-ios-sim",
+    "scope": "normal-runtime-source-candidate",
+    "declared_license": "MIT",
+    "reference": "https://github.com/glopyglerky/t3code-ls",
+    "source_file": "crates/bluefin-contract/src/unified_music/search_unicode.rs",
+    "source_blob": "953d4cc0de4cf53f561b164bfeb41772e6df99e3",
+    "licenses": [
+      {
+        "name": "LICENSE",
+        "text": "texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt",
+        "evidence_status": "verbatim license from pinned source revision; original SQLite public-domain provenance is retained in the imported module"
+      }
+    ]
+  },
+  {
+    "package": "T3 Code LS Unicode search module",
+    "version": "32fc114ab9f54c16e3b6f35fc99979da226fdcd3",
+    "ecosystem": "vendored-source",
+    "platform": "apple",
+    "target": "aarch64-apple-ios",
+    "scope": "normal-runtime-source-candidate",
+    "declared_license": "MIT",
+    "reference": "https://github.com/glopyglerky/t3code-ls",
+    "source_file": "crates/bluefin-contract/src/unified_music/search_unicode.rs",
+    "source_blob": "953d4cc0de4cf53f561b164bfeb41772e6df99e3",
+    "licenses": [
+      {
+        "name": "LICENSE",
+        "text": "texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt",
+        "evidence_status": "verbatim license from pinned source revision; original SQLite public-domain provenance is retained in the imported module"
+      }
+    ]
+  },
+  {
+    "package": "T3 Code LS Unicode search module",
+    "version": "32fc114ab9f54c16e3b6f35fc99979da226fdcd3",
+    "ecosystem": "vendored-source",
+    "platform": "apple",
+    "target": "aarch64-apple-tvos-sim",
+    "scope": "normal-runtime-source-candidate",
+    "declared_license": "MIT",
+    "reference": "https://github.com/glopyglerky/t3code-ls",
+    "source_file": "crates/bluefin-contract/src/unified_music/search_unicode.rs",
+    "source_blob": "953d4cc0de4cf53f561b164bfeb41772e6df99e3",
+    "licenses": [
+      {
+        "name": "LICENSE",
+        "text": "texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt",
+        "evidence_status": "verbatim license from pinned source revision; original SQLite public-domain provenance is retained in the imported module"
+      }
+    ]
+  },
+  {
+    "package": "T3 Code LS Unicode search module",
+    "version": "32fc114ab9f54c16e3b6f35fc99979da226fdcd3",
+    "ecosystem": "vendored-source",
+    "platform": "apple",
+    "target": "aarch64-apple-tvos",
+    "scope": "normal-runtime-source-candidate",
+    "declared_license": "MIT",
+    "reference": "https://github.com/glopyglerky/t3code-ls",
+    "source_file": "crates/bluefin-contract/src/unified_music/search_unicode.rs",
+    "source_blob": "953d4cc0de4cf53f561b164bfeb41772e6df99e3",
+    "licenses": [
+      {
+        "name": "LICENSE",
+        "text": "texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt",
+        "evidence_status": "verbatim license from pinned source revision; original SQLite public-domain provenance is retained in the imported module"
+      }
+    ]
+  },
+  {
+    "package": "T3 Code LS Unicode search module",
+    "version": "32fc114ab9f54c16e3b6f35fc99979da226fdcd3",
+    "ecosystem": "vendored-source",
+    "platform": "apple",
+    "target": "aarch64-apple-visionos-sim",
+    "scope": "normal-runtime-source-candidate",
+    "declared_license": "MIT",
+    "reference": "https://github.com/glopyglerky/t3code-ls",
+    "source_file": "crates/bluefin-contract/src/unified_music/search_unicode.rs",
+    "source_blob": "953d4cc0de4cf53f561b164bfeb41772e6df99e3",
+    "licenses": [
+      {
+        "name": "LICENSE",
+        "text": "texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt",
+        "evidence_status": "verbatim license from pinned source revision; original SQLite public-domain provenance is retained in the imported module"
+      }
+    ]
+  },
+  {
+    "package": "T3 Code LS Unicode search module",
+    "version": "32fc114ab9f54c16e3b6f35fc99979da226fdcd3",
+    "ecosystem": "vendored-source",
+    "platform": "apple",
+    "target": "aarch64-apple-visionos",
+    "scope": "normal-runtime-source-candidate",
+    "declared_license": "MIT",
+    "reference": "https://github.com/glopyglerky/t3code-ls",
+    "source_file": "crates/bluefin-contract/src/unified_music/search_unicode.rs",
+    "source_blob": "953d4cc0de4cf53f561b164bfeb41772e6df99e3",
+    "licenses": [
+      {
+        "name": "LICENSE",
+        "text": "texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt",
+        "evidence_status": "verbatim license from pinned source revision; original SQLite public-domain provenance is retained in the imported module"
+      }
+    ]
+  },
+  {
+    "package": "T3 Code LS Unicode search module",
+    "version": "32fc114ab9f54c16e3b6f35fc99979da226fdcd3",
+    "ecosystem": "vendored-source",
+    "platform": "apple",
+    "target": "x86_64-apple-ios-macabi",
+    "scope": "normal-runtime-source-candidate",
+    "declared_license": "MIT",
+    "reference": "https://github.com/glopyglerky/t3code-ls",
+    "source_file": "crates/bluefin-contract/src/unified_music/search_unicode.rs",
+    "source_blob": "953d4cc0de4cf53f561b164bfeb41772e6df99e3",
+    "licenses": [
+      {
+        "name": "LICENSE",
+        "text": "texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt",
+        "evidence_status": "verbatim license from pinned source revision; original SQLite public-domain provenance is retained in the imported module"
+      }
+    ]
   }
 ]

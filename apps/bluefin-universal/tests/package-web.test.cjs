@@ -31,6 +31,8 @@ function fixture(t){
  fs.writeFileSync(path.join(app,'vendor/hls.light.min.js'),'globalThis.Hls={};');
  fs.writeFileSync(path.join(app,'vendor/LICENSE'),'fixture decoder license');
  fs.writeFileSync(path.join(source,'LICENSE'),'fixture app license');
+ const t3=path.join(source,'crates/bluefin-contract/third-party');fs.mkdirSync(t3,{recursive:true});
+ fs.copyFileSync(path.join(__dirname,'../../../crates/bluefin-contract/third-party/T3-MIT-LICENSE.txt'),path.join(t3,'T3-MIT-LICENSE.txt'));
  fs.writeFileSync(path.join(engine,'bluefin_universal.js'),"import './snippets/bridge/mesh-platform.js';");
  fs.writeFileSync(path.join(engine,'bluefin_universal_bg.wasm'),Buffer.from([0,97,115,109,1,0,0,0]));
  fs.writeFileSync(path.join(engine,'snippets/bridge/mesh-platform.js'),"new URL('./media-worker.js',document.baseURI);");
@@ -51,6 +53,7 @@ test('packaging pins the complete engine and every worker consumer while retaini
   assert(fs.readFileSync(path.join(f.output,manifest.engine,'snippets/bridge',name),'utf8').includes(reference));
  }
  assert(!fs.existsSync(path.join(f.output,'bluefin_universal.js')));
+ assert.equal(fs.readFileSync(path.join(f.output,'licenses/T3-Code-LS-LICENSE.txt'),'utf8'),fs.readFileSync(path.join(f.source,'crates/bluefin-contract/third-party/T3-MIT-LICENSE.txt'),'utf8'));
  for(const entry of manifest.assets){
   const bytes=fs.readFileSync(path.join(f.output,entry.path));
   assert.equal(bytes.length,entry.bytes);assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),entry.sha256);

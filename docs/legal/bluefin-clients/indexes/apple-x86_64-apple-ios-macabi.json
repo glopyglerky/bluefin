@@ -1907,6 +1907,14 @@
         "../third-party/texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
       ],
       "reference": "https://crates.io/crates/zmij/1.0.23"
+    },
+    {
+      "package": "T3 Code LS Unicode search module",
+      "version": "git-32fc114a",
+      "texts": [
+        "../third-party/texts/935d8f2af0c703f9c39517ee57cc4930b19d02d533be930b63f0e82f93614b43.txt"
+      ],
+      "reference": "https://github.com/glopyglerky/t3code-ls"
     }
   ]
 }
