@@ -21,7 +21,7 @@ pub fn parse_provider_id_equals(raw: &str) -> Result<Vec<(String, String)>, &'st
         if provider.is_empty()
             || provider.len() > 64
             || !provider.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-            || value.is_empty()
+            || value.trim().is_empty()
             || value.len() > 256
             || value.chars().any(char::is_control)
         {

@@ -316,6 +316,15 @@ enum SearchResultOrder {
     SortBy,
 }
 
+fn present_provider_id_filter<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    // The shared optional binder treats blank strings as absent. An explicitly
+    // empty identity filter must reach validation so it cannot widen a lookup.
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
 /// The query parameters honoured by `GET /Items`.
 ///
 /// Every field is optional. Comma/pipe-delimited multi-value parameters arrive as
@@ -347,7 +356,7 @@ struct ItemsQuery {
     #[serde(default)]
     search_term: Option<String>,
     /// Exact provider.id alternatives, applied by the library before pagination.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present_provider_id_filter")]
     any_provider_id_equals: Option<String>,
     /// Localizes the query to a specific parent item/folder.
     #[serde(
