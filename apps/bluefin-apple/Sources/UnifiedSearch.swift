@@ -1064,7 +1064,7 @@ struct CatalogOfferPanel: View {
                 }
             }
             if responseFor == lookupRequest && !observations.isEmpty {
-                DisclosureGroup("Sources and coverage") {
+                CatalogCoverageDisclosure {
                     ForEach(observations) { observation in
                         if let country = observation.country { Text(name(country)).font(.caption.bold()) }
                         PublicCatalogCoverage(sources: [observation.value])
@@ -1566,6 +1566,28 @@ enum PublicCatalogCountryScan {
     }
 }
 
+private struct CatalogCoverageDisclosure<Content: View>: View {
+    let content: Content
+    @State private var expanded = false
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        #if os(tvOS)
+        Button {
+            expanded.toggle()
+        } label: {
+            Label("Sources and coverage", systemImage: expanded ? "chevron.down" : "chevron.right")
+        }
+        if expanded { content }
+        #else
+        DisclosureGroup("Sources and coverage", isExpanded: $expanded) { content }
+        #endif
+    }
+}
+
 struct PublicCatalogCoverage: View {
     let sources: [PublicCatalogSource]
     var body: some View {
@@ -1653,7 +1675,7 @@ struct PublicCatalogAccessSection: View {
                     .foregroundStyle(.secondary)
             }
             if !loading { Button("Refresh availability") { attempt += 1 } }
-            DisclosureGroup("Sources and coverage") {
+            CatalogCoverageDisclosure {
                 ForEach(observations) { observation in
                     if let code = observation.country { Text(PublicCatalogRegion.name(code)).font(.caption.bold()) }
                     PublicCatalogCoverage(sources: [observation.value])
@@ -1848,17 +1870,7 @@ struct PublicMusicDetailView: View {
             }
             CatalogLibrarySection(identity: item.identity, model: libraryMatches)
             PublicCatalogAccessSection(identity: item.identity)
-            if let tracks = detail?.tracks, !tracks.isEmpty {
-                Section("Tracks") {
-                    if let edition = detail?.trackEdition { Text("Edition: " + edition.title + " · " + edition.subtitle).font(.caption).foregroundStyle(.secondary) }
-                    ForEach(tracks.indices, id: \.self) { index in
-                        let track = tracks[index]
-                        NavigationLink { PublicMusicDetailView(initial: track) } label: {
-                            Text([track.number, track.title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                        }
-                    }
-                }
-            }
+            if let tracks = detail?.tracks, !tracks.isEmpty { trackSection(tracks) }
             if let related = detail?.related, !related.isEmpty {
                 Section("Related music") {
                     ForEach(related) { relatedItem in
@@ -1885,6 +1897,23 @@ struct PublicMusicDetailView: View {
             } catch is CancellationError {} catch {
                 guard !Task.isCancelled else { return }
                 failed = true
+            }
+        }
+    }
+
+    private func trackSection(_ tracks: [PublicMusicItem]) -> some View {
+        Section("Tracks") {
+            if let edition = detail?.trackEdition {
+                Text("Edition: " + edition.title + " · " + edition.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(tracks.indices, id: \.self) { index in
+                let track = tracks[index]
+                let prefix = track.number.flatMap { $0.isEmpty ? nil : $0 + " · " } ?? ""
+                NavigationLink { PublicMusicDetailView(initial: track) } label: {
+                    Text(prefix + track.title)
+                }
             }
         }
     }
