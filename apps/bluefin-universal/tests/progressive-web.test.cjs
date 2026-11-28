@@ -2325,3 +2325,28 @@ test('HTTP application origins can embed the HTTPS YouTube player with their exa
   assert.equal(t.requests.length,0);assert.equal(t.video.src,'');
  }finally{t.ui.closeYouTubePlayer();}
 });
+
+
+test('specialist movie detail offers Bluefin playback for an exact TMDB library identity',async()=>{
+ const movie={id:{kind:'tmdbMovie',value:597},title:'Library match fixture'};
+ const t=setup({language:'en',apiResponse:url=>{
+  if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
+  if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return jsonReply(movie);
+  if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+  if(url.pathname.startsWith('/Users/')&&url.pathname.endsWith('/Items')&&url.searchParams.has('SearchTerm'))return jsonReply({Items:[
+   {Id:'66666666666646668666666666666666',Name:movie.title,Type:'Movie',ProviderIds:{Tmdb:'597'}},
+   {Id:'77777777777747778777777777777777',Name:movie.title,Type:'Movie',ProviderIds:{Tmdb:'598'}},
+   {Id:'88888888888848888888888888888888',Name:movie.title,Type:'Series',ProviderIds:{Tmdb:'597'}}
+  ],TotalRecordCount:3});
+ }});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ await t.ui.startSearch(movie.title,{scope:'movies'});
+ await findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ const play=findElement(t.root,e=>e.dataset.focusKey==='film-play|66666666666646668666666666666666');
+ assert(play,'An exact authorized TMDB movie copy should have Play in Bluefin');
+ assert(!findElement(t.root,e=>e.dataset.focusKey==='film-play|77777777777747778777777777777777'));
+ assert(!findElement(t.root,e=>e.dataset.focusKey==='film-play|88888888888848888888888888888888'));
+ await play.listeners.click();
+ assert.equal(t.video.paused,false);
+ assert.match(t.video.src,/\/Bluefin\/Web\/v1\/media\//);
+});
