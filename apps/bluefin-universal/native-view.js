@@ -2153,7 +2153,7 @@ async function loadPublicLibrary(route,signal,current,start=0){
  const session=state.session,identity=catalogLibraryIdentity(route.item);current();
  if(!session||!identity){clearPublicLibraryLookup(route);render();return;}
  route.libraryLoading=true;route.libraryUnavailable=false;route.libraryProblem='';
- const query=[['Recursive',true],['IncludeItemTypes',identity.type],
+ const query=[['Recursive',true],['IncludeItemTypes',identity.type],['CollapseBoxSetItems',false],
   ['AnyProviderIdEquals',identity.ids.map(([key,value])=>key+'.'+value).join(',')],
   ['Fields','Overview,PrimaryImageAspectRatio,ProviderIds'],['StartIndex',start],['Limit',60]];
  try{

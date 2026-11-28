@@ -2364,6 +2364,7 @@ test('public title details find an authorized library movie outside the loaded s
     assert.deepEqual(url.searchParams.get('AnyProviderIdEquals').split(',').sort(),['Imdb.tt0120338','Tmdb.597']);
     assert.equal(url.searchParams.get('IncludeItemTypes'),'Movie');
     assert.equal(url.searchParams.get('Recursive'),'true');assert(!url.searchParams.has('SearchTerm'));
+    assert.equal(url.searchParams.get('CollapseBoxSetItems'),'false');
     assert(url.searchParams.get('Fields').includes('ProviderIds'));
     assert(options.headers.Authorization||options.headers['X-Emby-Authorization']);
     return jsonReply({Items:[copy,{...copy,Id:'77777777777747778777777777777777',ProviderIds:{Tmdb:'597',Imdb:'tt9999999'}}],TotalRecordCount:2});
