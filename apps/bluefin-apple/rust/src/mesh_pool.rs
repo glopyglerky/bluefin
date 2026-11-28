@@ -432,17 +432,39 @@ pub(crate) async fn acquire(
     if !owner.current() {
         return Err(Failure::Retired);
     }
-    let mut channel = endpoint.connect_server(address).await?;
-    if !owner.current() {
-        channel.abort();
-        return Err(Failure::Retired);
-    }
-    Ok(Lease {
-        owner,
-        peer,
-        channel: Some(channel),
-        _permit: permit,
-    })
+    // Noq starts a per-connection driver on the runtime that polls connect.
+    // Media adapters have a short-lived runtime, so owning only endpoint.bind
+    // here is insufficient: a completed cached channel would lose its driver
+    // when its download/loopback proxy exits.
+    let address = address.clone();
+    let mut establishing = tokio::task::JoinSet::new();
+    establishing.spawn_on(
+        async move {
+            if !owner.current() {
+                return Err(Failure::Retired);
+            }
+            let mut channel = endpoint.connect_server(&address).await?;
+            if !owner.current() {
+                channel.abort();
+                return Err(Failure::Retired);
+            }
+            Ok(Lease {
+                owner,
+                peer,
+                channel: Some(channel),
+                _permit: permit,
+            })
+        },
+        runtime().map_err(Failure::Local)?.handle(),
+    );
+    // JoinSet aborts unfinished establishment on caller cancellation. Its
+    // completed output is a Lease, so an unclaimed channel is poisoned too;
+    // neither the permit nor an authenticated stream can escape custody.
+    establishing
+        .join_next()
+        .await
+        .ok_or(Failure::Retired)?
+        .map_err(|_| Failure::Retired)?
 }
 
 // Moving a field out of a Drop type requires an Option. Kept separate below so

@@ -429,6 +429,8 @@ fn idle_suspension_preserves_downloads_and_cancelled_cleanup_keeps_endpoint_cust
         let mut fixture = Fixture::new().await;
         // Use the same Api::media_fetch/Tunnel seam as offline::download,
         // including its owned loopback proxy, while the body is still pending.
+        // This is the first request: its fresh channel must survive the proxy
+        // runtime shutting down, without being warmed by a control request.
         let api_request = json!({
             "deviceId":"fixture-device", "userId":"fixture-user", "relayAllowlist":[],
             "mesh":{
