@@ -165,3 +165,12 @@ test('a revision conflict prevents the stale writer from changing a retained fen
  assert.throws(()=>journal.save({...record,pending:null},0),/another window/);
  assert.equal(journal.read().records[0].pending.kind,'create');
 });
+
+test('removed and local source songs remain unavailable without sending invalid tracks to Rust',async t=>{
+ const f=fixture(t);let matched=0;
+ f.model.sourceTracks=async()=>[spotifyTrack({item:null},0),{id:'song1',title:'A',artists:['B'],playable:true}];
+ f.model.candidates=async()=>[{id:'101',title:'A',artists:['B'],playable:true}];
+ f.model.options.match=async()=>{matched++;return {kind:'matched',selectedId:'101',candidateIds:['101'],reason:'fixture'};};
+ await f.model.previewPlaylist({id:'playlist1',title:'List'});
+ assert.equal(matched,1);assert.equal(f.model.preview.rows[0].kind,'unavailable');assert.equal(f.model.preview.rows[1].selectedId,'101');
+});
