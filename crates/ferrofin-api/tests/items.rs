@@ -3992,6 +3992,7 @@ async fn a_playlist_or_box_set_listing_projects_its_linked_children() {
 /// user-authorized item query. Filtering must reach the library before paging.
 #[tokio::test]
 async fn catalog_library_identity_filter_reaches_both_authenticated_item_routes() {
+    let expected_user_id = USER_ID.to_string();
     for path in ["/Items".to_owned(), format!("/Users/{USER_ID}/Items")] {
         let uri = format!(
             "{path}?Recursive=true&IncludeItemTypes=Movie&Fields=ProviderIds\
@@ -4008,7 +4009,10 @@ async fn catalog_library_identity_filter_reaches_both_authenticated_item_routes(
         assert_eq!(query.include_item_types, [BaseItemKind::Movie]);
         assert_eq!(query.start_index, Some(60));
         assert_eq!(query.limit, Some(60));
-        assert_eq!(query.user.map(|user| user.id), Some(USER_ID.to_string()));
+        assert_eq!(
+            query.user.as_deref().map(|user| user.id.as_str()),
+            Some(expected_user_id.as_str())
+        );
     }
 }
 
