@@ -1,6 +1,7 @@
 package org.bluefin.android
 
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -61,5 +62,39 @@ class CatalogLibraryTest {
         assertTrue(runCatching {
             CatalogLibraryPage.parse(JSONObject("""{"Items":[],"NextStartIndex":60}"""), 60)
         }.isFailure)
+    }
+
+    @Test fun selectedFilmRetainsEveryCanonicalConstraintThroughPartialEnrichment() {
+        val selected = PublicFilmTitle.parse(JSONObject("""{"results":[{
+          "id":"Q1","title":"Selected film","imdbId":"tt0133093",
+          "catalogIdentity":{"kind":"movie","ids":[
+            {"source":"TMDB","id":"603"},{"source":"IMDB","id":"TT0133093"}]}
+        }]}""")).single()
+        val expected = setOf(CatalogIdentifier("tmdb", "603"), CatalogIdentifier("imdb", "tt0133093"))
+        for (remaining in expected) {
+            val detail = PublicTitleSources.parse(JSONObject().put("catalogIdentity",
+                CatalogIdentity("movie", listOf(remaining)).json()))
+            assertEquals(expected,
+                videoCatalogLibraryIdentity("movie", selected.details, null, detail)?.ids?.toSet())
+        }
+        val conflict = PublicTitleSources.parse(JSONObject().put("catalogIdentity",
+            CatalogIdentity("movie", listOf(CatalogIdentifier("tmdb", "604"))).json()))
+        assertNull(videoCatalogLibraryIdentity("movie", selected.details, null, conflict))
+    }
+
+    @Test fun refusedSelectedIdentityCannotBeReplacedByValidEnrichment() {
+        val detail = PublicTitleSources.parse(JSONObject().put("catalogIdentity",
+            CatalogIdentity("movie", listOf(CatalogIdentifier("imdb", "tt0133093"))).json()))
+        val refused = listOf(
+            "explicit null" to JSONObject.NULL,
+            "ambiguous" to JSONObject("""{"kind":"movie","ids":[{"source":"tmdb","id":"603"},{"source":"tmdb","id":"604"}]}"""),
+            "malformed" to JSONObject("""{"kind":"movie","ids":[{"source":"tmdb","id":"invalid"}]}"""),
+            "wrong type" to JSONObject("""{"kind":"series","ids":[{"source":"tmdb","id":"603"}]}""")
+        )
+        for ((label, raw) in refused) {
+            val row = JSONObject().put("id", "Q1").put("title", "Selected film").put("catalogIdentity", raw)
+            val selected = PublicFilmTitle.parse(JSONObject().put("results", JSONArray().put(row))).single()
+            assertNull(label, videoCatalogLibraryIdentity("movie", selected.details, null, detail))
+        }
     }
 }

@@ -33,12 +33,13 @@ internal fun videoCatalogLibraryIdentity(
 ): CatalogIdentity? {
     if (kind !in setOf("movie", "series")) return null
     if (detail != null && !detail.catalogIdentitySupplied && detail.imdbIds.isNotEmpty()) return null
-    val evidence = if (detail?.catalogIdentitySupplied == true) detail else initial
-    val selected = evidence?.catalogIdentity
-    if (evidence?.catalogIdentitySupplied == true && selected?.kind != kind) return null
+    for (evidence in listOfNotNull(initial, detail)) {
+        if (evidence.catalogIdentitySupplied && evidence.catalogIdentity?.kind != kind) return null
+    }
 
     val claims = buildList {
-        addAll(selected?.ids.orEmpty())
+        addAll(initial?.catalogIdentity?.ids.orEmpty())
+        addAll(detail?.catalogIdentity?.ids.orEmpty())
         addAll(initial?.imdbIds.orEmpty().map { CatalogIdentifier("imdb", it) })
         addAll(detail?.imdbIds.orEmpty().map { CatalogIdentifier("imdb", it) })
         initialImdbId?.let { add(CatalogIdentifier("imdb", it)) }
@@ -46,18 +47,15 @@ internal fun videoCatalogLibraryIdentity(
     val ids = mutableMapOf<String, String>()
     for (claim in claims) {
         val source = claim.source.lowercase(Locale.ROOT)
+        val id = if (source == "imdb") claim.id.lowercase(Locale.ROOT) else claim.id
         val valid = when (source) {
-            "imdb" -> claim.id.matches(Regex("tt[0-9]{7,12}"))
-            "tmdb" -> claim.id.matches(Regex("[1-9][0-9]{0,11}"))
+            "imdb" -> id.matches(Regex("tt[0-9]{7,12}"))
+            "tmdb" -> id.matches(Regex("[1-9][0-9]{0,11}"))
             else -> continue
         }
-        if (!valid || ids[source]?.let { it != claim.id } == true) return null
-        ids[source] = claim.id
+        if (!valid || ids[source]?.let { it != id } == true) return null
+        ids[source] = id
     }
-    // A different TMDB claim on the same search result invalidates the match.
-    if (initial?.catalogIdentity?.ids.orEmpty().any { claim ->
-            claim.source.equals("tmdb", ignoreCase = true) && ids["tmdb"]?.let { it != claim.id } == true
-        }) return null
     if (ids.isEmpty()) return null
     return CatalogIdentity(kind, ids.map { (source, id) -> CatalogIdentifier(source, id) })
 }
