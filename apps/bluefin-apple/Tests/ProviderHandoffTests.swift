@@ -66,7 +66,7 @@ final class ProviderHandoffTests: XCTestCase {
             attempts.append((url, appOnly))
             return true
         }
-        await model.openApp(destination)
+        await model.openApp(destination).value
         XCTAssertEqual(attempts.count, 1)
         XCTAssertEqual(attempts.first?.0, destination.url)
         XCTAssertEqual(attempts.first?.1, true)
@@ -83,16 +83,42 @@ final class ProviderHandoffTests: XCTestCase {
             modes.append(appOnly)
             return responses.removeFirst()
         }
-        await model.openApp(destination)
+        await model.openApp(destination).value
         XCTAssertEqual(model.phase, .needsFallback)
         XCTAssertTrue(model.needsFallback)
-        await model.openWebsite(destination)
+        await model.openWebsite(destination).value
         XCTAssertEqual(model.phase, .websiteUnavailable)
         XCTAssertTrue(model.needsFallback)
-        await model.openWebsite(destination)
+        await model.openWebsite(destination).value
         XCTAssertEqual(model.phase, .openedWebsite)
         XCTAssertFalse(model.needsFallback)
         XCTAssertEqual(modes, [true, false, false])
+    }
+
+    @MainActor
+    func testDisappearanceBeforeQueuedOpenDoesNotLaunchProvider() async throws {
+        let destination = try XCTUnwrap(ProviderDestination.music.first)
+        var opened = false
+        let model = ProviderHandoffModel { _, _ in opened = true; return false }
+        let pending = model.openApp(destination)
+        model.cancel()
+        await pending.value
+        XCTAssertFalse(opened)
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertFalse(model.needsFallback)
+    }
+
+    @MainActor
+    func testOfferBecomingUnavailableBeforeQueuedOpenDoesNotLaunchProvider() async throws {
+        let destination = try XCTUnwrap(ProviderDestination.music.first)
+        var available = true
+        var opened = false
+        let model = ProviderHandoffModel { _, _ in opened = true; return false }
+        let pending = model.openApp(destination, canOpen: { available })
+        available = false
+        await pending.value
+        XCTAssertFalse(opened)
+        XCTAssertEqual(model.phase, .idle)
     }
 
     @MainActor
@@ -104,7 +130,7 @@ final class ProviderHandoffTests: XCTestCase {
             return false
         }
         cancel = { model.cancel() }
-        await model.openApp(destination)
+        await model.openApp(destination).value
         XCTAssertEqual(model.phase, .idle)
         XCTAssertFalse(model.needsFallback)
         cancel = nil

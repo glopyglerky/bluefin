@@ -113,28 +113,44 @@ struct ProviderDestination: Identifiable, Sendable {
     @Published private(set) var needsFallback = false
     private let opener: Opener
     private var generation = UUID()
+    private var work: Task<Void, Never>?
 
     init(opener: Opener? = nil) { self.opener = opener ?? Self.openOnDevice }
     var busy: Bool { phase == .openingApp || phase == .openingWebsite }
-    func openApp(_ destination: ProviderDestination) async {
+    @discardableResult
+    func openApp(_ destination: ProviderDestination,
+                 canOpen: @escaping @MainActor () -> Bool = { true }) -> Task<Void, Never> {
+        begin(destination, appOnly: true, canOpen: canOpen)
+    }
+    @discardableResult
+    func openWebsite(_ destination: ProviderDestination,
+                     canOpen: @escaping @MainActor () -> Bool = { true }) -> Task<Void, Never> {
+        begin(destination, appOnly: false, canOpen: canOpen)
+    }
+    private func begin(_ destination: ProviderDestination, appOnly: Bool,
+                       canOpen: @escaping @MainActor () -> Bool) -> Task<Void, Never> {
+        work?.cancel()
         let request = UUID()
         generation = request
-        phase = .openingApp
-        let opened = await opener(destination.url, true)
-        guard generation == request else { return }
-        phase = opened ? .openedApp : .needsFallback
-        needsFallback = !opened
+        phase = appOnly ? .openingApp : .openingWebsite
+        let task = Task { [weak self] in
+            guard let self, self.generation == request, !Task.isCancelled else { return }
+            guard canOpen() else { self.cancel(); return }
+            let opened = await self.opener(destination.url, appOnly)
+            guard self.generation == request, !Task.isCancelled else { return }
+            self.phase = appOnly ? (opened ? .openedApp : .needsFallback)
+                : (opened ? .openedWebsite : .websiteUnavailable)
+            self.needsFallback = !opened
+            self.work = nil
+        }
+        work = task
+        return task
     }
-    func openWebsite(_ destination: ProviderDestination) async {
-        let request = UUID()
-        generation = request
-        phase = .openingWebsite
-        let opened = await opener(destination.url, false)
-        guard generation == request else { return }
-        phase = opened ? .openedWebsite : .websiteUnavailable
-        needsFallback = !opened
+    func cancel() {
+        generation = UUID()
+        work?.cancel(); work = nil
+        phase = .idle; needsFallback = false
     }
-    func cancel() { generation = UUID(); phase = .idle; needsFallback = false }
 
     private static func openOnDevice(_ url: URL, appOnly: Bool) async -> Bool {
         await withCheckedContinuation { continuation in
@@ -182,11 +198,11 @@ struct ProviderDestination: Identifiable, Sendable {
     }
     private func openApp() {
         guard canOpen() else { handoff.cancel(); return }
-        Task { await handoff.openApp(destination) }
+        handoff.openApp(destination, canOpen: canOpen)
     }
     private func openWebsite() {
         guard canOpen() else { handoff.cancel(); return }
-        Task { await handoff.openWebsite(destination) }
+        handoff.openWebsite(destination, canOpen: canOpen)
     }
 }
 
@@ -197,17 +213,17 @@ struct ProviderDestination: Identifiable, Sendable {
     let canOpen: @MainActor () -> Bool
     @State private var storeUnavailable = false
     var body: some View {
-        NavigationStack {
+        NavigationView {
             VStack(spacing: 16) {
                 Text("The app did not open this link.").foregroundStyle(.secondary)
                 HStack {
                     Button("Try the app again") {
                         guard canOpen() else { handoff.cancel(); return }
-                        Task { await handoff.openApp(destination) }
+                        handoff.openApp(destination, canOpen: canOpen)
                     }
                     Button("Open website") {
                         guard canOpen() else { handoff.cancel(); return }
-                        Task { await handoff.openWebsite(destination) }
+                        handoff.openWebsite(destination, canOpen: canOpen)
                     }
                 }.disabled(handoff.busy)
                 if handoff.phase == .websiteUnavailable {
