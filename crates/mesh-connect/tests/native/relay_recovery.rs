@@ -161,11 +161,11 @@ async fn explicit_network_change_restarts_an_obsolete_relay_dial() {
     // The host's interfaces are unchanged. This is the same public notification used
     // by the app after restored reachability or foregrounding.
     let started = Instant::now();
-    endpoint.network_change().await;
     let deadline = tokio::time::Instant::now() + RECOVERY_WINDOW;
+    let notified = timeout_at(deadline, endpoint.network_change()).await.is_ok();
     let mut replacement = None;
     let mut obsolete_closed = false;
-    while replacement.is_none() || !obsolete_closed {
+    while notified && (replacement.is_none() || !obsolete_closed) {
         match timeout_at(deadline, relay.events.recv()).await {
             Ok(Some(RelayEvent::Held { attempt })) if attempt > first_attempt => {
                 replacement = Some(attempt);
@@ -186,9 +186,9 @@ async fn explicit_network_change_restarts_an_obsolete_relay_dial() {
 
     assert_eq!(original_id, current_id, "network recovery replaced the endpoint identity");
     assert!(
-        replacement.is_some() && obsolete_closed,
+        notified && replacement.is_some() && obsolete_closed && elapsed <= RECOVERY_WINDOW,
         "explicit network change must replace and drop the obsolete relay dial before its old \
-         10-second deadline; replacement={replacement:?}, obsolete_closed={obsolete_closed}, \
+         10-second deadline; notified={notified}, replacement={replacement:?}, obsolete_closed={obsolete_closed}, \
          observed={elapsed:?}"
     );
     eprintln!("relay pending-dial recovery: {elapsed:?}");
@@ -220,8 +220,9 @@ async fn explicit_network_change_wakes_existing_relay_backoff() {
     // Let the failed HTTP upgrade reach the actor before notifying it.
     tokio::time::sleep(Duration::from_millis(50)).await;
     let started = Instant::now();
-    endpoint.network_change().await;
-    let resumed = timeout(RECOVERY_WINDOW, async {
+    let deadline = tokio::time::Instant::now() + RECOVERY_WINDOW;
+    let resumed = timeout_at(deadline, async {
+        endpoint.network_change().await;
         loop {
             if let Some(RelayEvent::Held { attempt }) = relay.events.recv().await {
                 if attempt > last_attempt {
@@ -239,7 +240,7 @@ async fn explicit_network_change_wakes_existing_relay_backoff() {
 
     assert_eq!(original_id, current_id, "network recovery replaced the endpoint identity");
     assert!(
-        resumed.is_ok(),
+        resumed.is_ok() && elapsed <= RECOVERY_WINDOW,
         "explicit network change must wake the existing relay actor before its old backoff; \
          last_attempt={last_attempt}, preceding_gap={preceding_gap:?}, observed={elapsed:?}"
     );
