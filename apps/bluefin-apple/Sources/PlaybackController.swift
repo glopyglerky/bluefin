@@ -1024,7 +1024,7 @@ struct PlaybackScreen: View {
                     Text("Playback interrupted").font(.title2.bold())
                     Text(failure).multilineTextAlignment(.center)
                     Button("Close player") { dismiss() }.buttonStyle(.borderedProminent).tint(BluefinStyle.primaryFill).foregroundStyle(BluefinStyle.onPrimary)
-                }.padding(32).background(.regularMaterial).cornerRadius(20).padding()
+                }.padding(32).modifier(BluefinGlassSurface(cornerRadius: 20)).padding()
             }
         }
         .sheet(isPresented: $optionsVisible) {

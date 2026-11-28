@@ -712,8 +712,68 @@ struct AccountHTTP: Sendable {
     }
 }
 
+/// Keeps a passkey ceremony attached to the saved account without signing the
+/// library into the temporary HTTP session returned by the ceremony.
+struct PasskeyEnrollmentTarget: Identifiable {
+    let id = UUID()
+    let session: AccountSession
+    let context: UUID
+    let deviceId = UUID().uuidString
+    let reconnectTarget: MeshReconnectTarget
+
+    init?(session: AccountSession, context: UUID) {
+        guard !session.token.isEmpty, !session.allowHttp,
+              let target = MeshReconnectTarget(session: session) else { return nil }
+        self.session = session
+        self.context = context
+        reconnectTarget = target
+    }
+
+    func isCurrent(session current: AccountSession?, context currentContext: UUID, signingOut: Bool) -> Bool {
+        !signingOut && context == currentContext && current == session
+    }
+
+    @MainActor func complete(_ result: LoginResult, currentSession: AccountSession?, currentContext: UUID,
+                             signingOut: Bool,
+                             preserveTemporaryCredential: (AccountSession) throws -> Void) throws {
+        guard !result.AccessToken.isEmpty, !result.User.Id.isEmpty,
+              result.AccessToken != session.token,
+              currentSession.map({ result.AccessToken == $0.token && reconnectTarget.matches(origin: $0.server) }) != true else {
+            throw BluefinError.message("The server did not return a separate passkey verification session.")
+        }
+        let temporary = AccountSession(server: session.server, token: result.AccessToken,
+            userId: result.User.Id, username: result.User.Name ?? session.username,
+            deviceId: deviceId, allowHttp: false)
+        // Even a late or wrong-account response owns a credential that must be
+        // retired. Protect it before testing whether the upgrade may continue.
+        try preserveTemporaryCredential(temporary)
+        try Task.checkCancellation()
+        guard isCurrent(session: currentSession, context: currentContext, signingOut: signingOut) else {
+            throw CancellationError()
+        }
+        guard reconnectTarget.matches(origin: temporary.server, userId: result.User.Id) else {
+            throw BluefinError.message("This passkey verified a different Bluefin account. Use \(session.username) to connect this device.")
+        }
+    }
+
+    @MainActor static func preserveTemporaryCredential(_ session: AccountSession) throws {
+        let request = MeshRevocation(serverSession: session)
+        guard request.valid else { throw BluefinError.message("The temporary passkey session is incomplete.") }
+        if let active = try SessionVault.loadChecked(), MeshRevocation.sameServerCredential(session, active) {
+            throw BluefinError.message("The passkey request returned the active library session.")
+        }
+        var pending = try MeshRevocationVault.load()
+        if !pending.contains(where: { $0.sameTarget(as: request) }) {
+            pending.append(request)
+            try MeshRevocationVault.save(pending)
+        }
+    }
+}
+
 struct PasskeySignInView: View {
     let server: String
+    var enrollment: PasskeyEnrollmentTarget? = nil
+    var onVerified: (() -> Void)? = nil
     @EnvironmentObject private var store: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var request: Challenge?
@@ -745,7 +805,13 @@ struct PasskeySignInView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                Text("Sign in with a passkey").font(.title2.bold())
+                Text(enrollment == nil ? "Sign in with a passkey" : "Set up or verify passkey").font(.title2.bold())
+                if let enrollment {
+                    Text("Use your existing account, \(enrollment.session.username). Your current library sign-in stays active.")
+                        .multilineTextAlignment(.center)
+                    Text("For your first passkey, choose “Add a passkey” on the secure page and verify your account password. Then return here to connect this device through Iroh.")
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
                 if let request {
                     #if os(tvOS)
                     Text("Scan with your phone, then check the code.").foregroundStyle(.secondary)
@@ -766,7 +832,7 @@ struct PasskeySignInView: View {
                     Text(problem).multilineTextAlignment(.center).foregroundStyle(.secondary)
                     Button("Try again") { attempt = UUID() }
                 } else {
-                    ProgressView(request == nil ? "Preparing passkey sign-in" : "Waiting for approval")
+                    ProgressView(request == nil ? "Preparing passkey request" : "Waiting for approval")
                 }
                 Button("Cancel") { dismiss() }
             }
@@ -778,8 +844,12 @@ struct PasskeySignInView: View {
     private func signIn() async {
         let context = store.accountContext
         guard !Task.isCancelled, !store.signingOut else { return }
+        if let enrollment {
+            guard enrollment.reconnectTarget.matches(origin: server),
+                  enrollment.isCurrent(session: store.session, context: context, signingOut: store.signingOut) else { return }
+        }
         request = nil; qr = nil; problem = nil
-        let http = AccountHTTP(server: server, device: store.deviceId, allowHttp: false)
+        let http = AccountHTTP(server: server, device: enrollment?.deviceId ?? store.deviceId, allowHttp: false)
         var proof: Challenge.Proof?
         var finished = false
         defer {
@@ -790,8 +860,13 @@ struct PasskeySignInView: View {
             }
         }
         do {
-            let challenge: Challenge = try await http.post("Bluefin/Accounts/Passkey/Initiate", body: [String: String]())
+            // Receive the cancellation capability even if the sheet closes
+            // while the server is creating its bounded ceremony.
+            let challenge = try await Task.detached { () async throws -> Challenge in
+                try await http.post("Bluefin/Accounts/Passkey/Initiate", body: [String: String]())
+            }.value
             proof = challenge.proof
+            try Task.checkCancellation()
             guard let origin = URL(string: server),
                   let expected = URLComponents(url: origin.appendingPathComponent("Bluefin").appendingPathComponent("Accounts").appendingPathComponent("Passkey"), resolvingAgainstBaseURL: false),
                   let actual = URLComponents(url: challenge.url, resolvingAgainstBaseURL: false),
@@ -807,18 +882,37 @@ struct PasskeySignInView: View {
             request = challenge
             for _ in 0..<99 {
                 try await Task.sleep(nanoseconds: 3_000_000_000)
-                let response: Exchange = try await http.post("Bluefin/Accounts/Passkey/Exchange", body: challenge.proof)
+                if let enrollment, !enrollment.isCurrent(session: store.session, context: store.accountContext, signingOut: store.signingOut) {
+                    throw CancellationError()
+                }
+                let response = try await Task.detached { () async throws -> Exchange in
+                    try await http.post("Bluefin/Accounts/Passkey/Exchange", body: challenge.proof)
+                }.value
                 if response.pending == true { continue }
                 guard let user = response.User, let token = response.AccessToken else {
                     throw BluefinError.message("The server returned an incomplete sign-in.")
                 }
-                try await store.acceptLogin(LoginResult(User: user, AccessToken: token, ServerId: response.ServerId),
-                                            server: server, allowHttp: false, context: context)
-                finished = true
+                let result = LoginResult(User: user, AccessToken: token, ServerId: response.ServerId)
+                if let enrollment {
+                    defer {
+                        if finished { Task { await MeshRevocationQueue.shared.retry() } }
+                    }
+                    try enrollment.complete(result, currentSession: store.session, currentContext: store.accountContext,
+                        signingOut: store.signingOut) { temporary in
+                            try PasskeyEnrollmentTarget.preserveTemporaryCredential(temporary)
+                            // Durable retirement now owns this temporary credential,
+                            // including when completion is stale or for another user.
+                            finished = true
+                        }
+                    onVerified?()
+                } else {
+                    try await store.acceptLogin(result, server: server, allowHttp: false, context: context)
+                    finished = true
+                }
                 dismiss()
                 return
             }
-            problem = "This request expired. Start another to sign in."
+            problem = "This request expired. Start another to continue."
         } catch is CancellationError {} catch {
             problem = error.localizedDescription
         }

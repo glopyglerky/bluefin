@@ -2,13 +2,35 @@ import Foundation
 import Security
 
 enum RustBridge {
+    private static let cleanupOperations: Set<String> = ["releasePlayback", "stopPlaybackProxy", "downloadCancel", "cancelKaraokePreparation", "meshCloseResources", "meshSuspendResources", "meshLocalSignOut", "meshRevoke", "retirePreviousServerSession"]
+
+    enum Admission: Sendable {
+        case ordinary(UUID), warm(UUID), local
+        func release() async {
+            switch self {
+            case .ordinary(let id): await CoreAdmission.shared.release(id)
+            case .warm(let id): await MeshWarmAdmission.shared.release(id)
+            case .local: break
+            }
+        }
+    }
+
+    static func acquireAdmission(for operation: String) async throws -> Admission {
+        if operation == "meshWarmConnection" {
+            return .warm(try await MeshWarmAdmission.shared.acquire())
+        }
+        if cleanupOperations.contains(operation) || operation == "meshNetworkChanged" { return .local }
+        return .ordinary(try await CoreAdmission.shared.acquire(artwork: operation == "meshImage"))
+    }
+
     /// Rust owns protocol validation, device profiles, playback planning, and API requests.
     /// A detached task keeps synchronous FFI off the main actor.
     static func call<T: Decodable & Sendable>(_ operation: String, session: AccountSession? = nil, fields: [String: Any] = [:], as type: T.Type = T.self) async throws -> T {
-        let cleanup = ["releasePlayback", "stopPlaybackProxy", "downloadCancel", "cancelKaraokePreparation", "meshCloseResources", "meshLocalSignOut", "meshRevoke", "retirePreviousServerSession"].contains(operation)
-        let permit: UUID?
-        if cleanup { permit = nil } else { permit = try await CoreAdmission.shared.acquire(artwork: operation == "meshImage") }
-        defer { if let permit { Task { await CoreAdmission.shared.release(permit) } } }
+        let cleanup = cleanupOperations.contains(operation)
+        // Three ordinary calls leave room for one bounded health probe. Rust's
+        // independent four-call gate still applies to every remote operation.
+        let admission = try await acquireAdmission(for: operation)
+        defer { Task { await admission.release() } }
         if !cleanup { try Task.checkCancellation() }
         var request = fields
         request["operation"] = operation
@@ -64,6 +86,7 @@ enum RustBridge {
                     continue
                 }
                 guard envelope["ok"] as? Bool == true else {
+                    if envelope["error"] as? String == "Client busy" { throw RustBridgeAdmissionError.busy }
                     throw BluefinError.message(envelope["error"] as? String ?? "The request failed.")
                 }
                 let response = try JSONSerialization.data(withJSONObject: envelope["value"] ?? NSNull(), options: [.fragmentsAllowed])
@@ -73,7 +96,7 @@ enum RustBridge {
         }.value
         // Pairing/retirement receipts and local-assistance tickets reach their caller
         // after cancellation so it can persist or release the exact result.
-        if Task.isCancelled && !["releasePlayback", "stopPlaybackProxy", "meshCloseResources", "meshLocalSignOut", "meshRevoke", "retirePreviousServerSession", "meshBegin", "meshFinish", "meshStatus", "localAssistPrepare"].contains(operation) {
+        if Task.isCancelled && !["releasePlayback", "stopPlaybackProxy", "meshCloseResources", "meshSuspendResources", "meshLocalSignOut", "meshRevoke", "retirePreviousServerSession", "meshBegin", "meshFinish", "meshStatus", "localAssistPrepare"].contains(operation) {
             if operation == "playback" { try await cleanupPlaybackResponse(response, session: session) }
             throw CancellationError()
         }
@@ -111,6 +134,56 @@ enum RustBridge {
             catch { failure = failure ?? error }
         }
         if let failure { throw failure }
+    }
+}
+
+/// Only local admission pressure has this type. Identity, Keychain and server
+/// refusals keep their original errors and cannot become automatic retries.
+enum RustBridgeAdmissionError: LocalizedError, Sendable {
+    case busy
+    var errorDescription: String? { "The secure connection is busy. Try again in a moment." }
+}
+
+/// A stalled ordinary request must not occupy foreground recovery's capacity.
+/// Keep the actual native call admitted until it returns, including cancellation.
+actor MeshWarmAdmission {
+    static let shared = MeshWarmAdmission()
+    private struct Waiter {
+        let id: UUID
+        let continuation: CheckedContinuation<UUID, Error>
+    }
+    private var active: UUID?
+    private var pending: Waiter?
+
+    func acquire() async throws -> UUID {
+        let id = UUID()
+        return try await withTaskCancellationHandler(operation: {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled { continuation.resume(throwing: CancellationError()); return }
+                if active == nil {
+                    active = id
+                    continuation.resume(returning: id)
+                } else if pending == nil {
+                    pending = Waiter(id: id, continuation: continuation)
+                } else {
+                    continuation.resume(throwing: RustBridgeAdmissionError.busy)
+                }
+            }
+        }, onCancel: { Task { await self.cancel(id) } })
+    }
+    private func cancel(_ id: UUID) {
+        guard let waiter = pending, waiter.id == id else { return }
+        pending = nil
+        waiter.continuation.resume(throwing: CancellationError())
+    }
+    func release(_ id: UUID) {
+        guard active == id else { return }
+        active = nil
+        if let waiter = pending {
+            pending = nil
+            active = waiter.id
+            waiter.continuation.resume(returning: waiter.id)
+        }
     }
 }
 

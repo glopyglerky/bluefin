@@ -6,6 +6,7 @@ import CryptoKit
     @Published var session = SessionVault.load()
     @Published var preview = false
     @Published var meshPairing: MeshPairingPresentation?
+    @Published private(set) var meshConnectionState: MeshConnectionRecovery.State = .idle
     @Published private(set) var signingOut = false
     @Published var home = HomePage(resume: [], latest: [], nextUp: [])
     @Published private(set) var initialHomeLoaded = false
@@ -48,6 +49,20 @@ import CryptoKit
     private var refreshID: UUID?
     private var pendingPreparation: PendingPlayback?
     private let playbackTeardowns = PlaybackTeardowns()
+    private lazy var meshRecovery = MeshConnectionRecovery(api: .init(
+        networkChanged: { let _: EmptyValue? = try? await RustBridge.call("meshNetworkChanged") },
+        warm: { try await RustBridge.call("meshWarmConnection", session: $0) },
+        refresh: { [weak self] context in
+            guard let self, self.accountContext == context, !self.signingOut else { return }
+            await self.refresh()
+        },
+        isCurrent: { [weak self] context in
+            guard let self else { return false }
+            return self.accountContext == context && !self.signingOut && !self.preview &&
+                self.session?.meshSessionId != nil
+        },
+        stateChanged: { [weak self] state in self?.meshConnectionState = state }
+    ))
     init() {
         if let reference = session?.meshSessionId {
             do {
@@ -200,13 +215,20 @@ import CryptoKit
         }
     }
 
+    func watchMeshConnectivity() {
+        meshRecovery.bind(signingOut || preview ? nil : session, context: accountContext)
+    }
+
     func handleMeshScene(_ phase: ScenePhase) async {
-        guard session?.meshSessionId != nil else { return }
+        watchMeshConnectivity()
         if phase == .active {
-            if !loading { await refresh() }
-        } else if phase == .background, playback == nil, !startingPlayback {
-            // Background audio retains its media route. Idle routes close.
-            let _: EmptyValue? = try? await RustBridge.call("meshCloseResources")
+            meshRecovery.setForeground(true)
+        } else if phase == .background {
+            meshRecovery.setForeground(false)
+            if session?.meshSessionId != nil, playback == nil, !startingPlayback {
+                // Background audio retains its media route. Idle routes close.
+                let _: EmptyValue? = try? await RustBridge.call("meshSuspendResources")
+            }
         }
     }
 
@@ -884,6 +906,7 @@ import CryptoKit
     func signOut() async {
         guard !signingOut else { return }
         signingOut = true
+        meshRecovery.stop()
         meshPairing = nil
         defer { signingOut = false }
         let previousSession = session

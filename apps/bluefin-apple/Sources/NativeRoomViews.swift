@@ -123,7 +123,7 @@ import UIKit
             }
         }
         .buttonStyle(.bordered)
-        .padding(16).background(.regularMaterial).clipShape(RoundedRectangle(cornerRadius: 16))
+        .padding(16).modifier(BluefinGlassSurface(cornerRadius: 16))
         .padding()
         .sheet(isPresented: $options) {
             BluefinNavigation {

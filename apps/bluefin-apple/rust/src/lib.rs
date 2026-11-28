@@ -574,7 +574,7 @@ pub fn call(v: &Value) -> Result<Value> {
     }
     if matches!(op,"meshBrowserValidate"|"meshBrowserCallback") { return mesh_browser::call(v,op); }
     if matches!(op,"meshLanDecode"|"meshLanRefresh") { return mesh_discovery::call(v,op); }
-    if matches!(op,"meshRequestIdCreate"|"meshRevoke"|"meshIdentityCreate"|"meshBegin"|"meshFinishPrepare"|"meshFinish"|"meshStatus"|"meshImage"|"meshCloseResources") {
+    if matches!(op,"meshRequestIdCreate"|"meshRevoke"|"meshIdentityCreate"|"meshBegin"|"meshFinishPrepare"|"meshFinish"|"meshStatus"|"meshImage"|"meshCloseResources"|"meshSuspendResources"|"meshNetworkChanged"|"meshWarmConnection") {
         return mesh_connection::call(v,op);
     }
     if matches!(op, "meshInviteDecode" | "meshInviteQr") {
@@ -648,9 +648,9 @@ pub fn call(v: &Value) -> Result<Value> {
     }
     if op == "meshLocalSignOut" {
         let downloads = offline::logout(v);
-        let proxies = mesh_proxy::stop_all();
+        let transport = mesh_connection::close_resources();
         downloads?;
-        proxies?;
+        transport?;
         return Ok(Value::Null);
     }
     if op == "logout" {
@@ -962,8 +962,8 @@ impl Drop for Lease {
 fn envelope(input: &[u8]) -> Value {
     let r = (|| {
         let v: Value = serde_json::from_slice(input).map_err(|_| err("Invalid input JSON"))?;
-        // Local cancellation is bounded by the two existing proxy slots and never
-        // waits for ordinary network-call admission.
+        // Local lifecycle operations remain bounded and can retire or notify the
+        // existing owners even when ordinary network-call admission is full.
         if matches!(
             v["operation"].as_str(),
             Some(
@@ -971,6 +971,10 @@ fn envelope(input: &[u8]) -> Value {
                     | "downloadCancel"
                     | "downloadRemove"
                     | "cancelKaraokePreparation"
+                    | "meshNetworkChanged"
+                    | "meshCloseResources"
+                    | "meshSuspendResources"
+                    | "meshLocalSignOut"
             )
         ) {
             return call(&v);

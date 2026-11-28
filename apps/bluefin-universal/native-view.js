@@ -523,7 +523,10 @@ function virtualList(model,{row=poster,kind='posters',local=false,wide=0,label='
   const viewport=local?(Number(outer.clientHeight)||600):(globalThis.innerHeight||900);
   const posters=kind==='posters'||kind==='public-posters',gap=posters?16:0,columns=posters?Math.max(2,Math.min(5,Math.floor((width+gap)/170))):1;
   const cellWidth=(width-gap*(columns-1))/columns;
-  const rowHeight=kind==='guide'?84:kind==='rows'?82:Math.ceil(cellWidth*1.5+(kind==='public-posters'?260:122));
+  const rootFont=parseFloat(globalThis.getComputedStyle?.(document.documentElement)?.fontSize)||17;
+  const textScale=Math.max(0.5,rootFont/17);
+  const rowHeight=kind==='guide'?Math.ceil(84*textScale):kind==='rows'?Math.ceil(82*textScale):
+   Math.ceil(cellWidth*1.5+(kind==='public-posters'?260:122)*textScale);
   const count=model.count(),rows=Math.ceil(count/columns);
   canvas.style.height=(rows*(rowHeight+gap))+'px';if(wide)canvas.style.width=wide+'px';
   if(local&&!restored){outer.scrollTop=model.scrollTop||0;restored=true;}
@@ -3592,6 +3595,39 @@ async function signOut(){
  if(cleanup)throw Error('Signed out in this tab. Remote cleanup is not confirmed; '+String(cleanup.message||cleanup));
 }
 function clearImages(){state.imageEpoch++;clearTimeout(artworkScrollTimer);clearTimeout(artworkRetryTimer);for(const controller of imageControllers)controller.abort();imageControllers.clear();artworkPending.clear();artworkMissing.clear();artworkRetries.clear();for(const url of state.images.values())URL.revokeObjectURL(url);state.images.clear();imageSizes.clear();}
+// Measure actual chrome after text scaling, viewport changes and playback changes.
+// Only padding/position depend on these values, so observing chrome cannot grow it.
+let bottomChromeObserver=null;
+function updateBottomChromeInsets(){
+ const style=document.documentElement?.style;
+ if(typeof style?.setProperty!=='function'||pageRetired)return;
+ const nav=app.querySelector?.('.tabbar'),mini=app.querySelector?.('.mini-player');
+ const compact=!globalThis.matchMedia?.('(min-width: 900px)').matches;
+ const viewport=Number(globalThis.innerHeight)||Number(document.documentElement.clientHeight)||0;
+ if(!viewport)return;
+ const set=(name,value)=>{if(style.getPropertyValue?.(name)!==value)style.setProperty(name,value);};
+ if(compact&&nav){
+  set('--bluefin-measured-nav-height',Math.ceil(nav.getBoundingClientRect().height)+'px');
+ }else{style.removeProperty?.('--bluefin-measured-nav-height');}
+ // Read the mini player after updating its offset above the measured tab bar.
+ let top=viewport;
+ for(const element of [compact?nav:null,mini]){
+  if(!element)continue;
+  const rect=element.getBoundingClientRect();
+  if(rect.height>0&&rect.bottom>0&&rect.top<viewport)top=Math.min(top,rect.top);
+ }
+ set('--bluefin-bottom-clearance',Math.ceil(Math.max(0,viewport-top)+24)+'px');
+ scheduleVirtualViews();
+}
+function observeBottomChrome(){
+ bottomChromeObserver?.disconnect();
+ if(typeof globalThis.ResizeObserver==='function'){
+  bottomChromeObserver??=new ResizeObserver(updateBottomChromeInsets);
+  for(const element of app.querySelectorAll?.('.tabbar,.mini-player')||[])bottomChromeObserver.observe(element);
+ }
+ updateBottomChromeInsets();
+}
+addEventListener('resize',updateBottomChromeInsets,{passive:true});
 function render(){
  if(pageRetired)return;
  if(youtubePlayback&&(youtubePlayback.route!==state.route||youtubePlayback.epoch!==state.epoch||state.capability||state.sheet||state.expanded))closeYouTubePlayer(false);
@@ -3616,6 +3652,7 @@ function render(){
  const help=state.capability?capabilitySheet():null;
  if(help)fragment.append(help);
  app.replaceChildren(fragment);
+ observeBottomChrome();
  for(const view of virtualViews)view.update();
  if(help){
   if(typeof help.showModal==='function')help.showModal();
@@ -3697,6 +3734,7 @@ window.addEventListener('pagehide',()=>{
   if(session)http('Sessions/Logout','POST',undefined,[],session,true,true,base).catch(()=>{});
  }
  state.session=null;clearPrivateView();clearImages();
+ bottomChromeObserver?.disconnect();
  app.replaceChildren(node('p','This browser page is closed. Reopen Bluefin to connect.','notice'));
 });
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});

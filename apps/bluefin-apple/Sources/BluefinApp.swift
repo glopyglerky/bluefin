@@ -34,9 +34,15 @@ struct RootView: View {
     @StateObject private var nearby = MeshNearbyBrowser()
     var body: some View {
         let accountContext = store.accountContext
-        return Group {
-            if store.signedIn { LibraryTabs() }
-            else { TVWelcomeView() }
+        return BluefinBottomChromeLayout(spacing: 0) {
+            Group {
+                if store.signedIn { LibraryTabs() }
+                else { TVWelcomeView() }
+            }
+        } chrome: {
+            #if !os(tvOS)
+            DeviceMusicAccessory(model: store.deviceMusic).environmentObject(store)
+            #endif
         }
         #if os(iOS) || os(visionOS)
         .background {
@@ -55,7 +61,6 @@ struct RootView: View {
         .environmentObject(nearby)
         #if !os(tvOS)
         .sheet(isPresented: $store.deviceMusicVisible) { DeviceMusicView().environmentObject(store) }
-        .safeAreaInset(edge: .bottom) { DeviceMusicAccessory(model: store.deviceMusic).environmentObject(store) }
         #endif
         .task {
             nearby.start()
@@ -81,6 +86,7 @@ struct RootView: View {
             Task { await store.handleMeshScene(phase) }
         }
         .task(id: store.signingOut ? nil : store.accountContext) {
+            store.watchMeshConnectivity()
             NativeIntegrations.shared.rooms.connect(to: store)
         }
         .task(id: nearby.revision.uuidString + (store.session?.meshSessionId ?? "")) {
@@ -95,7 +101,7 @@ struct RootView: View {
             await store.sports.connect(store.session)
         }
         #if BLUEFIN_SHAREPLAY
-        .overlay(alignment: .bottom) { NativeSharePlayControls().padding() }
+        .safeAreaInset(edge: .bottom, spacing: 12) { NativeSharePlayControls().padding() }
         #endif
         #if os(iOS)
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
@@ -330,29 +336,30 @@ struct LibraryTabs: View {
         #else
         GeometryReader { geometry in
             let sidebar = geometry.size.width >= 760
-            HStack(spacing: 0) {
-                if sidebar { categorySidebar }
-                ZStack {
-                    ForEach(BluefinCategory.allCases) { category in
-                        if visitedTabs.contains(category.rawValue) {
-                            categoryNavigation(category)
-                                .opacity(selectedTab == category.rawValue ? 1 : 0)
-                                .allowsHitTesting(selectedTab == category.rawValue)
-                                .accessibilityHidden(selectedTab != category.rawValue)
-                                .disabled(selectedTab != category.rawValue)
-                                .zIndex(selectedTab == category.rawValue ? 1 : 0)
+            BluefinBottomChromeLayout {
+                HStack(spacing: 0) {
+                    if sidebar { categorySidebar }
+                    ZStack {
+                        ForEach(BluefinCategory.allCases) { category in
+                            if visitedTabs.contains(category.rawValue) {
+                                categoryNavigation(category)
+                                    .opacity(selectedTab == category.rawValue ? 1 : 0)
+                                    .allowsHitTesting(selectedTab == category.rawValue)
+                                    .accessibilityHidden(selectedTab != category.rawValue)
+                                    .disabled(selectedTab != category.rawValue)
+                                    .zIndex(selectedTab == category.rawValue ? 1 : 0)
+                            }
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .background(BluefinStyle.background)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            } chrome: {
                 VStack(spacing: 0) {
                     miniPlayer
                     if !sidebar { compactCategories }
                 }
             }
+            .background(BluefinStyle.background)
         }
         #endif
     }
@@ -455,33 +462,7 @@ struct LibraryTabs: View {
     }
 
     private var compactCategories: some View {
-        HStack(spacing: 0) {
-            ForEach(BluefinCategory.allCases) { category in
-                Button { select(category.rawValue) } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: category.symbol)
-                            .font(.system(size: 20, weight: selectedTab == category.rawValue ? .semibold : .regular))
-                        Text(category.title).font(.system(size: 10, weight: .semibold))
-                            .lineLimit(2).multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 56)
-                    .foregroundStyle(selectedTab == category.rawValue ? BluefinStyle.accent : BluefinStyle.text)
-                    .background {
-                        if selectedTab == category.rawValue {
-                            Capsule().fill(BluefinStyle.text.opacity(0.10))
-                        }
-                    }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selectedTab == category.rawValue ? .isSelected : [])
-                .accessibilityIdentifier("category-\(category.rawValue)")
-            }
-        }
-        .padding(5)
-        .modifier(BluefinGlassSurface(cornerRadius: 38))
-        .padding(.horizontal, 10).padding(.top, 5).padding(.bottom, 7)
-        .accessibilityElement(children: .contain)
+        BluefinCategoryBar(selection: tabSelection)
     }
 
     #if os(tvOS)
@@ -509,7 +490,7 @@ struct LibraryTabs: View {
         }
         .padding(.horizontal, 20).padding(.top, 38).frame(width: 260)
         .frame(maxHeight: .infinity).focusSection()
-        .background(BluefinStyle.secondaryBackground.opacity(0.4))
+        .modifier(BluefinGlassSurface(cornerRadius: 26))
     }
     #endif
 
@@ -540,8 +521,67 @@ struct LibraryTabs: View {
             Spacer(minLength: 12)
         }
         .padding(12).frame(width: 210)
-        .background(BluefinStyle.secondaryBackground)
-        .overlay(alignment: .trailing) { Rectangle().fill(BluefinStyle.decorativeLine).frame(width: 1) }
+        .modifier(BluefinGlassSurface(cornerRadius: 24))
+        .padding(.trailing, 8).padding(.vertical, 8)
+    }
+}
+
+
+struct BluefinCategoryBar: View {
+    @Binding var selection: Int
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        HStack(spacing: 4) { categories(expanded: true) }.padding(5)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onAppear { reader.scrollTo(selection, anchor: .center) }
+                    .onChange(of: selection) { value in reader.scrollTo(value, anchor: .center) }
+                    .onChange(of: typeSize) { _ in reader.scrollTo(selection, anchor: .center) }
+                }
+            } else {
+                HStack(spacing: 0) { categories(expanded: false) }.padding(5)
+            }
+        }
+        .modifier(BluefinGlassSurface(cornerRadius: 38))
+        .padding(.horizontal, 10).padding(.top, 5).padding(.bottom, 7)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("bluefinCategoryBar")
+    }
+
+    @ViewBuilder private func categories(expanded: Bool) -> some View {
+        ForEach(BluefinCategory.allCases) { category in
+            let selected = selection == category.rawValue
+            Button { selection = category.rawValue } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: category.symbol)
+                        .font(.title3.weight(selected ? .semibold : .regular))
+                    Text(category.title).font(.caption2.weight(.semibold))
+                        .lineLimit(expanded ? nil : 2).multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, expanded ? 12 : 2).padding(.vertical, 6)
+                .frame(minWidth: expanded ? 92 : 44, maxWidth: expanded ? nil : .infinity, minHeight: 56)
+                .foregroundStyle(selected ? BluefinStyle.accent : BluefinStyle.text)
+                .background {
+                    if selected { Capsule().fill(BluefinStyle.text.opacity(0.10)) }
+                }
+                .overlay {
+                    if selected && (differentiateWithoutColor || contrast == .increased) {
+                        Capsule().strokeBorder(BluefinStyle.text, lineWidth: 2)
+                    }
+                }
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain).id(category.rawValue)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("category-\(category.rawValue)")
+        }
     }
 }
 
@@ -588,8 +628,9 @@ struct HomeView: View {
                         Text(issue).font(.callout).foregroundStyle(.secondary)
                         Button("Refresh library") { Task { await store.refresh() } }.disabled(store.loading)
                         if let session = store.session, MeshReconnectTarget(session: session) != nil {
-                            Button("Connect through Iroh") { store.openMeshPairing() }
-                                .disabled(store.signingOut)
+                            NavigationLink(destination: MeshConnectionsView().bluefinBackNavigation()) {
+                                Text("Connect through Iroh")
+                            }.disabled(store.signingOut)
                         }
                     }.padding(.horizontal, 24)
                 }

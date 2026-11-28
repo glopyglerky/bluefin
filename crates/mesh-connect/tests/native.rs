@@ -111,3 +111,17 @@ async fn denied_relay_hints_preserve_a_verified_direct_connection() {
     connection.close().await; remote.close().await;
     client.close().await; server.close().await;
 }
+
+#[tokio::test]
+async fn client_endpoint_identity_survives_recreation() {
+    let device = DeviceIdentity::from_seed([61; 32]).unwrap();
+    let expected = device.listener_endpoint_id().unwrap();
+    let first = PqcEndpoint::client(&device).await.unwrap();
+    let first_id = first.endpoint_id();
+    first.close().await;
+    let second = PqcEndpoint::client(&device).await.unwrap();
+    let second_id = second.endpoint_id();
+    second.close().await;
+    assert_eq!(first_id, expected, "client routing identity must be derived from its protected device seed");
+    assert_eq!(first_id, second_id, "network recovery must retain the endpoint identity");
+}

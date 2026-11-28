@@ -125,6 +125,68 @@ import SwiftUI
     #endif
 
     #if os(iOS)
+    func testBottomActionsRemainAboveNavigationWithLargeTextAndPlayer() async throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("Hosting size measurement requires iOS 16") }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let oldWindow = scene.windows.first(where: \.isKeyWindow)
+        let scenarios: [(CGSize, DynamicTypeSize, ColorScheme, Bool)] = [
+            (CGSize(width: 390, height: 844), .large, .light, false),
+            (CGSize(width: 320, height: 680), .accessibility3, .dark, true),
+            (CGSize(width: 390, height: 844), .accessibility5, .light, true),
+            (CGSize(width: 844, height: 390), .large, .dark, true),
+        ]
+        for (size, textSize, scheme, hasPlayer) in scenarios {
+            let store = LibraryStore()
+            store.explore()
+            let playback = try PlaybackController(item: .previewAudio,
+                url: XCTUnwrap(MediaItem.previewAudio.previewURL), plan: nil, session: nil)
+            defer { playback.stop() }
+            let frames = BottomChromeFrames()
+            let host = UIHostingController(rootView:
+                BottomChromeFixture(frames: frames, playback: hasPlayer ? playback : nil)
+                    .environmentObject(store).dynamicTypeSize(textSize)
+                    .environment(\.accessibilityReduceMotion, true)
+                    .environment(\.accessibilityDifferentiateWithoutColor, true)
+                    .environment(\.colorSchemeContrast, .increased)
+                    .preferredColorScheme(scheme))
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: size)
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.frame = window.bounds
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            defer { window.isHidden = true; oldWindow?.makeKey() }
+            // Wait for the real NavigationStack and scroll-to-bottom layout to settle.
+            for _ in 0..<40 {
+                await Task.yield()
+                host.view.layoutIfNeeded()
+                if let action = frames.values["action"], let chrome = frames.values["chrome"],
+                   action.maxY <= chrome.minY, action.minY > 0 { break }
+                try await Task.sleep(nanoseconds: 25_000_000)
+            }
+            let action = try XCTUnwrap(frames.values["action"])
+            let chrome = try XCTUnwrap(frames.values["chrome"])
+            let viewport = try XCTUnwrap(frames.values["viewport"])
+            XCTAssertGreaterThanOrEqual(action.minY, viewport.minY - 1,
+                                        "The final action must be visible after scrolling")
+            XCTAssertLessThanOrEqual(action.maxY, viewport.maxY + 1)
+            XCTAssertLessThanOrEqual(action.maxY + 10, chrome.minY,
+                                     "Navigation and playback controls must not cover the last page action")
+            XCTAssertGreaterThan(chrome.height, 44)
+            XCTAssertLessThanOrEqual(chrome.maxY, host.view.bounds.maxY + 1)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let captured = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                host.view.layer.render(in: context.cgContext)
+            }
+            let attachment = XCTAttachment(image: captured)
+            attachment.name = "Bottom action \(Int(size.width))x\(Int(size.height)) \(textSize) player-\(hasPlayer)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
     func testNowPlayingFitsNarrowWindow() async throws {
         guard #available(iOS 16, tvOS 16, *) else { throw XCTSkip("Hosting size measurement requires OS 16") }
         let store = LibraryStore()
@@ -158,3 +220,63 @@ import SwiftUI
     }
     #endif
 }
+
+#if os(iOS)
+@MainActor private final class BottomChromeFrames {
+    var values: [String: CGRect] = [:]
+}
+
+private struct BottomChromeFrameKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct BottomChromeFixture: View {
+    let frames: BottomChromeFrames
+    let playback: PlaybackController?
+    @State private var selection = BluefinCategory.home.rawValue
+
+    var body: some View {
+        BluefinBottomChromeLayout {
+            BluefinNavigation {
+                ScrollViewReader { reader in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            ForEach(0..<18) { number in
+                                Text("Library row \(number + 1)").font(.body)
+                            }
+                            Button("Last page action") {}.buttonStyle(.borderedProminent)
+                                .frame(minHeight: 44).id("last-action")
+                                .background(measure("action"))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                    }
+                    .background(measure("viewport"))
+                    .navigationTitle("Library")
+                    .task {
+                        await Task.yield()
+                        reader.scrollTo("last-action", anchor: .bottom)
+                    }
+                }
+            }
+        } chrome: {
+            VStack(spacing: 0) {
+                if let playback { MusicMiniPlayer(playback: playback) }
+                BluefinCategoryBar(selection: $selection)
+            }
+            .background(measure("chrome"))
+        }
+        .background(BluefinStyle.background)
+        .onPreferenceChange(BottomChromeFrameKey.self) { frames.values = $0 }
+    }
+
+    private func measure(_ name: String) -> some View {
+        GeometryReader { geometry in
+            Color.clear.preference(key: BottomChromeFrameKey.self,
+                                   value: [name: geometry.frame(in: .global)])
+        }
+    }
+}
+#endif

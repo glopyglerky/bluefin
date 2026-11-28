@@ -17,6 +17,16 @@ const HANDSHAKE_TIMEOUT:Duration=Duration::from_secs(20);
 const FRAME_TIMEOUT:Duration=Duration::from_secs(30);
 type QuicIo=tokio::io::Join<iroh::endpoint::RecvStream,iroh::endpoint::SendStream>;
 
+fn handshake_error(error:std::io::Error)->Error{
+    // TLS verification failures carry rustls::Error. EOF, reset and other I/O
+    // failures during the handshake do not prove a permanent identity refusal.
+    if error.get_ref().is_some_and(|inner|inner.is::<rustls::Error>()){
+        Error::Authentication
+    }else if error.kind()==std::io::ErrorKind::TimedOut{Error::Timeout}
+    else{Error::Network}
+}
+
+
 fn quic_transport() -> iroh::endpoint::QuicTransportConfig {
     iroh::endpoint::QuicTransportConfig::builder()
         .max_concurrent_bidi_streams(1u32.into())
@@ -31,7 +41,7 @@ fn quic_transport() -> iroh::endpoint::QuicTransportConfig {
 
 /// Administrative/application relay policy, never constructed from an imported
 /// invitation. Empty by default: public discovery and default relays stay off.
-#[derive(Clone,Debug,Default)]
+#[derive(Clone,Debug,Default,PartialEq,Eq)]
 pub struct RelayPolicy{allowed:BTreeSet<String>}
 impl RelayPolicy{
     pub fn allowlist(urls:impl IntoIterator<Item=String>)->Result<Self>{
@@ -41,6 +51,10 @@ impl RelayPolicy{
         Ok(Self{allowed})
     }
     pub fn direct_only()->Self{Self::default()}
+    /// Validate current application policy before reusing a cached channel.
+    pub fn validate_server_address(&self,address:&ServerAddress)->Result<()>{
+        self.permitted_routes(address).map(|_|())
+    }
     fn permitted_routes(&self,address:&ServerAddress)->Result<ServerAddress>{
         address.validate()?;
         let mut permitted=address.clone();
@@ -94,6 +108,7 @@ impl PqcEndpoint{
         tls::provider()?;
         let endpoint=Endpoint::builder(iroh::endpoint::presets::Minimal)
             .clear_address_lookup().clear_relay_transports()
+            .secret_key(identity.iroh_secret()?)
             .relay_mode(relay_policy.mode()?)
             .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
             .transport_config(quic_transport())
@@ -121,7 +136,13 @@ impl PqcEndpoint{
         Ok(Self{endpoint,identity:identity.clone(),relay_policy,service:Some(service.to_owned()),
             server_config:Some(server_config)})
     }
+    /// A device must have one live client endpoint owner. Clones share its
+    /// socket, stable routing identity, relay registration and network state.
     pub fn endpoint_id(&self)->[u8;32]{*self.endpoint.id().as_bytes()}
+    pub fn is_closed(&self)->bool{self.endpoint.is_closed()}
+    /// Platform path/foreground notifications supplement iroh's own monitor.
+    /// Existing connections retain their identity and can migrate in place.
+    pub async fn network_change(&self){self.endpoint.network_change().await;}
     pub fn certificate_sha256(&self)->[u8;32]{self.identity.certificate_sha256()}
     pub fn direct_addresses(&self)->Vec<SocketAddr>{
         let mut addresses:Vec<_>=self.endpoint.addr().ip_addrs().copied()
@@ -163,7 +184,7 @@ impl PqcEndpoint{
             let (send,recv)=outer.open_bi().await.map_err(|_|Error::Network)?;
             let io=tokio::io::join(recv,send);
             let name=rustls::pki_types::ServerName::try_from(tls::SERVER_NAME).map_err(|_|Error::InvalidIdentity)?;
-            let stream=TlsConnector::from(config).connect(name,io).await.map_err(|_|Error::Authentication)?;
+            let stream=TlsConnector::from(config).connect(name,io).await.map_err(handshake_error)?;
             tls::check_negotiated(stream.get_ref().1,&address.service)?;
             let binding=stream.get_ref().1.export_keying_material([0u8;32],tls::EXPORTER_LABEL,Some(address.service.as_bytes()))
                 .map_err(|_|Error::Authentication)?;
@@ -205,7 +226,7 @@ impl PendingConnection {
             if outer.alpn() != service.as_bytes() { return Err(Error::ServiceMismatch); }
             let (send, recv) = outer.accept_bi().await.map_err(|_| Error::Network)?;
             let stream = TlsAcceptor::from(config).accept(tokio::io::join(recv, send)).await
-                .map_err(|_| Error::Authentication)?;
+                .map_err(handshake_error)?;
             tls::check_negotiated(stream.get_ref().1, &service)?;
             let binding = stream.get_ref().1.export_keying_material([0u8;32], tls::EXPORTER_LABEL,
                 Some(service.as_bytes())).map_err(|_| Error::Authentication)?;
@@ -233,6 +254,11 @@ pub struct PqcConnection{
 }
 impl PqcConnection{
     pub fn binding(&self)->[u8;32]{self.binding}
+    /// This reports transport liveness only, never account authorization.
+    pub fn is_closed(&self)->bool{self.failed||self.outer.close_reason().is_some()}
+    /// Retire an incomplete/cancelled framed exchange without waiting for TLS
+    /// shutdown. Its unread bytes must never be reused for another request.
+    pub fn abort(&mut self){self.poison();}
     pub fn peer_device(&self)->Option<&AuthenticatedDevice>{self.peer_device.as_ref()}
     /// Untrusted routing label, suitable for rate-limiter keys; never an IP
     /// address or local-network proof. Auth decisions use peer_device instead.
@@ -264,5 +290,89 @@ impl PqcConnection{
     pub async fn close(&mut self){
         let _=tokio::time::timeout(Duration::from_secs(2),self.stream.shutdown()).await;
         self.failed=true;self.outer.close(0u32.into(),b"closed");
+    }
+}
+
+#[cfg(test)]
+mod handshake_failure_tests{
+    use super::*;
+    #[test]
+    fn interrupted_handshake_does_not_claim_an_identity_refusal(){
+        assert!(matches!(handshake_error(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)),Error::Network));
+        assert!(matches!(handshake_error(std::io::Error::from(std::io::ErrorKind::ConnectionReset)),Error::Network));
+        assert!(matches!(handshake_error(std::io::Error::new(std::io::ErrorKind::InvalidData,
+            rustls::Error::NoCertificatesPresented)),Error::Authentication));
+    }
+}
+
+#[cfg(test)]
+mod relay_probe_tests {
+    use super::*;
+
+    /// Operator-supplied public routing and pin data only. This diagnostic proves
+    /// strict PQ reachability through an approved relay without an account,
+    /// invitation, application request, or changes to the listener's routing.
+    #[tokio::test]
+    #[ignore = "live relay proof requires explicit public inputs and its own source-bound Forge run"]
+    async fn live_relay_only_pinned_pq_handshake() {
+        let mut address: ServerAddress = serde_json::from_str(
+            &std::env::var("BLUEFIN_MESH_PROBE_SERVER_ADDRESS")
+                .expect("supply the public ServerAddress JSON for the intended listener"),
+        ).expect("invalid public ServerAddress JSON");
+        let relays: Vec<String> = serde_json::from_str(
+            &std::env::var("BLUEFIN_MESH_PROBE_APPROVED_RELAYS")
+                .expect("supply the independently approved relay URL JSON array"),
+        ).expect("invalid approved relay URL array");
+        let policy = RelayPolicy::allowlist(relays).expect("invalid approved relay policy");
+        address.direct_addresses.clear();
+        let address = policy.permitted_routes(&address)
+            .expect("the intended listener must have an approved relay route");
+        tls::provider().expect("strict PQ provider is unavailable");
+        let identity = DeviceIdentity::generate().expect("ephemeral probe identity unavailable");
+        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .clear_address_lookup()
+            .clear_ip_transports()
+            .clear_relay_transports()
+            .secret_key(identity.iroh_secret().expect("ephemeral routing key unavailable"))
+            .relay_mode(policy.mode().expect("approved relay mode unavailable"))
+            .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
+            .transport_config(quic_transport())
+            .bind().await.expect("relay-only diagnostic endpoint could not bind");
+        let endpoint = PqcEndpoint {
+            endpoint, identity, relay_policy: policy, service: None, server_config: None,
+        };
+        let started = std::time::Instant::now();
+        let result = tokio::time::timeout(Duration::from_secs(30), async {
+            if !endpoint.endpoint.bound_sockets().is_empty() { return Err(Error::Network); }
+            let mut connection = endpoint.connect_server(&address).await?;
+            let peer = connection.remote_endpoint();
+            let elapsed_us = started.elapsed().as_micros();
+            // The path snapshot is actor-published. Wait briefly for its first
+            // observation, without enabling any IP transport or sending a frame.
+            let relay_only = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let observed = {
+                        let paths = connection.outer.paths();
+                        if paths.iter().any(|path| !path.is_relay()) { return false; }
+                        let has_relay = paths.iter().any(|path| path.is_relay());
+                        has_relay
+                    };
+                    if observed { return true; }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.unwrap_or(false);
+            connection.close().await;
+            if !relay_only { return Err(Error::Network); }
+            Ok((peer, elapsed_us))
+        }).await.map_err(|_| Error::Timeout).and_then(|value| value);
+        // Never cancel the close future: Iroh's close owner must finish even if
+        // the handshake or path proof failed. The Forge job bounds this process.
+        endpoint.close().await;
+        match result {
+            Ok((peer, elapsed_us)) => eprintln!(
+                "mesh_relay_probe transport=relay_only pq_handshake=ok peer={peer} elapsed_us={elapsed_us}"
+            ),
+            Err(error) => panic!("relay-only pinned PQ handshake failed: {error:?}"),
+        }
     }
 }

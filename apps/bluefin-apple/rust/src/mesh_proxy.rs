@@ -2,7 +2,7 @@
 //! PQ connections. Each route requires a fresh process capability and forwards
 //! only to the captured paired server; callers cannot choose a destination.
 use super::{err,Result,mesh_connection::Config};
-use bluefin_mesh_connect::native::{PqcEndpoint,PqcConnection};
+use bluefin_mesh_connect::native::PqcConnection;
 use serde_json::{json,Value};
 use std::{collections::HashMap,sync::{Arc,Mutex,OnceLock,atomic::{AtomicU64,Ordering}},time::Duration};
 use tokio::{io::{AsyncReadExt,AsyncWriteExt},net::{TcpListener,TcpStream},sync::{oneshot,Semaphore},task::JoinSet};
@@ -47,15 +47,12 @@ pub(super) fn start(config:Config)->Result<(u64,String)>{
     }
 }
 async fn run(config:Config,cap:String,mut stop:oneshot::Receiver<()>,ready:std::sync::mpsc::SyncSender<Result<String>>)->Result<()>{
-    let endpoint=match tokio::time::timeout(Duration::from_secs(5),PqcEndpoint::client_with_policy(&config.identity,config.relay_policy.clone())).await{
-        Ok(Ok(endpoint))=>endpoint,_=>{let _=ready.send(Err(failure()));return Err(failure());}
-    };
     let listener=match TcpListener::bind(("127.0.0.1",0)).await{
-        Ok(listener)=>listener,Err(_)=>{let _=ready.send(Err(failure()));endpoint.close().await;return Err(failure());}
+        Ok(listener)=>listener,Err(_)=>{let _=ready.send(Err(failure()));return Err(failure());}
     };
     let host=listener.local_addr().map_err(|_|failure())?.to_string();
     let base=format!("http://{host}/{cap}");
-    if ready.send(Ok(base)).is_err(){endpoint.close().await;return Ok(());}
+    if ready.send(Ok(base)).is_err(){return Ok(());}
     let config=Arc::new(config);let limit=Arc::new(Semaphore::new(4));let mut jobs=JoinSet::new();
     loop{
         tokio::select!{
@@ -67,31 +64,33 @@ async fn run(config:Config,cap:String,mut stop:oneshot::Receiver<()>,ready:std::
                 let Ok(permit)=limit.clone().try_acquire_owned() else{
                     let _=local.write_all(b"HTTP/1.1 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").await;continue;
                 };
-                let endpoint=endpoint.clone();let config=config.clone();let cap=cap.clone();let host=host.clone();
+                let config=config.clone();let cap=cap.clone();let host=host.clone();
                 jobs.spawn(async move{
                     let _permit=permit;
-                    let _=tokio::time::timeout(Duration::from_secs(4*60*60),serve(&endpoint,&config,&mut local,&host,&cap)).await;
+                    let _=tokio::time::timeout(Duration::from_secs(4*60*60),serve(&config,&mut local,&host,&cap)).await;
                 });
             }
         }
     }
     jobs.abort_all();while jobs.join_next().await.is_some(){}
-    tokio::time::timeout(Duration::from_secs(5),endpoint.close()).await.map_err(|_|err("Mesh endpoint cleanup timed out."))?;
     Ok(())
 }
-async fn serve(endpoint:&PqcEndpoint,config:&Config,local:&mut TcpStream,host:&str,cap:&str)->Result<()>{
+async fn serve(config:&Config,local:&mut TcpStream,host:&str,cap:&str)->Result<()>{
     let request=read_request(local,host,cap).await;
     let (method,path,headers)=match request{
         Ok(request)=>request,Err(_)=>{let _=local.write_all(b"HTTP/1.1 403 Refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").await;return Err(failure());}
     };
-    let mut connection=endpoint.connect_server(&config.server).await.map_err(|_|failure())?;
+    let mut lease=super::mesh_connection::channel(config,true).await.map_err(|problem|problem.message())?;
+    let connection=lease.channel();
     let result=async{
         connection.send(&json!({"version":1,"body":{"type":"media","session_id":config.session_id,
             "binding":connection.binding(),"request":{"method":method,"path":path,"headers":headers,"body":[]}}}))
             .await.map_err(|_|failure())?;
-        stream_response(&mut connection,local,&method).await
+        stream_response(connection,local,&method).await
     }.await;
-    connection.close().await;
+    // Only a fully consumed response is safe to reuse. Cancellation or an
+    // incomplete local write drops the lease and closes that framed channel.
+    if result.is_ok(){lease.release();}
     result
 }
 async fn read_request(local:&mut TcpStream,host:&str,cap:&str)->Result<(String,String,Vec<(String,String)>)>{

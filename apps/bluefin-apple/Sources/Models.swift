@@ -294,7 +294,7 @@ struct QuickConnectChallenge: Decodable {
     var Authenticated: Bool?
 }
 
-struct AccountSession: Codable, Sendable {
+struct AccountSession: Codable, Sendable, Equatable {
     var server: String
     var token: String
     var userId: String

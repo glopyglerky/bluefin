@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import Network
 
 /// Codable JSON at the Rust/native boundary. No protocol decisions live here.
 enum MeshJSON: Codable, Sendable, Equatable {
@@ -241,6 +242,182 @@ enum MeshSessionVault {
         let status = SecItemDelete(try query(reference) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw BluefinError.message("This device's connection could not be removed.")
+        }
+    }
+}
+
+
+struct MeshWarmConnectionResult: Decodable, Sendable {
+    let connected: Bool
+    let retryable: Bool
+    let reason: String
+}
+
+/// Owns foreground recovery for one account lifetime. Rust retains the transport;
+/// this adapter forwards Apple path events and cancels obsolete UI recovery.
+@MainActor final class MeshConnectionRecovery {
+    enum State: Equatable { case idle, connecting, ready, waitingForNetwork, retrying, refused }
+    struct API {
+        var networkChanged: @MainActor () async -> Void
+        var warm: @MainActor (AccountSession) async throws -> MeshWarmConnectionResult
+        var refresh: @MainActor (UUID) async -> Void
+        var isCurrent: @MainActor (UUID) -> Bool
+        var sleep: @MainActor (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }
+        var stateChanged: @MainActor (State) -> Void = { _ in }
+    }
+    private let api: API
+    private var monitor: NWPathMonitor?
+    private var worker: Task<Void, Never>?
+    private var notification: Task<Void, Never>?
+    private var notificationPending = false
+    private var lifetime = UUID()
+    private var attempt = UUID()
+    private var boundSession: AccountSession?
+    private var context: UUID?
+    private var foreground = true
+    private var networkAvailable = true
+    private(set) var state: State = .idle {
+        didSet { if oldValue != state { api.stateChanged(state) } }
+    }
+
+    init(api: API) { self.api = api }
+
+    func bind(_ session: AccountSession?, context: UUID, observeNetwork: Bool = true) {
+        guard let session, session.meshSessionId != nil else { stop(); return }
+        if self.context == context, boundSession == session { return }
+        stop()
+        self.context = context
+        boundSession = session
+        let generation = lifetime
+        if observeNetwork {
+            let monitor = NWPathMonitor()
+            self.monitor = monitor
+            monitor.pathUpdateHandler = { [weak self] path in
+                let available = path.status == .satisfied
+                Task { @MainActor [weak self] in
+                    guard let self, self.lifetime == generation else { return }
+                    self.pathChanged(available: available)
+                }
+            }
+            monitor.start(queue: DispatchQueue(label: "bluefin.mesh.path"))
+        }
+        recover()
+    }
+
+    func setForeground(_ active: Bool) {
+        foreground = active
+        if active {
+            notifyTransport()
+            recover()
+        } else {
+            cancelWorker()
+        }
+    }
+
+    /// Every path change matters, including Wi-Fi to cellular while both paths
+    /// report "satisfied". Never compare only the Boolean availability.
+    func pathChanged(available: Bool) {
+        networkAvailable = available
+        notifyTransport()
+        if available { recover() }
+        else {
+            cancelWorker()
+            if context != nil { state = .waitingForNetwork }
+        }
+    }
+
+    func stop() {
+        lifetime = UUID()
+        cancelWorker()
+        monitor?.cancel()
+        monitor = nil
+        notification?.cancel()
+        notification = nil
+        notificationPending = false
+        boundSession = nil
+        context = nil
+        state = .idle
+    }
+
+    private func cancelWorker() {
+        attempt = UUID()
+        worker?.cancel()
+        worker = nil
+    }
+
+    private func current(_ generation: UUID, _ attempt: UUID, _ context: UUID) -> Bool {
+        !Task.isCancelled && lifetime == generation && self.attempt == attempt &&
+        self.context == context && foreground && networkAvailable && api.isCurrent(context)
+    }
+
+    private func notifyTransport() {
+        guard context != nil else { return }
+        notificationPending = true
+        guard notification == nil else { return }
+        let generation = lifetime
+        notification = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.lifetime == generation { self.notification = nil } }
+            while !Task.isCancelled, self.lifetime == generation, self.notificationPending {
+                self.notificationPending = false
+                await self.api.networkChanged()
+            }
+        }
+    }
+
+    private func recover() {
+        guard foreground, networkAvailable, let context, let session = boundSession,
+              api.isCurrent(context) else { return }
+        // A newly usable path bypasses a previous backoff or stalled request.
+        // Detached native work may finish later; attempt identity fences it.
+        cancelWorker()
+        let generation = lifetime
+        let attempt = self.attempt
+        worker = Task { [weak self] in
+            guard let self else { return }
+            var retryDelay: UInt64 = 250_000_000
+            var needsRefresh = true
+            defer {
+                if self.lifetime == generation, self.attempt == attempt { self.worker = nil }
+            }
+            while self.current(generation, attempt, context) {
+                if needsRefresh { self.state = .connecting }
+                let result: MeshWarmConnectionResult
+                do { result = try await self.api.warm(session) }
+                catch is CancellationError { return }
+                catch RustBridgeAdmissionError.busy {
+                    result = .init(connected: false, retryable: true, reason: "busy")
+                }
+                catch {
+                    // Secure-store/configuration failures are surfaced by ordinary
+                    // requests. Only Rust's explicit retryable result is retried.
+                    guard self.current(generation, attempt, context) else { return }
+                    self.state = .refused
+                    return
+                }
+                guard self.current(generation, attempt, context) else { return }
+                if result.connected {
+                    self.state = .ready
+                    if needsRefresh {
+                        // Do not drop this refresh because an older path still
+                        // owns LibraryStore.loading. Its generation will expire.
+                        await self.api.refresh(context)
+                        guard self.current(generation, attempt, context) else { return }
+                    }
+                    needsRefresh = false
+                    retryDelay = 250_000_000
+                    do { try await self.api.sleep(15_000_000_000) } catch { return }
+                } else if result.retryable {
+                    self.state = .retrying
+                    needsRefresh = true
+                    let pause = UInt64(Double(retryDelay) * Double.random(in: 0.8...1.2))
+                    do { try await self.api.sleep(pause) } catch { return }
+                    retryDelay = min(retryDelay * 2, 8_000_000_000)
+                } else {
+                    self.state = .refused
+                    return
+                }
+            }
         }
     }
 }

@@ -377,3 +377,105 @@ import XCTest
         })
     }
 }
+
+@MainActor final class PasskeyEnrollmentTests: XCTestCase {
+    private func enrolledAccount() -> AccountSession {
+        AccountSession(server: "https://bluefin.example", token: "current-account-token",
+            userId: "423f3461-3b7b-46ae-83d6-034c11a78c13", username: "Current account",
+            deviceId: "existing-phone", allowHttp: false)
+    }
+
+    func testMatchingPasskeyPreservesTemporaryCredentialWithoutReplacingTheSavedAccount() throws {
+        let active = enrolledAccount()
+        let original = active
+        let context = UUID()
+        let enrollment = try XCTUnwrap(PasskeyEnrollmentTarget(session: active, context: context))
+        var retirement: [AccountSession] = []
+        let result = LoginResult(User: .init(Id: active.userId.replacingOccurrences(of: "-", with: "").uppercased(), Name: "Verified account"),
+            AccessToken: "temporary-verification-token", ServerId: nil)
+
+        try enrollment.complete(result, currentSession: active, currentContext: context, signingOut: false,
+            preserveTemporaryCredential: { retirement.append($0) })
+
+        XCTAssertEqual(active, original)
+        XCTAssertEqual(retirement.map(\.token), [result.AccessToken])
+        XCTAssertEqual(retirement.first?.server, active.server)
+        XCTAssertEqual(retirement.first?.deviceId, enrollment.deviceId)
+        XCTAssertNotEqual(retirement.first?.deviceId, active.deviceId)
+        XCTAssertNil(retirement.first?.meshSessionId)
+    }
+
+    func testLatePasskeyResponseStillRetiresItsCredentialAfterTheAccountContextChanges() throws {
+        let active = enrolledAccount()
+        let context = UUID()
+        let enrollment = try XCTUnwrap(PasskeyEnrollmentTarget(session: active, context: context))
+        var retirement: [AccountSession] = []
+        let result = LoginResult(User: .init(Id: active.userId, Name: active.username),
+            AccessToken: "late-verification-token", ServerId: nil)
+
+        XCTAssertThrowsError(try enrollment.complete(result, currentSession: active, currentContext: UUID(),
+            signingOut: false, preserveTemporaryCredential: { retirement.append($0) })) { error in
+            XCTAssertTrue(error is CancellationError)
+        }
+
+        XCTAssertEqual(retirement.map(\.token), [result.AccessToken])
+    }
+
+    func testPasskeyCompletionCannotRetireTheActiveLibraryCredential() throws {
+        let active = enrolledAccount()
+        let context = UUID()
+        let enrollment = try XCTUnwrap(PasskeyEnrollmentTarget(session: active, context: context))
+        var retirement: [AccountSession] = []
+        let result = LoginResult(User: .init(Id: active.userId, Name: active.username),
+            AccessToken: active.token, ServerId: nil)
+
+        XCTAssertThrowsError(try enrollment.complete(result, currentSession: active, currentContext: context,
+            signingOut: false, preserveTemporaryCredential: { retirement.append($0) }))
+
+        XCTAssertTrue(retirement.isEmpty)
+    }
+
+    func testPasskeyUpgradeStopsWhenTheTemporaryCredentialCannotBeSavedForRetirement() throws {
+        let active = enrolledAccount()
+        let context = UUID()
+        let enrollment = try XCTUnwrap(PasskeyEnrollmentTarget(session: active, context: context))
+        let result = LoginResult(User: .init(Id: active.userId, Name: active.username),
+            AccessToken: "temporary-verification-token", ServerId: nil)
+
+        XCTAssertThrowsError(try enrollment.complete(result, currentSession: active, currentContext: context,
+            signingOut: false, preserveTemporaryCredential: { _ in throw BluefinError.message("Keychain unavailable") }))
+    }
+
+    func testSigningOutOrChangingTheSavedSessionPreventsPasskeyContinuation() throws {
+        let active = enrolledAccount()
+        let context = UUID()
+        let enrollment = try XCTUnwrap(PasskeyEnrollmentTarget(session: active, context: context))
+        var changed = active
+        changed.token = "replacement-account-token"
+        let result = LoginResult(User: .init(Id: active.userId, Name: active.username),
+            AccessToken: "temporary-verification-token", ServerId: nil)
+        for (current, signingOut) in [(active, true), (changed, false)] {
+            var retirement: [AccountSession] = []
+            XCTAssertThrowsError(try enrollment.complete(result, currentSession: current, currentContext: context,
+                signingOut: signingOut, preserveTemporaryCredential: { retirement.append($0) }))
+            XCTAssertEqual(retirement.map(\.token), [result.AccessToken])
+        }
+    }
+
+    func testAnotherAccountsPasskeyCannotContinueTheSavedAccountsUpgrade() throws {
+        let active = enrolledAccount()
+        let context = UUID()
+        let enrollment = try XCTUnwrap(PasskeyEnrollmentTarget(session: active, context: context))
+        var retirement: [AccountSession] = []
+        let result = LoginResult(User: .init(Id: "dfdf0edd-a104-42af-9bea-25c61cbd043f", Name: "Other account"),
+            AccessToken: "temporary-other-account-token", ServerId: nil)
+
+        XCTAssertThrowsError(try enrollment.complete(result, currentSession: active, currentContext: context,
+            signingOut: false, preserveTemporaryCredential: { retirement.append($0) }))
+
+        XCTAssertEqual(retirement.map(\.userId), [result.User.Id])
+        XCTAssertEqual(retirement.map(\.token), [result.AccessToken])
+        XCTAssertEqual(retirement.first?.server, active.server)
+        XCTAssertNotEqual(retirement.first?.deviceId, active.deviceId)
+    }
+}

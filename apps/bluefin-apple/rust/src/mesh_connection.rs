@@ -3,8 +3,10 @@
 //! This module never accepts a QR relay as permission to contact that relay.
 use super::{err, text, Result, RESPONSE_MAX};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use bluefin_mesh_connect::{ServerAddress, protocol::{Envelope,Request,Response}};
-use bluefin_mesh_connect::native::{DeviceIdentity,PqcEndpoint,RelayPolicy};
+use bluefin_mesh_connect::{Error as MeshError, ServerAddress, protocol::{Envelope,Request,Response}};
+use bluefin_mesh_connect::native::{DeviceIdentity,RelayPolicy};
+#[path = "mesh_pool.rs"]
+pub(crate) mod pool;
 use serde_json::{json,Value};
 use sha2::{Digest,Sha256};
 use std::{sync::OnceLock,time::Duration};
@@ -50,22 +52,25 @@ fn policy(v:&Value)->Result<RelayPolicy>{
     };
     RelayPolicy::allowlist(urls).map_err(|_|err("The configured relay policy is invalid."))
 }
-pub(super) async fn endpoint(v:&Value,identity:&DeviceIdentity)->Result<PqcEndpoint>{
-    PqcEndpoint::client_with_policy(identity,policy(v)?).await.map_err(|_|failure())
-}
 async fn exchange(v:&Value,identity:&DeviceIdentity,server:&ServerAddress,message:&Value)->Result<Value>{
-    let endpoint=endpoint(v,identity).await?;
-    let result=tokio::time::timeout(Duration::from_secs(45),async{
-        let mut connection=endpoint.connect_server(server).await.map_err(|_|failure())?;
-        let result=async{
-            connection.send(message).await.map_err(|_|failure())?;
-            connection.receive::<Value>().await.map_err(|_|failure())
-        }.await;
-        connection.close().await;
-        result
-    }).await.map_err(|_|err("The server did not answer in time. You can retry this request."));
-    endpoint.close().await;
-    result?
+    let generation=pool::generation();
+    let relay_policy=policy(v)?;
+    // Pairing retries retain their original request IDs and use a fresh PQ proof.
+    // The process endpoint remains shared with ordinary and media requests.
+    tokio::time::timeout(Duration::from_secs(30),async{
+        let mut lease=pool::acquire(identity,&relay_policy,server,"onboarding",generation,false)
+            .await.map_err(pool::Failure::message)?;
+        let connection=lease.channel();
+        connection.send(message).await.map_err(|e|pool::Failure::from(e).message())?;
+        connection.receive::<Value>().await.map_err(|e|pool::Failure::from(e).message())
+    }).await.map_err(|_|err("The server did not answer in time. You can retry this saved request."))?
+}
+pub(super) fn close_resources()->Result<()>{
+    // Fence old request generations before a late result can recreate an owner.
+    let closed=runtime()?.block_on(pool::close_all()).map_err(pool::Failure::message);
+    let proxies=super::mesh_proxy::stop_all();
+    closed?;
+    proxies
 }
 pub(super) fn call(v:&Value,operation:&str)->Result<Value>{
     match operation{
@@ -151,9 +156,28 @@ pub(super) fn call(v:&Value,operation:&str)->Result<Value>{
             if response.status!=200||!response.mime.starts_with("image/")||response.bytes.len()>5*1024*1024{return Err(failure());}
             Ok(json!({"bytesBase64":STANDARD.encode(response.bytes),"mime":response.mime}))
         },
-        "meshCloseResources"=>{
-            super::mesh_proxy::stop_all()?;Ok(Value::Null)
+        "meshNetworkChanged"=>Ok(json!({"notified":runtime()?.block_on(pool::network_changed())})),
+        "meshWarmConnection"=>{
+            let config=Config::from_request(v)?;
+            let result=runtime()?.block_on(fetch_bounded(&config,"GET","/System/Ping",&[],None,false,Duration::from_secs(10)));
+            let endpoint_id=hex(&config.server.endpoint_id);
+            Ok(match result {
+                Ok(response) if response.status==200=>json!({"connected":true,"retryable":false,
+                    "reason":"ready","endpointId":endpoint_id}),
+                Ok(response)=>json!({"connected":false,"retryable":response.status>=500,
+                    "reason":if response.status==401||response.status==403{"authorization"}else{"server"},
+                    "endpointId":endpoint_id}),
+                Err(problem)=>json!({"connected":false,"retryable":problem.retryable(),
+                    "reason":problem.reason(),"endpointId":endpoint_id}),
+            })
         },
+        "meshSuspendResources"=>{
+            // An offline download owns a loopback proxy even without a player.
+            // Its Tunnel guard retires it on completion; background must not.
+            let retired=runtime()?.block_on(pool::suspend_idle()).map_err(pool::Failure::message)?;
+            Ok(json!({"retired":retired}))
+        },
+        "meshCloseResources"=>{close_resources()?;Ok(Value::Null)},
         _=>Err(err("Unsupported mesh operation.")),
     }
 }
@@ -161,6 +185,7 @@ pub(super) fn call(v:&Value,operation:&str)->Result<Value>{
 pub(super) struct Config {
     pub identity:DeviceIdentity, pub server:ServerAddress, pub session_id:String,
     pub origin:Url, pub relay_policy:RelayPolicy,
+    pub generation:u64,
 }
 impl Config{
     pub fn from_request(v:&Value)->Result<Self>{
@@ -170,7 +195,7 @@ impl Config{
         let origin=Url::parse(text(mesh,"apiOrigin")?).map_err(|_|failure())?;
         if origin.scheme()!="https"||origin.domain().is_none()||!origin.username().is_empty()||origin.password().is_some()
             ||origin.query().is_some()||origin.fragment().is_some()||origin.path()!="/"{return Err(failure());}
-        Ok(Self{identity,server,session_id,origin,relay_policy:policy(v)?})
+        Ok(Self{identity,server,session_id,origin,relay_policy:policy(v)?,generation:pool::generation()})
     }
     pub fn path(&self,target:&Url)->Result<String>{
         if target.origin()!=self.origin.origin()||!target.username().is_empty()||target.password().is_some()
@@ -195,42 +220,80 @@ fn request_payload(method:&str,path:&str,headers:&[(String,String)],body:Option<
     }
     Ok(request)
 }
-pub(super) async fn fetch(_v:&Value,config:&Config,method:&str,path:&str,headers:&[(String,String)],body:Option<Vec<u8>>,media:bool)->Result<HttpResponse>{
-    let request=request_payload(method,path,headers,body,media)?;
-    let endpoint=PqcEndpoint::client_with_policy(&config.identity,config.relay_policy.clone()).await.map_err(|_|failure())?;
-    let result=tokio::time::timeout(Duration::from_secs(45),async{
-        let mut connection=endpoint.connect_server(&config.server).await.map_err(|_|failure())?;
-        let result=async{
-            connection.send(&json!({"version":1,"body":{"type":if media{"media"}else{"control"},
-                "session_id":config.session_id,"binding":connection.binding(),
-                "request":request}}))
-                .await.map_err(|_|failure())?;
-            let head:Value=connection.receive().await.map_err(|_|failure())?;
-            if head["version"]!=1||head["body"]["type"]!="response_head"{return Err(failure());}
-            let status=head["body"]["status"].as_u64().filter(|s|(100..=599).contains(s)).ok_or_else(failure)? as u16;
-            let headers:Vec<(String,String)>=serde_json::from_value(head["body"]["headers"].clone()).map_err(|_|failure())?;
-            let mime=headers.iter().find(|(key,_)|key.eq_ignore_ascii_case("content-type")).map(|(_,v)|v.clone()).unwrap_or_default();
-            let etag=headers.iter().find(|(key,_)|key.eq_ignore_ascii_case("etag")).map(|(_,v)|v.clone());
-            let mut bytes=Vec::new();
-            loop{
-                let frame:Value=connection.receive().await.map_err(|_|failure())?;
-                if frame["version"]!=1{return Err(failure());}
-                match frame["body"]["type"].as_str(){
-                    Some("response_end")=>break,
-                    Some("response_chunk")=>{
-                        let chunk:Vec<u8>=serde_json::from_value(frame["body"]["bytes"].clone()).map_err(|_|failure())?;
-                        if chunk.len()>8192||bytes.len()+chunk.len()>RESPONSE_MAX{return Err(err("The server response is too large."));}
-                        bytes.extend(chunk);
-                    },
-                    _=>return Err(failure()),
-                }
-            }
-            Ok(HttpResponse{status,mime,bytes,etag})
-        }.await;connection.close().await;result
-    }).await.map_err(|_|err("The server request timed out."));
-    endpoint.close().await;
-    result?
+pub(super) async fn channel(config:&Config,reuse:bool)->std::result::Result<pool::Lease,pool::Failure>{
+    pool::acquire(&config.identity,&config.relay_policy,&config.server,&config.session_id,config.generation,reuse).await
 }
+pub(super) async fn fetch(_v:&Value,config:&Config,method:&str,path:&str,headers:&[(String,String)],body:Option<Vec<u8>>,media:bool)->Result<HttpResponse>{
+    fetch_checked(config,method,path,headers,body,media).await.map_err(pool::Failure::message)
+}
+async fn fetch_checked(config:&Config,method:&str,path:&str,headers:&[(String,String)],body:Option<Vec<u8>>,media:bool)
+    ->std::result::Result<HttpResponse,pool::Failure>{
+    fetch_bounded(config,method,path,headers,body,media,Duration::from_secs(45)).await
+}
+async fn fetch_bounded(config:&Config,method:&str,path:&str,headers:&[(String,String)],body:Option<Vec<u8>>,media:bool,budget:Duration)
+    ->std::result::Result<HttpResponse,pool::Failure>{
+    let request=request_payload(method,path,headers,body,media).map_err(pool::Failure::Local)?;
+    tokio::time::timeout(budget,async{
+        let first=fetch_attempt(config,&request,media).await;
+        // A poisoned/stale transport may be retried once for reads. A mutation's
+        // uncertain delivery is returned to its owner; this layer never replays it.
+        if read_retry_allowed(method,path) && first.as_ref().err().is_some_and(pool::Failure::transport_retry){
+            fetch_attempt(config,&request,media).await
+        }else{first}
+    }).await.map_err(|_|pool::Failure::Transport(MeshError::Timeout))?
+}
+// Retry only known read routes. HTTP method alone cannot make an application
+// endpoint safe: a legacy GET may create a session, challenge or other effect.
+fn read_retry_allowed(method:&str,path:&str)->bool{
+    if !matches!(method,"GET"|"HEAD"){return false;}
+    let route=path.split('?').next().unwrap_or("");
+    let parts:Vec<_>=route.split('/').filter(|part|!part.is_empty()).collect();
+    match parts.as_slice(){
+        ["System","Ping"]|["Users","Me"]|["Items"]=>true,
+        ["Items",id]=>!id.is_empty(),
+        ["Items",id,"Images",..]=>!id.is_empty(),
+        ["Users",user,"Items",..]=>!user.is_empty(),
+        ["Shows","NextUp"|"Upcoming"]=>true,
+        ["Shows",id,"Seasons"|"Episodes"]=>!id.is_empty(),
+        ["LiveTv","Channels"|"Programs"|"RecommendedPrograms",..]=>true,
+        ["sports","api","v1","home"|"preferences"|"scoreboard"]=>true,
+        ["sports","api","v1","standings"|"logos",id]=>!id.is_empty(),
+        ["sports","api","v1","events",league,id]=>!league.is_empty()&&!id.is_empty(),
+        _=>false,
+    }
+}
+async fn fetch_attempt(config:&Config,request:&Value,media:bool)->std::result::Result<HttpResponse,pool::Failure>{
+    let mut lease=channel(config,true).await?;
+    let connection=lease.channel();
+    connection.send(&json!({"version":1,"body":{"type":if media{"media"}else{"control"},
+        "session_id":config.session_id,"binding":connection.binding(),"request":request}})).await?;
+    let head:Value=connection.receive().await?;
+    if head["version"]!=1||head["body"]["type"]!="response_head"{return Err(MeshError::InvalidMessage.into());}
+    let status=head["body"]["status"].as_u64().filter(|s|(100..=599).contains(s))
+        .ok_or(MeshError::InvalidMessage)? as u16;
+    let headers:Vec<(String,String)>=serde_json::from_value(head["body"]["headers"].clone())
+        .map_err(|_|MeshError::InvalidMessage)?;
+    let mime=headers.iter().find(|(key,_)|key.eq_ignore_ascii_case("content-type"))
+        .map(|(_,v)|v.clone()).unwrap_or_default();
+    let etag=headers.iter().find(|(key,_)|key.eq_ignore_ascii_case("etag")).map(|(_,v)|v.clone());
+    let mut bytes=Vec::new();
+    loop{
+        let frame:Value=connection.receive().await?;
+        if frame["version"]!=1{return Err(MeshError::InvalidMessage.into());}
+        match frame["body"]["type"].as_str(){
+            Some("response_end")=>break,
+            Some("response_chunk")=>{
+                let chunk:Vec<u8>=serde_json::from_value(frame["body"]["bytes"].clone()).map_err(|_|MeshError::InvalidMessage)?;
+                if chunk.len()>8192||bytes.len()+chunk.len()>RESPONSE_MAX{return Err(MeshError::TooLarge.into());}
+                bytes.extend(chunk);
+            },
+            _=>return Err(MeshError::InvalidMessage.into()),
+        }
+    }
+    lease.release();
+    Ok(HttpResponse{status,mime,bytes,etag})
+}
+
 fn request_body_limit(method:&str,path:&str)->usize {
     if method=="PUT" && path=="/sports/api/v1/preferences" {60_000} else {8192}
 }
@@ -252,26 +315,21 @@ pub(super) fn request_with_headers(v:&Value,method:&str,target:&Url,body:Option<
 pub(super) async fn revoke(v:&Value)->Result<Value>{
     let config=Config::from_request(v)?;
     let request_id=bytes32(text(v,"requestId")?)?;
-    let endpoint=PqcEndpoint::client_with_policy(&config.identity,config.relay_policy.clone()).await.map_err(|_|failure())?;
-    let result=tokio::time::timeout(Duration::from_secs(20),async{
-        let mut connection=endpoint.connect_server(&config.server).await.map_err(|_|failure())?;
-        let result=async{
-            connection.send(&json!({"version":1,"body":{"type":"revoke_session",
-                "session_id":config.session_id,"request_id":request_id,"binding":connection.binding()}}))
-                .await.map_err(|_|failure())?;
-            let response:Value=connection.receive().await.map_err(|_|failure())?;
-            if response["version"]!=1||response["body"]["type"]!="session_revoked"
-                ||response["body"]["session_id"]!=config.session_id
-                ||response["body"]["request_id"]!=json!(request_id){
-                return Err(err("The server did not confirm revocation."));
-            }
-            Ok(Value::Null)
-        }.await;
-        connection.close().await;
-        result
-    }).await.map_err(|_|err("Remote sign-out is not confirmed yet."));
-    endpoint.close().await;
-    result?
+    tokio::time::timeout(Duration::from_secs(30),async{
+        // Revocation gets a fresh binding; its durable request ID owns retries.
+        let mut lease=channel(&config,false).await.map_err(pool::Failure::message)?;
+        let connection=lease.channel();
+        connection.send(&json!({"version":1,"body":{"type":"revoke_session",
+            "session_id":config.session_id,"request_id":request_id,"binding":connection.binding()}}))
+            .await.map_err(|e|pool::Failure::from(e).message())?;
+        let response:Value=connection.receive().await.map_err(|e|pool::Failure::from(e).message())?;
+        if response["version"]!=1||response["body"]["type"]!="session_revoked"
+            ||response["body"]["session_id"]!=config.session_id
+            ||response["body"]["request_id"]!=json!(request_id){
+            return Err(err("The server did not confirm revocation."));
+        }
+        Ok(Value::Null)
+    }).await.map_err(|_|err("Remote sign-out is not confirmed yet."))?
 }
 
 #[cfg(test)]
@@ -307,3 +365,7 @@ mod sports_preference_body_tests {
     }
 
 }
+
+#[cfg(test)]
+#[path = "mesh_connection_tests.rs"]
+mod connection_reuse_tests;

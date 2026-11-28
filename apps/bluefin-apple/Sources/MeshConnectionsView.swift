@@ -25,18 +25,26 @@ struct MeshConnectionsView: View {
     @State private var problem: String?
     @State private var sharing = false
     @State private var forgetConfirmation = false
+    @State private var passkeySetup: PasskeyEnrollmentTarget?
+    @State private var verifiedPasskey: PasskeyEnrollmentTarget?
     private var identity: String { TrailersAccount.identity(store.session) }
 
     var body: some View {
         Form {
             Section("This device") {
-                Text(store.session?.meshSessionId == nil ? "Signed in through the server address" : "Connected through the encrypted Bluefin mesh")
+                Text(connectionStatus)
+                    .accessibilityIdentifier("meshConnectionStatus")
                 if let session = store.session, let target = MeshReconnectTarget(session: session) {
+                    Button("Set up or verify passkey") {
+                        guard let enrollment = PasskeyEnrollmentTarget(session: session, context: store.accountContext) else { return }
+                        problem = nil; verifiedPasskey = nil
+                        passkeySetup = enrollment
+                    }.disabled(busy || store.signingOut)
                     Button("Connect this device through Iroh") { Task { await connectThisDevice(target) } }
                         .disabled(busy || store.signingOut)
                     Button("Use an invitation") { store.openMeshPairing() }
                         .disabled(busy || store.signingOut)
-                    Text("Approve your passkey once to use this library away from home.")
+                    Text("Set up a passkey for this account, then approve the connection to use your library away from home. If you already have a passkey, connect this device directly.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Text("Your device's private connection key stays in this device's protected storage.")
@@ -80,6 +88,12 @@ struct MeshConnectionsView: View {
         .navigationTitle("Connections")
         .task(id: invitation?.handle) { await observe() }
         .onChange(of: identity) { _ in invitation = nil; image = nil; problem = nil }
+        .onChange(of: store.accountContext) { _ in passkeySetup = nil; verifiedPasskey = nil }
+        .sheet(item: $passkeySetup, onDismiss: continueAfterPasskey) { enrollment in
+            PasskeySignInView(server: enrollment.session.server, enrollment: enrollment) {
+                verifiedPasskey = enrollment
+            }.environmentObject(store)
+        }
         .onDisappear { invitation = nil; image = nil }
         .confirmationDialog("Erase pending sign-out credentials?", isPresented: $forgetConfirmation, titleVisibility: .visible) {
             Button("Erase local credentials", role: .destructive) {
@@ -93,6 +107,25 @@ struct MeshConnectionsView: View {
             if let image { MeshInviteShare(image: image) }
         }
         #endif
+    }
+
+    private var connectionStatus: String {
+        guard store.session?.meshSessionId != nil else { return "Signed in through the server address" }
+        switch store.meshConnectionState {
+        case .ready: return "Connected through Iroh"
+        case .connecting: return "Connecting through Iroh"
+        case .retrying: return "Reconnecting through Iroh"
+        case .waitingForNetwork: return "Waiting for an internet connection"
+        case .refused: return "The saved connection needs attention"
+        case .idle: return "Iroh connection saved on this device"
+        }
+    }
+
+    @MainActor private func continueAfterPasskey() {
+        guard let enrollment = verifiedPasskey else { return }
+        verifiedPasskey = nil
+        guard enrollment.isCurrent(session: store.session, context: store.accountContext, signingOut: store.signingOut) else { return }
+        Task { await connectThisDevice(enrollment.reconnectTarget) }
     }
 
     @MainActor private func connectThisDevice(_ target: MeshReconnectTarget) async {

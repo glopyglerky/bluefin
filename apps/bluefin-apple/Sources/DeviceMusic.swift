@@ -492,7 +492,8 @@ private struct DeviceMusicMiniPlayer: View {
                 Image(systemName: "forward.fill").frame(width: 44, height: 44)
             }.accessibilityLabel("Next track").disabled(model.busy)
         }.padding(.horizontal, 20).padding(.vertical, 10)
-            .background(.regularMaterial).overlay(alignment: .top) { Divider() }
+            .modifier(BluefinGlassSurface(cornerRadius: 26))
+            .padding(.horizontal, 12).padding(.vertical, 5)
     }
 }
 private struct DeviceMusicPlayer: View {
