@@ -1980,15 +1980,15 @@ test('exact offers appear before slow country metadata, including an iTunes Appl
    sources:[{source:'tmdb-watch-page',status:'partial',scope:'regionalAvailability',coverage:'partial',attributions:[]}]});
  }});
  await t.ui.openSearch();await t.ui.startSearch('Fast Offers Fixture',{scope:'movies'});
- await findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
- assert(!t.requests.some(row=>new URL(row.url).pathname==='/Bluefin/Catalog/Offers'));
- const country=findElement(t.root,e=>e.tagName==='SELECT'&&e.id==='search-offer-country');
- country.value='US';const changed=country.onchange();
- await until(()=>!!findElement(t.root,e=>e.href===destination));
- assert.equal(pending.length,1);
- assert(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Buy on iTunes'));
- for(const finish of pending)finish(jsonReply({schemaVersion:1,countries:[{code:'US',name:'United States',services:[]}],sources:[]}));
- await changed;
+ const opened=findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ try{
+  await until(()=>!!findElement(t.root,e=>e.href===destination));
+  assert.equal(pending.length,1);
+  assert(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Buy on iTunes'));
+ }finally{
+  for(const finish of pending)finish(jsonReply({schemaVersion:1,countries:[{code:'US',name:'United States',services:[]}],sources:[]}));
+  await opened;
+ }
 });
 
 test('library alternate sort and watch filters reach every server range',async()=>{
