@@ -388,7 +388,7 @@ private struct MusicTransferReviewView: View {
                 }
             }
             Section {
-                Button(model.isSyncPreview ? "Add \(model.selectedCount) songs" : "Copy \(model.selectedCount) songs to Apple Music") {
+                Button(model.isSyncPreview ? "Add \(model.selectedCount) songs" : "Copy once · \(model.selectedCount) songs") {
                     model.applyReviewed()
                 }.disabled(!model.canApply).accessibilityIdentifier("musicServicesApply")
                 Text("Unavailable songs stay skipped. Sync preserves the destination's existing songs, order and your edits.")
@@ -478,7 +478,7 @@ private struct MusicTransferRecordView: View {
                     }
                 } else if record.sourceProvider == "spotify" {
                     Section {
-                        Button("Sync additions") { model.sync(record) }.disabled(model.busy || !model.spotify.connected)
+                        Button("Sync additions with review") { model.sync(record) }.disabled(model.busy || !model.spotify.connected)
                         Toggle("Check for additions automatically", isOn: Binding(
                             get: { record.keepAdditions }, set: { model.setAutomatic(recordID, enabled: $0) }))
                             .disabled(model.busy)

@@ -136,6 +136,10 @@ final class MusicServicesTests: XCTestCase {
         XCTAssertEqual(overLimit.playable, false)
         let valid = SpotifyLibraryConnection.track(["id": "abc", "type": "track", "name": "Song", "artists": [["name": "Artist"]], "duration_ms": 180000], ordinal: 4)
         XCTAssertTrue(valid.canMatch)
+        XCTAssertNil(valid.playable, "Missing provider availability must require review, not imply a playable match.")
+        let playable = SpotifyLibraryConnection.track(["id": "abc", "type": "track", "name": "Song",
+            "artists": [["name": "Artist"]], "is_playable": true], ordinal: 5)
+        XCTAssertEqual(playable.playable, true)
     }
 
     func testAppleCatalogAvailabilityComesFromTheProviderResponse() {

@@ -128,6 +128,8 @@ enum UnifiedMusicAction {
     private var currentKind: String?
     private var capped = false
     private var refreshWasPaused = false
+    private var refreshHadIncompleteSource = false
+    private var snapshotIsComplete = false
     private let observationLimit = 10_000
 
     private static func key(kind: String, source: UnifiedMusicSource) -> String {
@@ -180,7 +182,7 @@ enum UnifiedMusicAction {
         stagedObservations = [:]; stagedActions = [:]; signals = [:]
         counts = .empty; total = 0; revision = nil; hasMore = false; loading = false; searching = false
         progress = ""; notices = []; problem = nil; appliedIntent = nil; needsInterpretation = false
-        preferences = UnifiedMusicPreferences()
+        preferences = UnifiedMusicPreferences(); snapshotIsComplete = false; refreshHadIncompleteSource = false
         personalize = false; understandQueries = false; currentQuery = ""; currentKind = nil; refreshWasPaused = false
     }
 
@@ -193,6 +195,7 @@ enum UnifiedMusicAction {
         guard current, !loading, let store else { return }
         let epoch = generation
         loading = true; problem = nil; notices = []; capped = false; refreshWasPaused = false
+        snapshotIsComplete = false; refreshHadIncompleteSource = false
         stagedObservations = observations; stagedActions = actions
         seedKnownItems(store)
         work = Task { [weak self, weak store] in
@@ -208,7 +211,7 @@ enum UnifiedMusicAction {
                         await self.loadAppleKind(MusicKit.Album.self, kind: "album", epoch: epoch) { self.appleObservation($0) }
                         await self.loadAppleKind(MusicKit.Playlist.self, kind: "playlist", epoch: epoch) { self.appleObservation($0) }
                         await self.loadAppleKind(MusicKit.Song.self, kind: "track", epoch: epoch) { self.appleObservation($0) }
-                    } else { self.notices.append("Apple Music library indexing needs iOS or tvOS 16 or later.") }
+                    } else { self.refreshHadIncompleteSource = true; self.notices.append("Apple Music library indexing needs iOS or tvOS 16 or later.") }
                 }
                 try self.check(epoch)
                 if store.session != nil {
@@ -218,15 +221,20 @@ enum UnifiedMusicAction {
                 }
                 try self.check(epoch)
                 self.stageDeviceItems(store)
+                #if !os(tvOS)
+                if store.deviceMusic.catalog == nil { self.refreshHadIncompleteSource = true }
+                #endif
+                let complete = !self.capped && !self.refreshHadIncompleteSource
                 if self.capped { self.notices.append("Showing up to 10,000 loaded items. Open the original library to browse items beyond this local index.") }
-                try await self.publish(epoch: epoch)
-            } catch is CancellationError {}
-            catch { if self.generation == epoch { self.problem = "Your music index could not refresh. Existing loaded results remain available." } }
+                try await self.publish(epoch: epoch, complete: complete)
+            } catch is CancellationError { if self.generation == epoch { self.snapshotIsComplete = false } }
+            catch { if self.generation == epoch { self.snapshotIsComplete = false; self.problem = "Your music index could not refresh. Existing loaded results remain available." } }
         }
     }
 
     func pauseRefresh() {
         refreshWasPaused = loading
+        if loading { snapshotIsComplete = false }
         work?.cancel()
     }
 
@@ -260,6 +268,7 @@ enum UnifiedMusicAction {
         let key = Self.key(kind: observation.kind, source: observation.source)
         guard stagedObservations[key] != nil || stagedObservations.count < observationLimit else { capped = true; return }
         guard Self.validObservation(observation) else {
+            refreshHadIncompleteSource = true
             if !notices.contains("Some items have incomplete or unusually large metadata and were left in their original library.") {
                 notices.append("Some items have incomplete or unusually large metadata and were left in their original library.")
             }
@@ -290,19 +299,24 @@ enum UnifiedMusicAction {
                 for item in values {
                     guard let pair = transform(item) else { continue }
                     let key = Self.key(kind: pair.0.kind, source: pair.0.source)
-                    seen.insert(key); stage(pair)
+                    guard seen.insert(key).inserted else { throw MusicServicesFailure.message("Apple Music changed during paging. Refresh this library again.") }
+                    stage(pair)
                 }
                 progress = "Loaded \(stagedObservations.count) music items"
+                if pageCount == 1 || pageCount % 5 == 0 { try await publish(epoch: epoch) }
                 if stagedObservations.count >= observationLimit && values.hasNextBatch { capped = true; return }
                 if values.isEmpty && values.hasNextBatch { throw MusicServicesFailure.message("Apple Music returned an incomplete library page.") }
                 if !values.hasNextBatch { break }
-                page = try await values.nextBatch(limit: 100)
+                guard let next = try await values.nextBatch(limit: 100) else {
+                    throw MusicServicesFailure.message("Apple Music returned an incomplete library page.")
+                }
+                page = next
             }
             removeMissing(provider: "appleMusic", kind: kind, seen: seen)
             try await publish(epoch: epoch)
-        } catch is CancellationError {}
+        } catch is CancellationError { if generation == epoch { refreshHadIncompleteSource = true } }
         catch {
-            if generation == epoch { notices.append("Apple Music \(Self.kindTitle(kind)) could not finish refreshing. Previously loaded items are retained.") }
+            if generation == epoch { refreshHadIncompleteSource = true; notices.append("Apple Music \(Self.kindTitle(kind)) could not finish refreshing. Previously loaded items are retained.") }
         }
     }
 
@@ -310,6 +324,7 @@ enum UnifiedMusicAction {
         guard let store else { return }
         do {
             var start = 0, pages = 0, seen = Set<String>()
+            var expectedTotal: Int?
             while true {
                 try check(epoch)
                 progress = "Loading library \(Self.kindTitle(kind))"
@@ -317,21 +332,39 @@ enum UnifiedMusicAction {
                 try check(epoch)
                 pages += 1
                 guard pages <= 168 else { capped = true; return }
+                if let total = page.TotalRecordCount {
+                    guard total >= 0, expectedTotal == nil || expectedTotal == total else {
+                        throw MusicServicesFailure.message("Your library changed during paging. Refresh it again.")
+                    }
+                    expectedTotal = total
+                }
                 for item in page.Items {
-                    guard let pair = personalObservation(item) else { continue }
-                    seen.insert(Self.key(kind: pair.0.kind, source: pair.0.source)); stage(pair)
+                    guard let pair = personalObservation(item) else { refreshHadIncompleteSource = true; continue }
+                    guard seen.insert(Self.key(kind: pair.0.kind, source: pair.0.source)).inserted else {
+                        throw MusicServicesFailure.message("Your library repeated a page. Refresh it again.")
+                    }
+                    stage(pair)
                 }
                 progress = "Loaded \(stagedObservations.count) music items"
+                if pages == 1 || pages % 9 == 0 { try await publish(epoch: epoch) }
                 start += page.Items.count
-                if page.Items.isEmpty { break }
+                if let expectedTotal, start > expectedTotal {
+                    throw MusicServicesFailure.message("Your library changed during paging. Refresh it again.")
+                }
+                if page.Items.isEmpty {
+                    guard expectedTotal == nil || start == expectedTotal else {
+                        throw MusicServicesFailure.message("Your library returned an incomplete page.")
+                    }
+                    break
+                }
                 if let total = page.TotalRecordCount, start >= total { break }
                 if page.TotalRecordCount == nil && page.Items.count < 60 { break }
                 if stagedObservations.count >= observationLimit { capped = true; return }
             }
             removeMissing(provider: "personalLibrary", kind: kind, seen: seen)
             try await publish(epoch: epoch)
-        } catch is CancellationError {}
-        catch { if generation == epoch { notices.append("Your library \(Self.kindTitle(kind)) could not finish refreshing. Previously loaded items are retained.") } }
+        } catch is CancellationError { if generation == epoch { refreshHadIncompleteSource = true } }
+        catch { if generation == epoch { refreshHadIncompleteSource = true; notices.append("Your library \(Self.kindTitle(kind)) could not finish refreshing. Previously loaded items are retained.") } }
     }
 
     private func stageDeviceItems(_ store: LibraryStore) {
@@ -508,7 +541,7 @@ enum UnifiedMusicAction {
         ["artist": "artists", "album": "albums", "track": "songs", "playlist": "playlists"][kind] ?? "items"
     }
 
-    private func publish(epoch: UUID) async throws {
+    private func publish(epoch: UUID, complete: Bool = false) async throws {
         try check(epoch)
         let captured = stagedObservations
         let retainedActions = stagedActions
@@ -519,6 +552,7 @@ enum UnifiedMusicAction {
         let reply: UnifiedMusicReplacement = try await RustBridge.call("musicLibraryReplace", fields: ["context": context, "observations": encoded])
         try check(epoch)
         observations = captured; actions = retainedActions; revision = reply.revision; counts = reply.counts
+        snapshotIsComplete = complete && !capped && !refreshHadIncompleteSource
         if !reply.conflicts.isEmpty {
             let note = "\(reply.conflicts.count) identity conflicts were kept as separate recordings."
             if !notices.contains(note) { notices.append(note) }
@@ -528,9 +562,10 @@ enum UnifiedMusicAction {
     }
 
     func search(_ query: String, kind: String? = nil, intent: MusicSearchIntent? = nil) async {
+        let sameSearch = currentQuery == query && currentKind == kind && appliedIntent == intent
         currentQuery = query; currentKind = kind; appliedIntent = intent
         queryGeneration = UUID()
-        items = []; hasMore = false; total = 0; needsInterpretation = false
+        if !sameSearch { items = []; hasMore = false; total = 0; needsInterpretation = false }
         await loadPage(append: false)
     }
 
@@ -627,7 +662,7 @@ enum UnifiedMusicAction {
     private func loadRecommendations() async {
         guard current, personalize, let revision, !signals.isEmpty else { recommendations = []; return }
         let request = UUID(); recommendationGeneration = request
-        let epoch = generation
+        let epoch = generation, mayPruneHistory = snapshotIsComplete
         do {
             let day = UInt32(max(0, min(Double(UInt32.max), floor(Date().timeIntervalSince1970 / 86400))))
             let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Array(signals.values)))
@@ -635,7 +670,8 @@ enum UnifiedMusicAction {
                 fields: ["context": context, "revision": revision, "signals": encoded, "nowDay": day, "limit": 12])
             try check(epoch)
             guard recommendationGeneration == request, self.revision == revision, personalize else { return }
-            if let namespace, let ignored = result.ignoredSignalIds, !ignored.isEmpty {
+            // An ID absent from a partial index may belong to a page not loaded yet.
+            if mayPruneHistory, snapshotIsComplete, let namespace, let ignored = result.ignoredSignalIds, !ignored.isEmpty {
                 for id in ignored { signals.removeValue(forKey: id) }
                 do { try MusicServicesVault.save(signals, namespace: namespace, item: "unified-activity") }
                 catch { problem = "Removed music could not be cleared from local selection history." }

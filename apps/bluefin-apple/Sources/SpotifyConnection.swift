@@ -469,7 +469,8 @@ private final class SpotifyNoRedirects: NSObject, URLSessionTaskDelegate {
             value["is_playable"] as? Bool != false && identifier.map(validID) == true
         var track = MusicServiceTrack(id: identifier ?? "unavailable-\(ordinal)", title: value["name"] as? String ?? "Unavailable song",
             artists: artists, isrc: (value["external_ids"] as? [String: Any])?["isrc"] as? String,
-            durationMs: value["duration_ms"] as? Int, explicit: value["explicit"] as? Bool, playable: valid)
+            durationMs: value["duration_ms"] as? Int, explicit: value["explicit"] as? Bool,
+            playable: valid ? value["is_playable"] as? Bool : false)
         if !track.canMatch {
             // Bounded display text is not promoted into a replacement recording identity.
             track.playable = false
