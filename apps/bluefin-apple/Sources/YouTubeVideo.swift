@@ -165,14 +165,14 @@ private struct YouTubePreparation: Decodable, Sendable {
         preparation = nil
     }
 
-    func disposeWebView() {
-        guard let webView else { return }
+    func disposeWebView(_ target: WKWebView? = nil) {
+        guard let webView = target ?? self.webView else { return }
         webView.setAllMediaPlaybackSuspended(true, completionHandler: nil)
         webView.evaluateJavaScript("window.bluefinDispose?.()")
         webView.stopLoading()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "bluefinYouTube")
         webView.loadHTMLString("", baseURL: nil)
-        self.webView = nil
+        if self.webView === webView { self.webView = nil }
     }
 
     func providerFailed(code: Int) {
@@ -308,7 +308,7 @@ private struct YouTubeOfficialPlayer: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
-        coordinator.model?.disposeWebView()
+        coordinator.model?.disposeWebView(uiView)
         uiView.navigationDelegate = nil
         uiView.uiDelegate = nil
     }
@@ -319,13 +319,15 @@ private struct YouTubeOfficialPlayer: UIViewRepresentable {
         init(model: YouTubeVideoModel) { self.model = model }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any] else { return }
+            guard let source = message.webView, source === model?.webView,
+                  message.frameInfo.isMainFrame, let body = message.body as? [String: Any] else { return }
             if body["kind"] as? String == "ready" { model?.status = "Use YouTube’s controls to play." }
             else if body["kind"] as? String == "error" { model?.providerFailed(code: body["code"] as? Int ?? 0) }
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard webView === model?.webView else { decisionHandler(.cancel); return }
             guard navigationAction.targetFrame?.isMainFrame != false else { decisionHandler(.allow); return }
             guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
             if url.scheme == "about" || url == origin { decisionHandler(.allow); return }
@@ -338,6 +340,7 @@ private struct YouTubeOfficialPlayer: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            guard webView === model?.webView else { return nil }
             if navigationAction.navigationType == .linkActivated,
                let url = navigationAction.request.url, url.scheme == "https" {
                 model?.setActive(false)
