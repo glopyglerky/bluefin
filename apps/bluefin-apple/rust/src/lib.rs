@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 use url::Url;
+mod catalog_library;
 mod local_assistance;
 mod client_platform;
 mod discovery;
@@ -795,6 +796,7 @@ pub fn call(v: &Value) -> Result<Value> {
                 }
             }
             search::query(v, &mut q)?;
+            let catalog_identity = catalog_library::query(v, &mut q)?;
             let r = api.get(&["Users", user, "Items"], q)?;
             let items = r["Items"]
                 .as_array()
@@ -802,7 +804,12 @@ pub fn call(v: &Value) -> Result<Value> {
             let total = r["TotalRecordCount"]
                 .as_u64()
                 .ok_or_else(|| err("Invalid item count"))?;
-            Ok(json!({"Items":items,"TotalRecordCount":total}))
+            if let Some(identity) = catalog_identity {
+                catalog_library::page(&identity, items, total,
+                    count(v, "startIndex", 0, 1_000_000)?, count(v, "limit", 50, 200)?)
+            } else {
+                Ok(json!({"Items":items,"TotalRecordCount":total}))
+            }
         }
         "item" => api
             .get(

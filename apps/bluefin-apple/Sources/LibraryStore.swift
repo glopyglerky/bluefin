@@ -408,6 +408,17 @@ import CryptoKit
         return page
     }
 
+    /// Exact catalog lookup uses the current authenticated account and never the
+    /// currently loaded search page. Rust owns provider validation and matching.
+    func catalogMatches(identity: PublicCatalogIdentity, start: Int = 0,
+                        limit: Int = MediaPageWindow.pageSize) async throws -> CatalogLibraryPage {
+        try await authenticated("items", fields: [
+            "catalogIdentity": identity.fields,
+            "startIndex": start,
+            "limit": min(MediaPageWindow.pageSize, max(1, limit))
+        ])
+    }
+
     func musicItems(type: String, parent: MediaItem? = nil, start: Int = 0, query: String = "", sort: String = "SortName", descending: Bool = false, favorites: Bool = false, fromLetter: String = "", genre: String = "", limit: Int = 60) async throws -> ItemPage {
         if preview {
             let source: [MediaItem] = type == "MusicAlbum" ? [.previewAlbum] : type == "MusicArtist" ? [.previewArtist] : type == "Audio" ? [.previewAudio] : []

@@ -346,6 +346,9 @@ struct ItemsQuery {
     /// A free-text search term.
     #[serde(default)]
     search_term: Option<String>,
+    /// Exact provider.id alternatives, applied by the library before pagination.
+    #[serde(default)]
+    any_provider_id_equals: Option<String>,
     /// Localizes the query to a specific parent item/folder.
     #[serde(
         default,
@@ -1078,6 +1081,11 @@ fn items_query_options(
         collapse_box_set_items: query.collapse_box_set_items,
         apply_folder_display_options: true,
         search_term: query.search_term.clone(),
+        any_provider_id_equals: query.any_provider_id_equals.as_deref()
+            .map(bluefin_contract::library_identity::parse_provider_id_equals)
+            .transpose()
+            .map_err(|message| ApiError::BadRequest(message.into()))?
+            .unwrap_or_default(),
         search_order_by_requested,
         include_item_types: parse_csv_enums_lenient(query.include_item_types.as_deref()),
         exclude_item_types: parse_csv_enums_lenient(query.exclude_item_types.as_deref()),
