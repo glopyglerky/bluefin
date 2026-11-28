@@ -1,5 +1,9 @@
 import XCTest
+#if os(tvOS)
+@testable import BluefinTV
+#else
 @testable import Bluefin
+#endif
 
 final class MeshRelayRoutesTests: XCTestCase {
     private let approved = [
