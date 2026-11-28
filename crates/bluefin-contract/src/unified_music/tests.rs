@@ -166,6 +166,57 @@ fn textual_live_exclusion_survives_intent_and_missing_year_is_not_a_match() {
     assert!(index.search(&search(&index,"artist:\"unclosed")).is_err());
 }
 #[test]
+fn live_exclusion_preserves_ordinary_title_words_without_edition_evidence() {
+    let titles = [
+        "Long Live", "We Live Forever", "Live and Let Die", "Live at Last", "Live From Somewhere",
+        "Long Live (Album Version)", "Long Live (Long Live)", "Long Live - Anniversary Edition",
+        "Long Live (Live", "Long Live-Live", "Northern Lights (Live Forever)",
+        "Northern Lights [Live Forever]", "Northern Lights - Live Forever", "Northern Lights (Live Wire)",
+        "Northern Lights [Live at]",
+    ];
+    let rows = titles.iter().enumerate().map(|(i, title)| {
+        let mut row = track(&format!("ordinary-{i}")); row.title = (*title).into(); row
+    }).collect::<Vec<_>>();
+    let expected = rows.iter().map(|row| row.source.id.clone()).collect::<BTreeSet<_>>();
+    let index = LibraryIndex::build(rows).unwrap();
+    for query in ["-live", "live -live", "without live versions"] {
+        let result = index.search(&search(&index, query)).unwrap();
+        assert_eq!(result.total, titles.len(), "{query}");
+        assert_eq!(result.items.iter().map(|item| item.sources[0].id.clone()).collect::<BTreeSet<_>>(), expected);
+    }
+}
+#[test]
+fn live_exclusion_uses_explicit_version_metadata_and_delimited_title_editions() {
+    let titles = [
+        "Northern Lights (Live)", "Northern Lights [Live at the Hall]",
+        "Northern Lights - Live at the Hall", "Northern Lights – LIVE from the Hall",
+        "Northern Lights — Live 1995", "Northern Lights (Live) (2026 Remaster)",
+        "Northern Lights [ LIVE ]", "Northern Lights (Live Version)",
+        "Northern Lights [Live Recording]", "Northern Lights (Live Performance)", "Northern Lights [Live Session]",
+    ];
+    let versions = ["Live", "Recorded Live at the Hall", "Acoustic Live Version"];
+    let mut acoustic = track("acoustic"); acoustic.version = Some("Acoustic".into());
+    let mut rows = vec![track("studio"), acoustic];
+    for (i, title) in titles.iter().enumerate() {
+        let mut row = track(&format!("title-edition-{i}")); row.title = (*title).into(); rows.push(row);
+    }
+    for (i, version) in versions.iter().enumerate() {
+        let mut row = track(&format!("version-edition-{i}")); row.version = Some((*version).into()); rows.push(row);
+    }
+    let index = LibraryIndex::build(rows).unwrap();
+    assert_eq!(index.search(&search(&index, "northern")).unwrap().total, 2 + titles.len() + versions.len());
+    let expected = BTreeSet::from(["acoustic".to_owned(), "studio".to_owned()]);
+    for query in ["northern -live", "northern without live versions"] {
+        let result = index.search(&search(&index, query)).unwrap();
+        assert_eq!(result.total, 2);
+        assert_eq!(result.items.iter().map(|item| item.sources[0].id.clone()).collect::<BTreeSet<_>>(), expected);
+    }
+    let mut request = search(&index, "northern");
+    request.intent = Some(Intent { terms: Some("northern".into()), exclude_live: Some(true), ..Default::default() });
+    let result = index.search(&request).unwrap();
+    assert_eq!(result.items.iter().map(|item| item.sources[0].id.clone()).collect::<BTreeSet<_>>(), expected);
+}
+#[test]
 fn stale_context_revision_and_clear_cannot_access_another_library() {
     let mut cache=LibraryCache::default();
     let replace=|context:&str|json!({"context":context,"observations":[track("a")]}).to_string();

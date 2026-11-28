@@ -18,6 +18,38 @@ pub(super) fn normalize(text: &str) -> String {
     }).collect();
     folded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
+// Preserve ordinary words in titles. Infer a recording edition only from an
+// explicit annotation or a separated edition suffix, before punctuation is folded.
+fn live_edition_label(value: &str) -> bool {
+    let mut words = value.split_whitespace();
+    if !words.next().is_some_and(|word| word.eq_ignore_ascii_case("live")) { return false; }
+    let Some(label) = words.next() else { return true; };
+    if ["at", "from", "in", "on"].iter().any(|word| label.eq_ignore_ascii_case(word)) {
+        return words.next().is_some();
+    }
+    ["version", "recording", "performance", "session"].iter().any(|word| label.eq_ignore_ascii_case(word))
+        || (label.len() == 4 && label.bytes().all(|byte| byte.is_ascii_digit())
+            && label.parse::<u16>().is_ok_and(|year| (1000..=3000).contains(&year)))
+}
+fn title_has_live_edition(title: &str) -> bool {
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        let mut rest = title;
+        while let Some((_, suffix)) = rest.split_once(open) {
+            let Some((edition, after)) = suffix.split_once(close) else { break; };
+            if live_edition_label(edition) { return true; }
+            rest = after;
+        }
+    }
+    for (offset, character) in title.char_indices() {
+        if !matches!(character, '-' | '–' | '—') { continue; }
+        let before = &title[..offset];
+        let after = &title[offset + character.len_utf8()..];
+        if before.chars().next_back().is_some_and(char::is_whitespace)
+            && after.chars().next().is_some_and(char::is_whitespace)
+            && live_edition_label(after) { return true; }
+    }
+    false
+}
 impl SearchIndex {
     pub(super) fn build(entities: &[Entity]) -> Self {
         let mut index = Self::default();
@@ -29,8 +61,7 @@ impl SearchIndex {
             let variant = normalize(entity.variant.as_deref().unwrap_or(""));
             let all = format!("{title} {artists} {album} {genres} {variant}");
             let live = variant.split_whitespace().any(|v| v == "live")
-                || title.contains(" live ") || title.ends_with(" live")
-                || title.starts_with("live at ") || title.starts_with("live from ");
+                || title_has_live_edition(&entity.title);
             for gram in super::search_unicode::trigrams(&all).into_iter().collect::<BTreeSet<_>>() {
                 index.postings.entry(gram).or_default().push(i);
             }
