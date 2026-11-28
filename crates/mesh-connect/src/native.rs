@@ -313,6 +313,60 @@ mod handshake_failure_tests{
 mod relay_probe_tests {
     use super::*;
 
+    /// Exchanges QUIC control traffic on the existing authenticated channel.
+    /// This sends no application frame and changes only this connection's
+    /// receive credit, from 1 MiB to 1 MiB plus one byte.
+    async fn network_change_health(
+        endpoint: &PqcEndpoint,
+        connection: &PqcConnection,
+    ) -> Result<u128> {
+        let endpoint_id = endpoint.endpoint_id();
+        let channel_id = connection.outer.stable_id();
+        let before = connection.outer.stats();
+        let before_acks = before.frame_rx.acks.saturating_add(before.frame_rx.path_acks);
+        let started = std::time::Instant::now();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            endpoint.network_change().await;
+            connection.outer.set_receive_window((1024 * 1024 + 1u32).into());
+            loop {
+                if connection.outer.close_reason().is_some() { return Err(Error::Closed); }
+                if endpoint.endpoint_id() != endpoint_id
+                    || connection.outer.stable_id() != channel_id {
+                    return Err(Error::Network);
+                }
+                let after = connection.outer.stats();
+                let after_acks = after.frame_rx.acks.saturating_add(after.frame_rx.path_acks);
+                if after.frame_tx.max_data > before.frame_tx.max_data
+                    && after_acks > before_acks {
+                    return Ok(started.elapsed().as_micros());
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.map_err(|_| Error::Timeout)?
+    }
+
+    #[tokio::test]
+    async fn network_change_keeps_the_established_pq_channel_live() {
+        let server = PqcEndpoint::server(
+            &DeviceIdentity::from_seed([91; 32]).unwrap(),
+            "127.0.0.1:0".parse().unwrap(), vec![], "bluefin/connect/1",
+        ).await.unwrap();
+        let address = server.server_address().unwrap();
+        let accepting = server.clone();
+        let accepted = tokio::spawn(async move { accepting.accept().await });
+        let client = PqcEndpoint::client(
+            &DeviceIdentity::from_seed([92; 32]).unwrap(),
+        ).await.unwrap();
+        let mut connection = client.connect_server(&address).await.unwrap();
+        let mut remote = accepted.await.unwrap().unwrap();
+        let health = network_change_health(&client, &connection).await;
+        connection.close().await;
+        remote.close().await;
+        client.close().await;
+        server.close().await;
+        assert!(health.is_ok(), "existing PQ channel lost transport liveness: {health:?}");
+    }
+
     /// Operator-supplied public routing and pin data only. This diagnostic proves
     /// strict PQ reachability through an approved relay without an account,
     /// invitation, application request, or changes to the listener's routing.
@@ -365,16 +419,27 @@ mod relay_probe_tests {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             }).await.unwrap_or(false);
+            let health = if relay_only {
+                network_change_health(&endpoint, &connection).await
+            } else {
+                Err(Error::Network)
+            };
+            let still_relay_only = {
+                let paths = connection.outer.paths();
+                paths.iter().any(|path| path.is_relay())
+                    && paths.iter().all(|path| path.is_relay())
+            };
             connection.close().await;
-            if !relay_only { return Err(Error::Network); }
-            Ok((peer, elapsed_us))
+            let recovery_us = health?;
+            if !still_relay_only { return Err(Error::Network); }
+            Ok((peer, elapsed_us, recovery_us))
         }).await.map_err(|_| Error::Timeout).and_then(|value| value);
         // Never cancel the close future: Iroh's close owner must finish even if
         // the handshake or path proof failed. The Forge job bounds this process.
         endpoint.close().await;
         match result {
-            Ok((peer, elapsed_us)) => eprintln!(
-                "mesh_relay_probe transport=relay_only pq_handshake=ok peer={peer} elapsed_us={elapsed_us}"
+            Ok((peer, elapsed_us, recovery_us)) => eprintln!(
+                "mesh_relay_probe transport=relay_only pq_handshake=ok peer={peer} elapsed_us={elapsed_us} network_change=same_channel_live recovery_us={recovery_us}"
             ),
             Err(error) => panic!("relay-only pinned PQ handshake failed: {error:?}"),
         }

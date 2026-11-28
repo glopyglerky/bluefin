@@ -246,3 +246,76 @@ async fn explicit_network_change_wakes_existing_relay_backoff() {
     );
     eprintln!("relay backoff recovery: {elapsed:?}; preceding failed-dial gap: {preceding_gap:?}");
 }
+
+#[tokio::test]
+async fn a_network_notification_burst_recovers_one_surviving_relay_dial() {
+    use std::collections::BTreeSet;
+
+    let mut relay = RelayFixture::start(true).await;
+    let endpoint = relay.endpoint(73).await;
+    let original_id = endpoint.id();
+    let connecting = relay.start_dial(&endpoint);
+    let first = timeout(Duration::from_secs(15), relay.events.recv())
+        .await.unwrap().unwrap();
+    let first_attempt = match first {
+        RelayEvent::Held { attempt } => attempt,
+        event => panic!("expected a held relay upgrade, got {event:?}"),
+    };
+
+    let started = Instant::now();
+    let deadline = tokio::time::Instant::now() + RECOVERY_WINDOW;
+    let notified = timeout_at(deadline, async {
+        for _ in 0..64 {
+            endpoint.network_change().await;
+        }
+    }).await.is_ok();
+    let mut live = BTreeSet::from([first_attempt]);
+    let mut latest = first_attempt;
+    let mut settled = false;
+    while notified {
+        let quiet_until = std::cmp::min(
+            deadline, tokio::time::Instant::now() + Duration::from_millis(200),
+        );
+        match timeout_at(quiet_until, relay.events.recv()).await {
+            Ok(Some(RelayEvent::Held { attempt })) => {
+                latest = latest.max(attempt);
+                live.insert(attempt);
+            }
+            Ok(Some(RelayEvent::Closed { attempt })) => {
+                live.remove(&attempt);
+            }
+            Ok(Some(RelayEvent::Rejected { .. })) => {
+                panic!("hold-only fixture rejected a relay upgrade");
+            }
+            Ok(None) => break,
+            Err(_) => {
+                settled = tokio::time::Instant::now() < deadline
+                    && latest > first_attempt
+                    && !live.contains(&first_attempt)
+                    && live.len() == 1;
+                if settled || tokio::time::Instant::now() >= deadline {
+                    break;
+                }
+            }
+        }
+    }
+    let elapsed = started.elapsed();
+    let current_id = endpoint.id();
+    connecting.abort();
+    let _ = connecting.await;
+    endpoint.close().await;
+    relay.stop().await;
+
+    assert_eq!(original_id, current_id, "notification burst replaced the endpoint");
+    assert!(
+        notified && settled && elapsed <= RECOVERY_WINDOW,
+        "network hints must coalesce without starving the actor or leaving obsolete sockets; \
+         notified={notified}, settled={settled}, latest={latest}, live={live:?}, observed={elapsed:?}"
+    );
+    eprintln!("relay notification burst: {elapsed:?}; replacement attempts: {}", latest - first_attempt);
+}
+
+// Exercise the exact production watch helper without importing Iroh's unrelated
+// upstream test-only server/ACME dependency graph.
+#[path = "../../../../vendor/iroh-server-1.4.1/src/socket/transports/relay/actor/retry_signal.rs"]
+mod production_retry_signal;

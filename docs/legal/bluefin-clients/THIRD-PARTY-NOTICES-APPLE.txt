@@ -1,3 +1,69 @@
+Bluefin Iroh 1.4.1 source modification supplement — 2026-11-28
+
+Bluefin Iroh relay recovery modification, 2026-11-28
+
+Upstream: https://github.com/n0-computer/iroh, package iroh 1.4.1.
+Published crate archive SHA-256:
+e3689cab508af9bcef7816c1201b403595ec6aa20e7d15e1f9683bb4be4a5b17
+Published .cargo_vcs_info.json commit:
+d6c6963b9602d1b8dd2ba53b6519e7eb19cc7940, path_in_vcs=iroh.
+This is modified upstream source, not a new upstream release. Upstream
+copyright notices and the retained MIT, Apache-2.0 and BSD-3-Clause texts
+remain unchanged.
+
+This source already contains the additive fixed-path extension documented in
+BLUEFIN-SERVER-PATCH.txt. Its selection remains opt-in. Sharing this source
+with the Apple, Android and universal graphs does not enable fixed-path
+behavior for their normal Iroh transport. The existing Noq source and all
+dependency versions remain unchanged.
+
+The 2026-11-28 changes are confined to:
+- src/socket.rs: an explicit Endpoint::network_change notification also asks
+  the relay transport to check its connection, even if the interface rescan
+  finds the same local addresses.
+- src/socket/transports/relay/actor.rs: a coalescing watch signal wakes relay
+  backoff or cancels an obsolete pending dial. The existing actor resets its
+  backoff and starts a fresh dial on the same endpoint. Connected relays keep
+  their existing local-address and ping checks. Browser transports, whose
+  local socket address is unavailable, use the ping check. A queued local-IP
+  snapshot predating the current dial cannot invalidate its fresh connection.
+- src/socket/transports/relay/actor/retry_signal.rs: the signal acknowledges
+  hints already covered by a fresh dial, coalesces duplicate hints and keeps
+  an intervening change observable when a waiting future is cancelled.
+
+These changes do not replace endpoint identities, established healthy QUIC
+connections or application channels. They do not replay application requests,
+add relay destinations, enable public discovery, change certificate pins or
+relax independent client relay policy. Existing stop and ownership paths remain
+responsible for closing resources.
+
+Regression coverage uses the public Endpoint API with a loopback HTTP relay
+fixture that never carries application data. It observes cancellation of an
+obsolete pending socket, wakeup from real relay backoff, and bounded handling
+of a notification burst. Separate tests exercise this exact production watch
+helper's coalescing, stale-hint and cancellation semantics. The normal native
+suite checks established pinned-PQ channel liveness after notification.
+These are transport/source tests, not a claim of physical cellular roaming
+qualification or unrestricted Apple background execution.
+
+Client source selection is explicit in the Apple Rust, Apple iroh-modern,
+Android Rust and universal Cargo manifests. Their locks keep Iroh 1.4.1 and
+every dependency version; only Iroh's registry source/checksum is replaced
+by this reviewed path. The client boundary admits this exact path only.
+No global registry or cache content is modified.
+
+Maintenance: preserve the fixed-path policy and Noq boundary documented in
+BLUEFIN-SERVER-PATCH.txt. On future Iroh changes, recheck actor stop handling,
+watch cancellation, completed-dial ordering, snapshot age, connected native
+and browser behavior, and the public recovery regressions. Keep the full
+source, modification notices, upstream origin and original license texts in
+each source and binary notice closure.
+
+Modification author: GPT-6 Astra Pro, ChatGPT using Marvin.
+No upstream publication or independent review is claimed by this notice.
+
+The prior notice collection follows; its historical qualification statements remain unchanged.
+
 Bluefin ARM64 iOS simulator notice supplement — 2026-11-27
 
 The aarch64-apple-ios-sim target now selects 303 conservative normal-dependency candidates from its own passed Cargo metadata receipt. This exact package/version set matches the current iOS device index. Its original text resources and references are included in the following unchanged collection; the target index selects the applicable records.
@@ -7670,7 +7736,7 @@ uuid 1.29.1 [aarch64-apple-ios-macabi] normal-runtime; https://crates.io/crates/
 bluefin-iroh-modern 0.1.0 [aarch64-apple-ios-macabi] normal-runtime; https://github.com/glopyglerky/bluefin; texts/766312a83b497b8b83b68df0dc3a99e87480ad9019f54d5a53a5deeb9150d635.txt, texts/9e654cd17a17880f43a84c9c024f9ca7a320ed906d521072c15aa2e8daff8df0.txt, texts/a237a9d796dd30eebc8def7ee282c691be4c884454444510d702644f20669c15.txt
 anyhow 1.0.104 [aarch64-apple-ios-macabi] normal-runtime; https://crates.io/crates/anyhow/1.0.104; texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt, texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt
 httparse 1.10.1 [aarch64-apple-ios-macabi] normal-runtime; https://crates.io/crates/httparse/1.10.1; texts/391a5396cec6230bfabd4ef4eb2350eb895bc5efce377a2218f5702ed020d3e3.txt, texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt
-iroh 1.4.1 [aarch64-apple-ios-macabi] normal-runtime; https://crates.io/crates/iroh/1.4.1; texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt
+iroh 1.4.1 [aarch64-apple-ios-macabi] normal-runtime; https://crates.io/crates/iroh/1.4.1; texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt, texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt, texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt, texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt; modified source: vendor/iroh-server-1.4.1
 backon 1.6.0 [aarch64-apple-ios-macabi] normal-runtime; https://crates.io/crates/backon/1.6.0; texts/3e16583bb85121134f781623f64f72481a617f3c295182e60728804b05f0aeda.txt
 fastrand 2.5.0 [aarch64-apple-ios-macabi] normal-runtime; https://crates.io/crates/fastrand/2.5.0; texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt, texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt
 tokio 1.54.1 [aarch64-apple-ios-macabi] normal-runtime; https://crates.io/crates/tokio/1.54.1; texts/253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552.txt
@@ -7886,7 +7952,7 @@ uuid 1.29.1 [aarch64-apple-ios] normal-runtime; https://crates.io/crates/uuid/1.
 bluefin-iroh-modern 0.1.0 [aarch64-apple-ios] normal-runtime; https://github.com/glopyglerky/bluefin; texts/766312a83b497b8b83b68df0dc3a99e87480ad9019f54d5a53a5deeb9150d635.txt, texts/9e654cd17a17880f43a84c9c024f9ca7a320ed906d521072c15aa2e8daff8df0.txt, texts/a237a9d796dd30eebc8def7ee282c691be4c884454444510d702644f20669c15.txt
 anyhow 1.0.104 [aarch64-apple-ios] normal-runtime; https://crates.io/crates/anyhow/1.0.104; texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt, texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt
 httparse 1.10.1 [aarch64-apple-ios] normal-runtime; https://crates.io/crates/httparse/1.10.1; texts/391a5396cec6230bfabd4ef4eb2350eb895bc5efce377a2218f5702ed020d3e3.txt, texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt
-iroh 1.4.1 [aarch64-apple-ios] normal-runtime; https://crates.io/crates/iroh/1.4.1; texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt
+iroh 1.4.1 [aarch64-apple-ios] normal-runtime; https://crates.io/crates/iroh/1.4.1; texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt, texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt, texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt, texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt; modified source: vendor/iroh-server-1.4.1
 backon 1.6.0 [aarch64-apple-ios] normal-runtime; https://crates.io/crates/backon/1.6.0; texts/3e16583bb85121134f781623f64f72481a617f3c295182e60728804b05f0aeda.txt
 fastrand 2.5.0 [aarch64-apple-ios] normal-runtime; https://crates.io/crates/fastrand/2.5.0; texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt, texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt
 tokio 1.54.1 [aarch64-apple-ios] normal-runtime; https://crates.io/crates/tokio/1.54.1; texts/253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552.txt
@@ -8102,7 +8168,7 @@ uuid 1.29.1 [aarch64-apple-ios-sim] normal-runtime; https://crates.io/crates/uui
 bluefin-iroh-modern 0.1.0 [aarch64-apple-ios-sim] normal-runtime; https://github.com/glopyglerky/bluefin; texts/766312a83b497b8b83b68df0dc3a99e87480ad9019f54d5a53a5deeb9150d635.txt, texts/9e654cd17a17880f43a84c9c024f9ca7a320ed906d521072c15aa2e8daff8df0.txt, texts/a237a9d796dd30eebc8def7ee282c691be4c884454444510d702644f20669c15.txt
 anyhow 1.0.104 [aarch64-apple-ios-sim] normal-runtime; https://crates.io/crates/anyhow/1.0.104; texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt, texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt
 httparse 1.10.1 [aarch64-apple-ios-sim] normal-runtime; https://crates.io/crates/httparse/1.10.1; texts/391a5396cec6230bfabd4ef4eb2350eb895bc5efce377a2218f5702ed020d3e3.txt, texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt
-iroh 1.4.1 [aarch64-apple-ios-sim] normal-runtime; https://crates.io/crates/iroh/1.4.1; texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt
+iroh 1.4.1 [aarch64-apple-ios-sim] normal-runtime; https://crates.io/crates/iroh/1.4.1; texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt, texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt, texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt, texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt; modified source: vendor/iroh-server-1.4.1
 backon 1.6.0 [aarch64-apple-ios-sim] normal-runtime; https://crates.io/crates/backon/1.6.0; texts/3e16583bb85121134f781623f64f72481a617f3c295182e60728804b05f0aeda.txt
 fastrand 2.5.0 [aarch64-apple-ios-sim] normal-runtime; https://crates.io/crates/fastrand/2.5.0; texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt, texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt
 tokio 1.54.1 [aarch64-apple-ios-sim] normal-runtime; https://crates.io/crates/tokio/1.54.1; texts/253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552.txt
@@ -8318,7 +8384,7 @@ uuid 1.29.1 [aarch64-apple-tvos] normal-runtime; https://crates.io/crates/uuid/1
 bluefin-iroh-modern 0.1.0 [aarch64-apple-tvos] normal-runtime; https://github.com/glopyglerky/bluefin; texts/766312a83b497b8b83b68df0dc3a99e87480ad9019f54d5a53a5deeb9150d635.txt, texts/9e654cd17a17880f43a84c9c024f9ca7a320ed906d521072c15aa2e8daff8df0.txt, texts/a237a9d796dd30eebc8def7ee282c691be4c884454444510d702644f20669c15.txt
 anyhow 1.0.104 [aarch64-apple-tvos] normal-runtime; https://crates.io/crates/anyhow/1.0.104; texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt, texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt
 httparse 1.10.1 [aarch64-apple-tvos] normal-runtime; https://crates.io/crates/httparse/1.10.1; texts/391a5396cec6230bfabd4ef4eb2350eb895bc5efce377a2218f5702ed020d3e3.txt, texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt
-iroh 1.4.1 [aarch64-apple-tvos] normal-runtime; https://crates.io/crates/iroh/1.4.1; texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt
+iroh 1.4.1 [aarch64-apple-tvos] normal-runtime; https://crates.io/crates/iroh/1.4.1; texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt, texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt, texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt, texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt; modified source: vendor/iroh-server-1.4.1
 backon 1.6.0 [aarch64-apple-tvos] normal-runtime; https://crates.io/crates/backon/1.6.0; texts/3e16583bb85121134f781623f64f72481a617f3c295182e60728804b05f0aeda.txt
 fastrand 2.5.0 [aarch64-apple-tvos] normal-runtime; https://crates.io/crates/fastrand/2.5.0; texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt, texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt
 tokio 1.54.1 [aarch64-apple-tvos] normal-runtime; https://crates.io/crates/tokio/1.54.1; texts/253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552.txt
@@ -8533,7 +8599,7 @@ uuid 1.29.1 [aarch64-apple-tvos-sim] normal-runtime; https://crates.io/crates/uu
 bluefin-iroh-modern 0.1.0 [aarch64-apple-tvos-sim] normal-runtime; https://github.com/glopyglerky/bluefin; texts/766312a83b497b8b83b68df0dc3a99e87480ad9019f54d5a53a5deeb9150d635.txt, texts/9e654cd17a17880f43a84c9c024f9ca7a320ed906d521072c15aa2e8daff8df0.txt, texts/a237a9d796dd30eebc8def7ee282c691be4c884454444510d702644f20669c15.txt
 anyhow 1.0.104 [aarch64-apple-tvos-sim] normal-runtime; https://crates.io/crates/anyhow/1.0.104; texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt, texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt
 httparse 1.10.1 [aarch64-apple-tvos-sim] normal-runtime; https://crates.io/crates/httparse/1.10.1; texts/391a5396cec6230bfabd4ef4eb2350eb895bc5efce377a2218f5702ed020d3e3.txt, texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt
-iroh 1.4.1 [aarch64-apple-tvos-sim] normal-runtime; https://crates.io/crates/iroh/1.4.1; texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt
+iroh 1.4.1 [aarch64-apple-tvos-sim] normal-runtime; https://crates.io/crates/iroh/1.4.1; texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt, texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt, texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt, texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt; modified source: vendor/iroh-server-1.4.1
 backon 1.6.0 [aarch64-apple-tvos-sim] normal-runtime; https://crates.io/crates/backon/1.6.0; texts/3e16583bb85121134f781623f64f72481a617f3c295182e60728804b05f0aeda.txt
 fastrand 2.5.0 [aarch64-apple-tvos-sim] normal-runtime; https://crates.io/crates/fastrand/2.5.0; texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt, texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt
 tokio 1.54.1 [aarch64-apple-tvos-sim] normal-runtime; https://crates.io/crates/tokio/1.54.1; texts/253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552.txt

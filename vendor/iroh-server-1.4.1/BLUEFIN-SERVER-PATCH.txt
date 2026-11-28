@@ -57,3 +57,13 @@ https://docs.rs/noq/1.4.0/noq/struct.TransportConfig.html
 Actual patch author: gpt-6.1-sol; T3 Code -> Codex. No independent review or
 publication is claimed. Future external GitHub publication requires the user's
 verified author/reviewer/model/harness attribution footer; none is authorized.
+2026-11-28 source-selection update
+
+The preceding selection and modified-file inventory describe the original
+2026-11-09 server-only extension. The same owned Iroh 1.4.1 source is now
+selected by the Apple Rust, Apple iroh-modern, Android Rust and universal
+graphs as well. The fixed-path extension remains an additive opt-in; normal
+client transport retains its existing migration configuration. Additional
+relay recovery changes and their source/test scope are documented in
+BLUEFIN-RELAY-RECOVERY.txt. The upstream origin, licenses, original authorship
+and fixed-path security constraints above are preserved.

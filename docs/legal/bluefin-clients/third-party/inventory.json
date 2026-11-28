@@ -314,16 +314,32 @@
     "features": "tls-ring",
     "licenses": [
       {
+        "name": "LICENSE-MIT",
+        "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
+      },
+      {
+        "name": "LICENSE-APACHE",
+        "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt"
+      },
+      {
         "name": "LICENSE-BSD3",
         "text": "texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt"
       }
     ],
     "manifest_sha256": "7fed94f54c74673238eedd422e7a43240f14c2685a954a5570be9cc846076878",
+    "notices": [
+      {
+        "name": "BLUEFIN-RELAY-RECOVERY.txt",
+        "text": "texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt"
+      }
+    ],
     "package": "iroh",
     "platform": "apple",
     "reference": "https://crates.io/crates/iroh/1.4.1",
     "repository": "https://github.com/n0-computer/iroh",
     "scope": "normal-runtime",
+    "source_declaration": "iroh-recovery-source-20261128.json",
+    "source_path": "vendor/iroh-server-1.4.1",
     "target": "aarch64-apple-ios-macabi",
     "version": "1.4.1"
   },
@@ -5960,16 +5976,32 @@
     "features": "tls-ring",
     "licenses": [
       {
+        "name": "LICENSE-MIT",
+        "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
+      },
+      {
+        "name": "LICENSE-APACHE",
+        "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt"
+      },
+      {
         "name": "LICENSE-BSD3",
         "text": "texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt"
       }
     ],
     "manifest_sha256": "7fed94f54c74673238eedd422e7a43240f14c2685a954a5570be9cc846076878",
+    "notices": [
+      {
+        "name": "BLUEFIN-RELAY-RECOVERY.txt",
+        "text": "texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt"
+      }
+    ],
     "package": "iroh",
     "platform": "apple",
     "reference": "https://crates.io/crates/iroh/1.4.1",
     "repository": "https://github.com/n0-computer/iroh",
     "scope": "normal-runtime",
+    "source_declaration": "iroh-recovery-source-20261128.json",
+    "source_path": "vendor/iroh-server-1.4.1",
     "target": "aarch64-apple-ios",
     "version": "1.4.1"
   },
@@ -11606,16 +11638,32 @@
     "features": "tls-ring",
     "licenses": [
       {
+        "name": "LICENSE-MIT",
+        "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
+      },
+      {
+        "name": "LICENSE-APACHE",
+        "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt"
+      },
+      {
         "name": "LICENSE-BSD3",
         "text": "texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt"
       }
     ],
     "manifest_sha256": "7fed94f54c74673238eedd422e7a43240f14c2685a954a5570be9cc846076878",
+    "notices": [
+      {
+        "name": "BLUEFIN-RELAY-RECOVERY.txt",
+        "text": "texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt"
+      }
+    ],
     "package": "iroh",
     "platform": "apple",
     "reference": "https://crates.io/crates/iroh/1.4.1",
     "repository": "https://github.com/n0-computer/iroh",
     "scope": "normal-runtime",
+    "source_declaration": "iroh-recovery-source-20261128.json",
+    "source_path": "vendor/iroh-server-1.4.1",
     "target": "aarch64-apple-ios-sim",
     "version": "1.4.1"
   },
@@ -17252,16 +17300,32 @@
     "features": "tls-ring",
     "licenses": [
       {
+        "name": "LICENSE-MIT",
+        "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
+      },
+      {
+        "name": "LICENSE-APACHE",
+        "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt"
+      },
+      {
         "name": "LICENSE-BSD3",
         "text": "texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt"
       }
     ],
     "manifest_sha256": "7fed94f54c74673238eedd422e7a43240f14c2685a954a5570be9cc846076878",
+    "notices": [
+      {
+        "name": "BLUEFIN-RELAY-RECOVERY.txt",
+        "text": "texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt"
+      }
+    ],
     "package": "iroh",
     "platform": "apple",
     "reference": "https://crates.io/crates/iroh/1.4.1",
     "repository": "https://github.com/n0-computer/iroh",
     "scope": "normal-runtime",
+    "source_declaration": "iroh-recovery-source-20261128.json",
+    "source_path": "vendor/iroh-server-1.4.1",
     "target": "aarch64-apple-tvos",
     "version": "1.4.1"
   },
@@ -22874,16 +22938,32 @@
     "features": "tls-ring",
     "licenses": [
       {
+        "name": "LICENSE-MIT",
+        "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
+      },
+      {
+        "name": "LICENSE-APACHE",
+        "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt"
+      },
+      {
         "name": "LICENSE-BSD3",
         "text": "texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt"
       }
     ],
     "manifest_sha256": "7fed94f54c74673238eedd422e7a43240f14c2685a954a5570be9cc846076878",
+    "notices": [
+      {
+        "name": "BLUEFIN-RELAY-RECOVERY.txt",
+        "text": "texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt"
+      }
+    ],
     "package": "iroh",
     "platform": "apple",
     "reference": "https://crates.io/crates/iroh/1.4.1",
     "repository": "https://github.com/n0-computer/iroh",
     "scope": "normal-runtime",
+    "source_declaration": "iroh-recovery-source-20261128.json",
+    "source_path": "vendor/iroh-server-1.4.1",
     "target": "aarch64-apple-tvos-sim",
     "version": "1.4.1"
   },
@@ -28517,16 +28597,32 @@
     "features": "tls-ring",
     "licenses": [
       {
+        "name": "LICENSE-MIT",
+        "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
+      },
+      {
+        "name": "LICENSE-APACHE",
+        "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt"
+      },
+      {
         "name": "LICENSE-BSD3",
         "text": "texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt"
       }
     ],
     "manifest_sha256": "7fed94f54c74673238eedd422e7a43240f14c2685a954a5570be9cc846076878",
+    "notices": [
+      {
+        "name": "BLUEFIN-RELAY-RECOVERY.txt",
+        "text": "texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt"
+      }
+    ],
     "package": "iroh",
     "platform": "android",
     "reference": "https://crates.io/crates/iroh/1.4.1",
     "repository": "https://github.com/n0-computer/iroh",
     "scope": "normal-runtime",
+    "source_declaration": "iroh-recovery-source-20261128.json",
+    "source_path": "vendor/iroh-server-1.4.1",
     "target": "aarch64-linux-android",
     "version": "1.4.1"
   },
@@ -34392,16 +34488,32 @@
     "features": "tls-ring",
     "licenses": [
       {
+        "name": "LICENSE-MIT",
+        "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
+      },
+      {
+        "name": "LICENSE-APACHE",
+        "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt"
+      },
+      {
         "name": "LICENSE-BSD3",
         "text": "texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt"
       }
     ],
     "manifest_sha256": "7fed94f54c74673238eedd422e7a43240f14c2685a954a5570be9cc846076878",
+    "notices": [
+      {
+        "name": "BLUEFIN-RELAY-RECOVERY.txt",
+        "text": "texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt"
+      }
+    ],
     "package": "iroh",
     "platform": "android",
     "reference": "https://crates.io/crates/iroh/1.4.1",
     "repository": "https://github.com/n0-computer/iroh",
     "scope": "normal-runtime",
+    "source_declaration": "iroh-recovery-source-20261128.json",
+    "source_path": "vendor/iroh-server-1.4.1",
     "target": "armv7-linux-androideabi",
     "version": "1.4.1"
   },
@@ -40221,16 +40333,32 @@
     "features": "tls-ring",
     "licenses": [
       {
+        "name": "LICENSE-MIT",
+        "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
+      },
+      {
+        "name": "LICENSE-APACHE",
+        "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt"
+      },
+      {
         "name": "LICENSE-BSD3",
         "text": "texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt"
       }
     ],
     "manifest_sha256": "7fed94f54c74673238eedd422e7a43240f14c2685a954a5570be9cc846076878",
+    "notices": [
+      {
+        "name": "BLUEFIN-RELAY-RECOVERY.txt",
+        "text": "texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt"
+      }
+    ],
     "package": "iroh",
     "platform": "android",
     "reference": "https://crates.io/crates/iroh/1.4.1",
     "repository": "https://github.com/n0-computer/iroh",
     "scope": "normal-runtime",
+    "source_declaration": "iroh-recovery-source-20261128.json",
+    "source_path": "vendor/iroh-server-1.4.1",
     "target": "x86_64-linux-android",
     "version": "1.4.1"
   },

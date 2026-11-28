@@ -3,7 +3,9 @@ use std::{env, error::Error, fs, path::Path, process::Command};
 
 const REVIEWED_NOQ_MANIFEST: &str =
     "apps/bluefin-apple/iroh-modern/vendor/noq-proto-1.4.0/Cargo.toml";
+const REVIEWED_IROH_MANIFEST: &str = "vendor/iroh-server-1.4.1/Cargo.toml";
 const LOCAL_MANIFESTS: &[&str] = &[
+    REVIEWED_IROH_MANIFEST,
     "apps/bluefin-apple/rust/Cargo.toml",
     "apps/bluefin-apple/iroh-modern/Cargo.toml",
     "apps/bluefin-apple/iroh-modern/vendor/netdev-0.46.3/Cargo.toml",
@@ -243,6 +245,9 @@ fn check_packages(repo: &Path, metadata: &serde_json::Value) -> Result<usize, Bo
         if name == "noq-proto" && !package["source"].is_null() {
             return Err("Native Iroh must select the reviewed local Noq source".into());
         }
+        if name == "iroh" && !package["source"].is_null() {
+            return Err("Native clients must select the reviewed local Iroh source".into());
+        }
         if package["source"].is_null() {
             let manifest = Path::new(
                 package["manifest_path"]
@@ -252,6 +257,9 @@ fn check_packages(repo: &Path, metadata: &serde_json::Value) -> Result<usize, Bo
             .canonicalize()?;
             if name == "noq-proto" && manifest != repo.join(REVIEWED_NOQ_MANIFEST).canonicalize()? {
                 return Err("Native Iroh selected an unreviewed local Noq source".into());
+            }
+            if name == "iroh" && manifest != repo.join(REVIEWED_IROH_MANIFEST).canonicalize()? {
+                return Err("Native client selected an unreviewed local Iroh source".into());
             }
             let allowed = LOCAL_MANIFESTS.iter().any(|relative| {
                 repo.join(relative)
@@ -351,6 +359,28 @@ mod tests {
             "manifest_path":repo.join("apps/bluefin-apple/iroh-modern/vendor/noq-proto-1.4.0/Cargo.toml")
         }]});
         assert_eq!(check_packages(repo, &graph).unwrap(), 1);
+    }
+
+    #[test]
+    fn only_the_reviewed_iroh_source_is_admitted() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap();
+        let reviewed = json!({"resolve":{"nodes":[]}, "packages":[{
+            "name":"iroh", "source":null,
+            "manifest_path":repo.join(REVIEWED_IROH_MANIFEST)
+        }]});
+        assert_eq!(check_packages(repo, &reviewed).unwrap(), 1);
+        let registry = json!({"resolve":{"nodes":[]}, "packages":[{
+            "name":"iroh", "source":"registry+https://github.com/rust-lang/crates.io-index"
+        }]});
+        assert!(check_packages(repo, &registry).is_err());
+        let alternate = json!({"resolve":{"nodes":[]}, "packages":[{
+            "name":"iroh", "source":null,
+            "manifest_path":repo.join("apps/bluefin-apple/rust/Cargo.toml")
+        }]});
+        assert!(check_packages(repo, &alternate).is_err());
     }
 
     #[test]

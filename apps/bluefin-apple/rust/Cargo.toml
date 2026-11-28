@@ -44,6 +44,8 @@ lto = "thin"
 codegen-units = 1
 
 [patch.crates-io]
+# One reviewed Iroh source supplies relay recovery on every client platform.
+iroh = { path = "../../../vendor/iroh-server-1.4.1" }
 noq-proto = { path = "../iroh-modern/vendor/noq-proto-1.4.0" }
 netdev = { path = "../iroh-modern/vendor/netdev-0.46.3" }
 netwatch = { path = "../iroh-modern/vendor/netwatch-0.19.3" }

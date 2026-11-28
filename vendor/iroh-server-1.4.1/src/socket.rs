@@ -1791,6 +1791,12 @@ impl Actor {
     async fn handle_actor_message(&mut self, msg: ActorMessage) {
         match msg {
             ActorMessage::NetworkChange => {
+                // Modified for Bluefin relay recovery, 2026-11-28.
+                // Explicit reachability/foreground hints must reach relays even
+                // if netwatch finds the same interface addresses and routes.
+                #[cfg(not(wasm_browser))]
+                self.sock.dns_resolver.reset();
+                self.transports_network_change.check_relay_connection();
                 self.network_monitor.network_change().await.ok();
             }
             ActorMessage::RelayMapChange => {

@@ -1,0 +1,62 @@
+{
+  "date": "2026-11-28",
+  "dependency_scope": "No dependency versions or dependency arrays changed. Each client lock replaces only Iroh 1.4.1 registry source/checksum with the exact reviewed path.",
+  "modification_notices_sha256": {
+    "BLUEFIN-RELAY-RECOVERY.txt": "b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785",
+    "BLUEFIN-SERVER-PATCH.txt": "314ca5ae5d9828b560f485d67eecede957ff9234a340aaa2647946f64245be97"
+  },
+  "modified_source_sha256": {
+    "src/endpoint/quic.rs": "b7fbad7a4338964eab6ed1096f8a0ba0d6889cfc78141fb963675e56b3ce6376",
+    "src/socket.rs": "f1ea602b5493f7b6ebc191d3aae61af257e9e92b32b79cd05041a4b75b21ae7c",
+    "src/socket/remote_map/remote_state.rs": "fef58cf169ca6c4a64500f01f8bcd54d60207d500b02e571f4735c178b42374f",
+    "src/socket/transports/relay/actor.rs": "6ff061392fe00ef90887359958f54a46e9a17405d87a7b53f412c4d9ebb00c86",
+    "src/socket/transports/relay/actor/retry_signal.rs": "2d98062452370c1a56f3a8f6d7f13d1aee9757b8cad41514cfd477d9ecfb0533"
+  },
+  "notice_text": "texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt",
+  "original_license_texts": [
+    {
+      "name": "LICENSE-MIT",
+      "sha256": "f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050",
+      "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
+    },
+    {
+      "name": "LICENSE-APACHE",
+      "sha256": "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab",
+      "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt"
+    },
+    {
+      "name": "LICENSE-BSD3",
+      "sha256": "7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a",
+      "text": "texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt"
+    }
+  ],
+  "package": "iroh",
+  "schema_version": 1,
+  "selection_sha256": {
+    "Cargo.toml": "2a486f786a712fdfae97325ea50f52c81b2c07f5e98372cfbd16a64a3a2d5e0c",
+    "apps/bluefin-android/rust/Cargo.lock": "7d9129d82f24a3bf67e7ef99125699048ca58edfa287955b880be97441fca6f5",
+    "apps/bluefin-android/rust/Cargo.toml": "5b64ed5954306a0f6121eecc46583344dd62dcf16fb5155f84a839f622c3874b",
+    "apps/bluefin-apple/iroh-modern/Cargo.lock": "70f4e399b14e48914d7a43232bc7f94579442c29ca78f40c4067f376fe0368ad",
+    "apps/bluefin-apple/iroh-modern/Cargo.toml": "ac9d3a3e14c3af888a8b59bd4e0b9eb584a73419fb998cd9ac6663632d447049",
+    "apps/bluefin-apple/rust/Cargo.lock": "0c6d3a0aecd70286dd85e1432d8808db1bbd49d36d3cd76de1b1b5a0537e5489",
+    "apps/bluefin-apple/rust/Cargo.toml": "c071a14a600ad35f3eae559ed26c5944e33803e598d39c8b17008797a6fa3a73",
+    "apps/bluefin-universal/Cargo.lock": "cb00cb692852a13c9747572f2a0fa3c2b2cc90d3d3b131f10d25b0b5910d1daa",
+    "apps/bluefin-universal/Cargo.toml": "39dcb54dd60238c38b09bfefdd202972fed7cf4b449110a246e13081ea67c61e",
+    "gates/client-boundary/src/main.rs": "20d6efec901694ca267a00195b651136dc6cdccd8fbdac69f73c6726262443cf"
+  },
+  "source_path": "vendor/iroh-server-1.4.1",
+  "status": "Source declaration. Fresh platform qualification is recorded separately; historical build receipts are unchanged.",
+  "test_only_baseline": {
+    "commit": "9c29bc1d4c779dc0b18407be3b0c749d6cec6f6a",
+    "outcome": "Two public-endpoint relay recovery assertions failed after successful compilation. No physical network transition is claimed.",
+    "receipt_sha256": "7708a771bd100b554de9c7ec14bf5515b9e633947a766e2cd9e1cc6efd002b6e"
+  },
+  "upstream": {
+    "manifest_sha256": "7fed94f54c74673238eedd422e7a43240f14c2685a954a5570be9cc846076878",
+    "path_in_vcs": "iroh",
+    "published_crate_archive_sha256": "e3689cab508af9bcef7816c1201b403595ec6aa20e7d15e1f9683bb4be4a5b17",
+    "published_git_commit": "d6c6963b9602d1b8dd2ba53b6519e7eb19cc7940",
+    "repository": "https://github.com/n0-computer/iroh"
+  },
+  "version": "1.4.1"
+}

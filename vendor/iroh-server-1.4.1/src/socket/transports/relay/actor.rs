@@ -1,4 +1,5 @@
 //! The relay actor.
+//! Modified for Bluefin relay recovery, 2026-11-28; see BLUEFIN-RELAY-RECOVERY.txt.
 //!
 //! The [`RelayActor`] handles all the relay connections.  It is helped by the
 //! [`ActiveRelayActor`] which handles a single relay connection.
@@ -55,10 +56,13 @@ use n0_future::{
 };
 use n0_watcher::Watchable;
 use netwatch::interfaces;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, Level, debug, error, event, info, info_span, instrument, trace, warn};
 use url::Url;
+
+mod retry_signal;
+use retry_signal::RetrySignal;
 
 #[cfg(not(wasm_browser))]
 use crate::dns::DnsResolver;
@@ -130,6 +134,12 @@ struct ActiveRelayActor {
     prio_inbox: mpsc::Receiver<ActiveRelayPrioMessage>,
     /// Inbox for messages which involve sending to the relay server.
     inbox: mpsc::Receiver<ActiveRelayMessage>,
+    /// Coalesced network hints, including while the ordinary inbox is busy.
+    network_change: RetrySignal,
+    /// A pending dial or backoff was interrupted by a newer network hint.
+    retry_after_network_change: bool,
+    /// Interface checks observed before this dial cannot invalidate its fresh socket.
+    current_dial_started: Instant,
     /// Queue for received relay datagrams.
     relay_datagrams_recv: mpsc::Sender<RelayRecvDatagram>,
     /// Channel on which we queue packets to send to the relay.
@@ -167,7 +177,10 @@ enum ActiveRelayMessage {
     /// socket with an IP address in this list the relay server will be pinged.  If the
     /// connection uses a local socket with an IP address not in this list the server will
     /// always re-connect.
-    CheckConnection { local_ips: Vec<IpAddr> },
+    CheckConnection {
+        local_ips: Vec<IpAddr>,
+        observed_at: Instant,
+    },
     /// Sets this relay as the home relay, or not.
     SetHomeRelay(bool),
     #[cfg(test)]
@@ -276,6 +289,9 @@ impl ActiveRelayActor {
         ActiveRelayActor {
             prio_inbox,
             inbox,
+            network_change: RetrySignal::new(),
+            retry_after_network_change: false,
+            current_dial_started: Instant::now(),
             relay_datagrams_recv,
             relay_datagrams_send,
             url,
@@ -326,7 +342,18 @@ impl ActiveRelayActor {
     async fn run(mut self) {
         let mut backoff = Self::build_backoff();
 
-        while let Err(err) = self.run_once().await {
+        loop {
+            self.retry_after_network_change = false;
+            let outcome = self.run_once().await;
+            if self.retry_after_network_change {
+                // Only the obsolete relay dial was cancelled. The endpoint and
+                // its QUIC connections remain owned by their existing actors.
+                backoff = Self::build_backoff();
+                continue;
+            }
+            let Err(err) = outcome else {
+                break;
+            };
             debug!("{err:#}");
             let was_established = matches!(err, RelayConnectionError::Established { .. });
             let last_failure = Some(Arc::new(RelayConnectionFailure::new(err)));
@@ -345,6 +372,9 @@ impl ActiveRelayActor {
                 if !self.sleep_backoff(delay).await {
                     break;
                 }
+                if self.retry_after_network_change {
+                    backoff = Self::build_backoff();
+                }
             } else {
                 // If the relay connection remained established long enough so that we received a pong
                 // from the relay server, we reset the backoff and attempt to reconnect immediately.
@@ -354,7 +384,7 @@ impl ActiveRelayActor {
         debug!("exiting");
     }
 
-    /// Waits out a reconnect backoff delay while still answering priority messages.
+    /// Waits out a reconnect backoff while serving control messages and network changes.
     ///
     /// Other active relays may query [`ActiveRelayPrioMessage::HasEndpointRoute`] on this
     /// relay while it is backing off, e.g. when [`RelayActor`] is looking for an existing
@@ -363,6 +393,7 @@ impl ActiveRelayActor {
     /// for however long is left of this relay's own unrelated backoff.
     ///
     /// Returns `false` if the actor should shut down instead of retrying.
+    /// A network change returns early and requests a reset of the retry schedule.
     async fn sleep_backoff(&mut self, delay: Duration) -> bool {
         let sleep = time::sleep(delay);
         tokio::pin!(sleep);
@@ -384,7 +415,40 @@ impl ActiveRelayActor {
                         }
                     }
                 }
+                changed = self.network_change.changed() => {
+                    if changed.is_err() {
+                        return false;
+                    }
+                    self.retry_after_network_change = true;
+                    return true;
+                }
+                msg = self.inbox.recv() => {
+                    let Some(msg) = msg else {
+                        return false;
+                    };
+                    self.handle_msg_while_disconnected(msg);
+                }
+                _ = &mut self.inactive_timeout, if !self.is_home_relay => {
+                    debug!(?RELAY_INACTIVE_CLEANUP_TIME, "Inactive, exiting.");
+                    return false;
+                }
                 _ = &mut sleep => return true,
+            }
+        }
+    }
+
+    /// Controls still need service when a relay cannot connect.
+    fn handle_msg_while_disconnected(&mut self, msg: ActiveRelayMessage) {
+        match msg {
+            ActiveRelayMessage::SetHomeRelay(is_home) => self.set_home_relay(is_home),
+            ActiveRelayMessage::CheckConnection { .. } => {}
+            #[cfg(test)]
+            ActiveRelayMessage::GetLocalAddr(sender) => {
+                sender.send(None).ok();
+            }
+            #[cfg(test)]
+            ActiveRelayMessage::PingServer(sender) => {
+                drop(sender);
             }
         }
     }
@@ -400,9 +464,9 @@ impl ActiveRelayActor {
 
     /// Attempt to connect to the relay, and run the connected actor loop.
     ///
-    /// Returns `Ok(())` if the actor loop should shut down. Returns an error if dialing failed,
-    /// or if the relay connection failed while connected. In both cases, the connection should
-    /// be retried with a backoff.
+    /// Returns `Ok(())` on shutdown or when a network change interrupted a pending dial.
+    /// `retry_after_network_change` distinguishes that immediate retry from shutdown.
+    /// Dial or established-connection failures retain their ordinary backoff policy.
     #[allow(clippy::result_large_err)]
     async fn run_once(&mut self) -> Result<(), RelayConnectionError> {
         self.my_relay
@@ -450,6 +514,10 @@ impl ActiveRelayActor {
     /// connection is established, and `Some(Err(err))` if dialing the relay failed.
     async fn run_dialing(&mut self) -> Option<Result<iroh_relay::client::Client, DialError>> {
         trace!("Actor loop: connecting to relay.");
+        // A fresh socket uses the current network. A notification left pending
+        // by the previous connection must not cancel this replacement.
+        self.network_change.begin_attempt();
+        self.current_dial_started = Instant::now();
 
         // We regularly flush the relay_datagrams_send queue so it is not full of stale
         // packets while reconnecting.  Those datagrams are dropped and the QUIC congestion
@@ -491,25 +559,19 @@ impl ActiveRelayActor {
                         }
                     }
                 }
+                changed = self.network_change.changed() => {
+                    if changed.is_ok() {
+                        self.retry_after_network_change = true;
+                    }
+                    // Dropping dialing_fut closes only the obsolete pending socket.
+                    break None;
+                }
                 msg = self.inbox.recv() => {
                     let Some(msg) = msg else {
                         debug!("Inbox closed, shutdown.");
                         break None;
                     };
-                    match msg {
-                        ActiveRelayMessage::SetHomeRelay(is_home) => {
-                            self.set_home_relay(is_home);
-                        }
-                        ActiveRelayMessage::CheckConnection { .. } => {}
-                        #[cfg(test)]
-                        ActiveRelayMessage::GetLocalAddr(sender) => {
-                            sender.send(None).ok();
-                        }
-                        #[cfg(test)]
-                        ActiveRelayMessage::PingServer(sender) => {
-                            drop(sender);
-                        }
-                    }
+                    self.handle_msg_while_disconnected(msg);
                 }
                 _ = send_datagram_flush.tick() => {
                     self.reset_inactive_timeout();
@@ -614,6 +676,13 @@ impl ActiveRelayActor {
                 _ = state.ping_tracker.timeout() => {
                     break Err(e!(RunError::PingTimeout));
                 }
+                changed = self.network_change.changed() => {
+                    if changed.is_err() {
+                        break Ok(());
+                    }
+                    // A live connection is checked by its ordinary inbox message.
+                    // Acknowledging this hint must not replace a healthy relay.
+                }
                 _ = ping_interval.tick() => {
                     let data = state.ping_tracker.new_ping();
                     let fut = client_sink.send(ClientToRelayMsg::Ping(data));
@@ -636,7 +705,12 @@ impl ActiveRelayActor {
                                     .set_status(&self.url, RelayConnectionState::Connected);
                             }
                         }
-                        ActiveRelayMessage::CheckConnection { local_ips } => {
+                        ActiveRelayMessage::CheckConnection { local_ips, observed_at } => {
+                            if observed_at < self.current_dial_started {
+                                // The current dial already covers this observation.
+                                // Its newly bound socket must not be judged by old IPs.
+                                continue;
+                            }
                             match client_stream.local_addr() {
                                 Some(addr) if local_ips.contains(&addr.ip()) => {
                                     let data = state.ping_tracker.new_ping();
@@ -644,6 +718,13 @@ impl ActiveRelayActor {
                                     self.run_sending(fut, &mut state, &mut client_stream).await?;
                                 }
                                 Some(_) => break Err(e!(RunError::LocalIpInvalid)),
+                                None if cfg!(wasm_browser) => {
+                                    // Browsers do not expose the local socket address.
+                                    // Test liveness without inferring an invalid path.
+                                    let data = state.ping_tracker.new_ping();
+                                    let fut = client_sink.send(ClientToRelayMsg::Ping(data));
+                                    self.run_sending(fut, &mut state, &mut client_stream).await?;
+                                }
                                 None => break Err(e!(RunError::LocalAddrMissing)),
                             }
                         }
@@ -1373,6 +1454,7 @@ impl RelayActor {
             my_relay: self.config.my_relay.clone(),
         };
         let actor = ActiveRelayActor::new(opts);
+        let network_change = actor.network_change.sender();
         self.active_relay_tasks.spawn(
             async move {
                 actor.run().await;
@@ -1380,6 +1462,7 @@ impl RelayActor {
             .instrument(span),
         );
         let handle = ActiveRelayHandle {
+            network_change,
             prio_inbox_addr: prio_inbox_tx,
             inbox_addr: inbox_tx,
             datagrams_send_queue: send_datagram_tx,
@@ -1406,6 +1489,9 @@ impl RelayActor {
     /// Sends a [`ActiveRelayMessage::CheckConnection`] to all active relays with current
     /// local IPs.
     async fn send_check_connection(&self) {
+        // Capture before inspecting interfaces so a check queued during that
+        // inspection cannot invalidate a connection dialed in the meantime.
+        let observed_at = Instant::now();
         #[cfg(not(wasm_browser))]
         let ifs = interfaces::State::new().await;
         #[cfg(not(wasm_browser))]
@@ -1422,9 +1508,12 @@ impl RelayActor {
         let send_futs = self.active_relays.values().map(|handle| {
             let local_ips = local_ips.clone();
             async move {
+                // The watch retains one latest hint even if the ordinary inbox
+                // is full. Its receiver never waits through an old retry delay.
+                handle.network_change.send_replace(());
                 handle
                     .inbox_addr
-                    .send(ActiveRelayMessage::CheckConnection { local_ips })
+                    .send(ActiveRelayMessage::CheckConnection { local_ips, observed_at })
                     .await
                     .ok();
             }
@@ -1490,6 +1579,7 @@ fn log_active_relay_task_result(res: Result<(), JoinError>) {
 /// Handle to one [`ActiveRelayActor`].
 #[derive(Debug, Clone)]
 struct ActiveRelayHandle {
+    network_change: watch::Sender<()>,
     prio_inbox_addr: mpsc::Sender<ActiveRelayPrioMessage>,
     inbox_addr: mpsc::Sender<ActiveRelayMessage>,
     datagrams_send_queue: mpsc::Sender<RelaySendItem>,
@@ -1750,6 +1840,7 @@ mod tests {
         inbox_tx
             .send(ActiveRelayMessage::CheckConnection {
                 local_ips: vec![local_addr.ip()],
+                observed_at: super::Instant::now(),
             })
             .await
             .std_context("send check connection message")?;
@@ -1778,6 +1869,7 @@ mod tests {
         inbox_tx
             .send(ActiveRelayMessage::CheckConnection {
                 local_ips: Vec::new(),
+                observed_at: super::Instant::now(),
             })
             .await
             .std_context("send check connection msg")?;

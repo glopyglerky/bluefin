@@ -293,7 +293,7 @@ strip = false
 
 # Exact ICU4X2.3.1 with a reviewed Jamo dispatch correction for search data.
 [patch.crates-io]
-# Server graph only. Independent native-client manifests/locks remain frozen.
+# Shared owned Iroh source. The server fixed-path extension remains opt-in.
 iroh = { path = "vendor/iroh-server-1.4.1" }
 icu_collator = { path = "vendor/icu_collator" }
 # SQLx 0.9.0 plus upstream's manifest-only SQLite compatibility fixes.
