@@ -967,6 +967,37 @@ mod tests {
         std::fs::remove_dir_all(p).unwrap();
     }
     #[test]
+    fn retiring_previous_server_session_keeps_replacement_download_writer() {
+        let _serial = SERIAL.lock().unwrap();
+        let (origin, network) = crate::tests::mock("204 No Content", "");
+        let request = json!({"operation":"retirePreviousServerSession","server":origin,
+            "allowLocalHttp":true,"userId":"same-account","deviceId":"previous-device","token":"previous-token"});
+        let cancel = Arc::new(AtomicBool::new(false));
+        // The active writer has the same durable account namespace as the old
+        // HTTPS session. Retiring that token must not invoke offline::logout.
+        *manager().lock().unwrap() = Some(Job {
+            server: server(&request).unwrap().to_string(),
+            account: account(&request).unwrap(),
+            root: "synthetic-replacement-root".into(),
+            item: "replacement-song".into(),
+            cancel: cancel.clone(),
+            state: Arc::new(Mutex::new(json!({"state":"downloading"}))),
+            handle: None,
+        });
+        let result = crate::call(&request);
+        let retained = manager().lock().unwrap().take().is_some();
+        let sent = network.join().unwrap();
+        assert!(result.is_ok());
+        assert!(retained, "retiring an old token removed the replacement writer");
+        assert!(
+            !cancel.load(Ordering::Acquire),
+            "retiring an old token cancelled the replacement writer"
+        );
+        assert!(sent.starts_with("POST /jellyfin/Sessions/Logout "));
+        assert!(sent.contains("Token=\"previous-token\""));
+        assert!(sent.contains("DeviceId=\"previous-device\""));
+    }
+    #[test]
     fn cancellation_and_logout_join_worker() {
         let _serial = SERIAL.lock().unwrap();
         for logout in [false, true] {

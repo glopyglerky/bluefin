@@ -59,6 +59,7 @@ struct RootView: View {
         #endif
         .task {
             nearby.start()
+            MeshRevocationQueue.shared.watchConnectivity()
             Task { await MeshRevocationQueue.shared.retry() }
             NativeIntegrations.attach(to: store)
             #if os(iOS)

@@ -150,7 +150,11 @@ import CryptoKit
         #endif
         try Task.checkCancellation()
         guard canActivate() else { throw CancellationError() }
-        try SessionVault.save(candidate)
+        if let previous {
+            try MeshRevocationQueue.shared.saveReplacement(candidate, replacing: previous, verifiedBy: mesh)
+        } else {
+            try SessionVault.save(candidate)
+        }
         if previous != nil {
             offline.disconnect()
             sports.disconnect()
@@ -168,17 +172,10 @@ import CryptoKit
         home = .init(resume: [], latest: [], nextUp: [])
         meshPairing = nil
         restoreMusicQueue()
-        if let previous {
-            // The replacement is already authorized and durable. Retire only
-            // the old HTTPS session; a lost logout must not undo the switch.
-            Task {
-                do { try await RustBridge.notify("retirePreviousServerSession", session: previous) }
-                catch {
-                    if session?.meshSessionId == mesh.sessionId {
-                        self.error = "Connected through Iroh. Signing out the previous server-address session could not be confirmed."
-                    }
-                }
-            }
+        if previous != nil {
+            // The protected queue owns retries. Old remote cleanup never stops
+            // the replacement account's native download writer or blocks activation.
+            Task { await MeshRevocationQueue.shared.retry() }
         }
         await refresh()
     }
@@ -913,7 +910,8 @@ import CryptoKit
         do { try await deviceTeardown?.value } catch { cleanupFailed = true }
         do { try await pending?.dispose() } catch { cleanupFailed = true }
         do { try await teardown.value } catch { cleanupFailed = true }
-        if let previousSession, previousSession.meshSessionId != nil {
+        guard accountGeneration == generation else { return }
+        if let previousSession {
             // Local shutdown needs no device key. It must work while Keychain is
             // locked or while persisting a remote-revocation receipt fails.
             do {
@@ -932,9 +930,12 @@ import CryptoKit
         defer { if watchChange { WatchCompanion.shared.endAccountChange() } }
         #endif
         do {
+            guard accountGeneration == generation else { return }
             if let previousSession { try await MeshRevocationQueue.shared.prepare(previousSession) }
+            guard accountGeneration == generation else { return }
             try SessionVault.clear()
         } catch {
+            guard accountGeneration == generation else { return }
             // Keep cleanup credentials if they could not be durably transferred.
             // The active media route has already been stopped above.
             self.error = "Playback stopped, but sign-out could not be saved. Unlock this device and retry. Remote access is unconfirmed."
@@ -948,12 +949,9 @@ import CryptoKit
                     if try MeshPendingVault.load()?.completion?.id == reference { try MeshPendingVault.clear() }
                     try MeshSessionVault.clear(reference: reference)
                 } catch { cleanupFailed = true }
-                await MeshRevocationQueue.shared.retry()
-                if MeshRevocationQueue.shared.count > 0 { cleanupFailed = true }
-            } else {
-                do { try await RustBridge.notify("logout", session: previousSession) }
-                catch { cleanupFailed = true }
             }
+            await MeshRevocationQueue.shared.retry()
+            if MeshRevocationQueue.shared.count > 0 { cleanupFailed = true }
         }
         if cleanupFailed && accountGeneration == generation {
             error = "Signed out on this device. Some remote cleanup is unconfirmed and will retry when Bluefin reconnects."

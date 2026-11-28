@@ -5,7 +5,7 @@ enum RustBridge {
     /// Rust owns protocol validation, device profiles, playback planning, and API requests.
     /// A detached task keeps synchronous FFI off the main actor.
     static func call<T: Decodable & Sendable>(_ operation: String, session: AccountSession? = nil, fields: [String: Any] = [:], as type: T.Type = T.self) async throws -> T {
-        let cleanup = ["releasePlayback", "stopPlaybackProxy", "downloadCancel", "cancelKaraokePreparation", "meshCloseResources", "meshLocalSignOut", "meshRevoke"].contains(operation)
+        let cleanup = ["releasePlayback", "stopPlaybackProxy", "downloadCancel", "cancelKaraokePreparation", "meshCloseResources", "meshLocalSignOut", "meshRevoke", "retirePreviousServerSession"].contains(operation)
         let permit: UUID?
         if cleanup { permit = nil } else { permit = try await CoreAdmission.shared.acquire(artwork: operation == "meshImage") }
         defer { if let permit { Task { await CoreAdmission.shared.release(permit) } } }
@@ -67,7 +67,7 @@ enum RustBridge {
         }.value
         // Pairing receipts must reach their caller even after cancellation so
         // it can persist the exact outcome before honoring the cancellation.
-        if Task.isCancelled && !["releasePlayback", "stopPlaybackProxy", "meshCloseResources", "meshLocalSignOut", "meshRevoke", "meshBegin", "meshFinish", "meshStatus"].contains(operation) {
+        if Task.isCancelled && !["releasePlayback", "stopPlaybackProxy", "meshCloseResources", "meshLocalSignOut", "meshRevoke", "retirePreviousServerSession", "meshBegin", "meshFinish", "meshStatus"].contains(operation) {
             if operation == "playback" { try await cleanupPlaybackResponse(response, session: session) }
             throw CancellationError()
         }

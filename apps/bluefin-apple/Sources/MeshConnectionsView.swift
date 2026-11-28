@@ -68,10 +68,10 @@ struct MeshConnectionsView: View {
             }
             if revocations.count > 0 || revocations.problem != nil {
                 Section("Pending sign-out confirmation") {
-                    Text("\(revocations.count) device connection requests await confirmation.")
+                    Text("\(revocations.count) sign-out requests await confirmation.")
                     if let issue = revocations.problem { Text(issue).font(.footnote).foregroundStyle(.secondary) }
                     Button("Retry remote sign-out") { Task { await revocations.retry() } }.disabled(revocations.busy)
-                    Button("Erase pending local keys", role: .destructive) { forgetConfirmation = true }.disabled(revocations.busy)
+                    Button("Erase pending local credentials", role: .destructive) { forgetConfirmation = true }.disabled(revocations.busy)
                 }
             }
             if busy { ProgressView("Creating invitation") }
@@ -81,12 +81,12 @@ struct MeshConnectionsView: View {
         .task(id: invitation?.handle) { await observe() }
         .onChange(of: identity) { _ in invitation = nil; image = nil; problem = nil }
         .onDisappear { invitation = nil; image = nil }
-        .confirmationDialog("Erase pending sign-out keys?", isPresented: $forgetConfirmation, titleVisibility: .visible) {
-            Button("Erase local keys", role: .destructive) {
+        .confirmationDialog("Erase pending sign-out credentials?", isPresented: $forgetConfirmation, titleVisibility: .visible) {
+            Button("Erase local credentials", role: .destructive) {
                 do { try revocations.forget() } catch { problem = error.localizedDescription }
             }
         } message: {
-            Text("This erases the device keys needed to retry remote sign-out. It does not confirm that the server revoked those connections.")
+            Text("This erases the protected credentials needed to retry remote sign-out. It does not confirm that the server revoked those connections.")
         }
         #if !os(tvOS)
         .sheet(isPresented: $sharing) {

@@ -24,15 +24,26 @@ private struct OfflinePage: Decodable { var Items: [OfflineRecord] }
     @Published private(set) var loading = false
     @Published var failure: String?
     private var account: String?
-    private var context: UUID?
     private var monitor: Task<Void, Never>?
+    private var monitorID: UUID?
     private var generation = UUID()
+    private var connectionContext: UUID?
+    private var transport: AccountSession?
+    private let readDownloads: (AccountSession) async throws -> [OfflineRecord]
+
+    init(readDownloads: ((AccountSession) async throws -> [OfflineRecord])? = nil) {
+        self.readDownloads = readDownloads ?? { session in
+            let page: OfflinePage = try await RustBridge.call("downloads", session: session,
+                fields: ["cacheRoot": try OfflineLibrary.root().path])
+            return page.Items
+        }
+    }
 
     static func identity(_ session: AccountSession) -> String {
         SHA256.hash(data: Data((session.server + "\u{0}" + session.userId).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func root() throws -> URL {
+    private static func root() throws -> URL {
         #if os(tvOS)
         let directory: FileManager.SearchPathDirectory = .cachesDirectory
         #else
@@ -53,87 +64,114 @@ private struct OfflinePage: Decodable { var Items: [OfflineRecord] }
         return folder.resolvingSymlinksInPath()
     }
 
+    private func stopMonitoring() {
+        monitorID = nil
+        monitor?.cancel(); monitor = nil
+    }
+
+    private func isConnected(_ session: AccountSession) -> Bool {
+        guard let transport else { return false }
+        return account == Self.identity(session) && transport.deviceId == session.deviceId &&
+            transport.meshSessionId == session.meshSessionId && transport.token == session.token &&
+            transport.allowHttp == session.allowHttp
+    }
+
     func disconnect() {
         generation = UUID()
-        monitor?.cancel(); monitor = nil
-        account = nil; context = nil; records = []; failure = nil; loading = false
+        stopMonitoring()
+        account = nil; connectionContext = nil; transport = nil
+        records = []; failure = nil; loading = false
     }
 
     func connect(_ session: AccountSession?, context: UUID) async {
         guard !Task.isCancelled else { return }
-        let identity = session.map(Self.identity)
-        if self.context != context || account != identity {
-            disconnect()
-            account = identity
-            self.context = context
+        guard let session else { disconnect(); return }
+        // The cache key survives a route change; its observers and credentials do not.
+        if connectionContext != context || !isConnected(session) {
+            generation = UUID()
+            stopMonitoring()
+            account = Self.identity(session)
+            connectionContext = context
+            transport = session
+            records = []; failure = nil; loading = false
+            // The connection owns observation even if the initiating view disappears
+            // before its first native read completes.
+            startMonitoring(session)
         }
-        guard let session else { return }
         await refresh(session)
     }
 
+    private func startMonitoring(_ session: AccountSession) {
+        guard monitor == nil else { return }
+        let current = generation
+        let observer = UUID()
+        monitorID = observer
+        // Rust retains and joins the native writer. This task only observes it,
+        // including a download already running when the account route changes.
+        monitor = Task { [weak self] in
+            defer {
+                if let self, self.monitorID == observer {
+                    self.monitorID = nil; self.monitor = nil
+                }
+            }
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+                guard let self, self.generation == current, self.monitorID == observer,
+                      self.isConnected(session) else { return }
+                // A refresh started before downloadStart may still be in flight.
+                // Wait for our own current read before deciding the writer is done.
+                if self.loading { continue }
+                await self.refresh(session)
+                guard self.generation == current, self.monitorID == observer,
+                      self.isConnected(session) else { return }
+                if self.failure == nil, !self.records.contains(where: { $0.state == "downloading" }) { return }
+            }
+        }
+    }
+
     func refresh(_ session: AccountSession) async {
-        let identity = Self.identity(session)
-        guard account == identity, !loading else { return }
+        guard isConnected(session), !loading, !Task.isCancelled else { return }
         let current = generation
         loading = true
         defer { if generation == current { loading = false } }
         do {
-            let page: OfflinePage = try await RustBridge.call("downloads", session: session, fields: ["cacheRoot": try root().path])
+            let items = try await readDownloads(session)
             try Task.checkCancellation()
-            guard generation == current, account == identity else { return }
-            records = page.Items
+            guard generation == current, isConnected(session) else { return }
+            records = items
             failure = nil
-            if records.contains(where: { $0.state == "downloading" }) {
-                monitorDownloads(session, generation: current)
-            }
+            if records.contains(where: { $0.state == "downloading" }) { startMonitoring(session) }
         } catch is CancellationError {} catch { if generation == current { failure = error.localizedDescription } }
     }
 
-    private func monitorDownloads(_ session: AccountSession, generation current: UUID) {
-        guard generation == current, monitor == nil else { return }
-        monitor = Task { [weak self] in
-            defer {
-                if let self, self.generation == current { self.monitor = nil }
-            }
-            while !Task.isCancelled {
-                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
-                guard let self, self.generation == current else { return }
-                guard !self.loading else { continue }
-                await self.refresh(session)
-                guard self.generation == current else { return }
-                if self.failure == nil && !self.records.contains(where: { $0.state == "downloading" }) { return }
-            }
-        }
-    }
-
     func download(_ item: MediaItem, session: AccountSession) async {
-        guard account == Self.identity(session) else { return }
+        guard isConnected(session), !Task.isCancelled else { return }
         guard item.Type == "Audio" else { failure = "Only music can be downloaded here."; return }
         let current = generation
         do {
-            let started: OfflineRecord = try await RustBridge.call("downloadStart", session: session, fields: ["cacheRoot": try root().path, "itemId": item.Id])
-            guard generation == current else { return }
-            if started.state == "downloading" {
-                monitorDownloads(session, generation: current)
-            }
+            let started: OfflineRecord = try await RustBridge.call("downloadStart", session: session, fields: ["cacheRoot": try Self.root().path, "itemId": item.Id])
+            guard generation == current, isConnected(session) else { return }
+            if started.state == "downloading" { startMonitoring(session) }
             await refresh(session)
+            guard generation == current, isConnected(session) else { return }
+            startMonitoring(session)
         } catch { if generation == current { failure = error.localizedDescription } }
     }
 
     func remove(_ record: OfflineRecord, session: AccountSession) async {
-        guard account == Self.identity(session) else { return }
+        guard isConnected(session), !Task.isCancelled else { return }
         let current = generation
         do {
-            let _: EmptyValue = try await RustBridge.call("downloadRemove", session: session, fields: ["cacheRoot": try root().path, "itemId": record.itemId])
+            let _: EmptyValue = try await RustBridge.call("downloadRemove", session: session, fields: ["cacheRoot": try Self.root().path, "itemId": record.itemId])
             if generation == current { await refresh(session) }
         } catch { if generation == current { failure = error.localizedDescription } }
     }
 
     func cancel(_ record: OfflineRecord, session: AccountSession) async {
-        guard account == Self.identity(session) else { return }
+        guard isConnected(session), !Task.isCancelled else { return }
         let current = generation
         do {
-            let _: EmptyValue = try await RustBridge.call("downloadCancel", session: session, fields: ["cacheRoot": try root().path, "itemId": record.itemId])
+            let _: EmptyValue = try await RustBridge.call("downloadCancel", session: session, fields: ["cacheRoot": try Self.root().path, "itemId": record.itemId])
             if generation == current { await refresh(session) }
         } catch { if generation == current { failure = error.localizedDescription } }
     }
@@ -142,7 +180,7 @@ private struct OfflinePage: Decodable { var Items: [OfflineRecord] }
         guard account == Self.identity(session),
               let record = records.first(where: { $0.itemId == item.Id && $0.state == "completed" }),
               let value = record.localUrl, let url = URL(string: value), url.isFileURL,
-              let base = try? root().resolvingSymlinksInPath(),
+              let base = try? Self.root().resolvingSymlinksInPath(),
               url.resolvingSymlinksInPath().path.hasPrefix(base.path + "/") else { return nil }
         return url
     }
