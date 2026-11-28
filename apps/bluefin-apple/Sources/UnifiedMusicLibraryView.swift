@@ -18,6 +18,15 @@ struct UnifiedMusicLibraryView: View {
     @State private var literalQuery: String?
     @State private var boundAccount: UUID?
 
+    private var utilityPlacement: ToolbarItemPlacement {
+        #if os(tvOS)
+        return .automatic
+        #else
+        if #available(iOS 16.0, macCatalyst 16.0, macOS 13.0, *) { return .secondaryAction }
+        return .automatic
+        #endif
+    }
+
     var body: some View {
         List {
             Section {
@@ -109,7 +118,7 @@ struct UnifiedMusicLibraryView: View {
         .modifier(MusicNavigationTitle(large: true))
         .searchable(text: $query, prompt: "Artists, albums, songs or describe what you want")
         .toolbar {
-            ToolbarItemGroup(placement: .secondaryAction) {
+            ToolbarItemGroup(placement: utilityPlacement) {
                 Button { model.refresh() } label: { Label("Refresh music", systemImage: "arrow.clockwise") }.disabled(model.loading)
                 NavigationLink(destination: UnifiedMusicPreferencesView(model: model)) { Label("Music privacy", systemImage: "hand.raised") }
             }
