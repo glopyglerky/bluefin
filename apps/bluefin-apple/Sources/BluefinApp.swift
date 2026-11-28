@@ -1189,7 +1189,7 @@ struct SettingsView: View {
             #endif
             if !store.preview {
                 Section("Music services") {
-                    NavigationLink(destination: AppleMusicView()) { Label("Apple Music", systemImage: "music.note") }
+                    NavigationLink(destination: MusicServicesView()) { Label("Accounts and playlist transfers", systemImage: "music.note.list") }
                 }
             }
             Section("Playback") {
@@ -1244,8 +1244,8 @@ struct LibraryConnectionPrompt: View {
                 NavigationLink(destination: PublicCatalogExploreView(title: "Search")) {
                     Label("Search movies, shows and music", systemImage: "magnifyingglass")
                 }
-                NavigationLink(destination: AppleMusicView()) {
-                    Label("Apple Music", systemImage: "music.note")
+                NavigationLink(destination: MusicServicesView()) {
+                    Label("Music services", systemImage: "music.note.list")
                 }
                 #if !os(tvOS)
                 Button { store.deviceMusicVisible = true } label: {

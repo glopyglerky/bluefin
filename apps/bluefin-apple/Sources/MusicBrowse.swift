@@ -13,7 +13,16 @@ private enum MusicSource: String, CaseIterable, Identifiable {
 /// Provider music has the same top-level home as connected-library music.
 struct MusicHubView: View {
     @EnvironmentObject private var store: LibraryStore
-    var body: some View { MusicSourcesView(appleMusic: store.appleMusic) }
+    var body: some View {
+        MusicSourcesView(appleMusic: store.appleMusic)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink(destination: MusicServicesView()) {
+                        Label("Music services", systemImage: "person.crop.circle.badge.plus")
+                    }.accessibilityIdentifier("musicServices")
+                }
+            }
+    }
 }
 
 private struct MusicSourcesView: View {
