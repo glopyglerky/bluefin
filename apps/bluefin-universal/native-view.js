@@ -2293,7 +2293,8 @@ function publicTitleActions(item,library=[],catalogLinks=true,showStatus=false){
 function catalogResult(item){
  const card=node('article',undefined,'public-title'),open=button('',()=>openPublicTitle(item),'public-title-open');
  open.dataset.focusKey='public-title|'+(item.kind||item.category||item.source)+'|'+(item.id||item.tvmazePersonId||item.discoveryId||item.name);
- open.append(publicArt(item),node('strong',item.name),node('small',[item.description||item.year,item.source?catalogSourceName(item.source):''].filter(Boolean).join(' · ')));
+ // Card descriptors include public occupations and genres; source observations are labeled separately.
+ open.append(publicArt(item),node('strong',item.name),node('small',[item.description||item.year,item.source].filter(Boolean).join(' · ')));
  card.append(open);if(item.credit)card.append(publicArtCredit(item));if(item.kind||item.firstLinks?.length)card.append(publicTitleActions(item));
  return card;
 }

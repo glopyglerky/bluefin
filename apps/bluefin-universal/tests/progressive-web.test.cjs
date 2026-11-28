@@ -1122,7 +1122,7 @@ test('film selection stays in Bluefin and offers a direct player or exact provid
  assert(lookups.some(r=>new URL(r.url).searchParams.get('props')==='labels|descriptions|claims'));
  assert(lookups.every(r=>r.options.credentials==='omit'&&r.options.referrerPolicy==='no-referrer'));
  const link=label=>findElement(t.root,e=>e.tagName==='A'&&e.textContent===label)?.href;
- assert.equal(link('Watch on Netflix'),'https://www.netflix.com/watch/80234304');
+ assert.equal(link('Open on Netflix'),'https://www.netflix.com/watch/80234304');
  assert.equal(link('Open on Disney+'),'https://www.disneyplus.com/browse/entity-f6174ebf-cb92-453c-a52b-62bb3576e402');
  assert.equal(link('Open on Hulu'),'https://www.hulu.com/movie/e47078f3-1c0e-49a8-9da9-c571a7a20fec');
  assert.equal(link('Open on Peacock'),'https://www.peacocktv.com/stream-movies/psych-3-this-is-gus');
@@ -1776,13 +1776,13 @@ test('film search resolves an exact identity and displays movie offers for the s
  assert.equal(new URL(offer.url).searchParams.get('id'),'78');
  assert.equal(new URL(offer.url).searchParams.get('country'),'US');assert.equal(offer.options.credentials,'omit');
  assert(t.root.textContent.includes('5.99 USD'));
- assert.equal(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Rent on Apple TV').href,
+ assert.equal(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Open on Apple TV').href,
   'https://itunes.apple.com/us/movie/example/id1003');
  assert(!findElement(t.root,e=>String(e.href).includes('unrelated.test')));
  region=findElement(t.root,e=>e.tagName==='SELECT'&&e.id==='search-offer-country');
  region.value='GB';await region.onchange();
  assert(t.root.textContent.includes('3.49 GBP'));
- assert.equal(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Rent on Apple TV').href,
+ assert.equal(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Open on Apple TV').href,
   'https://itunes.apple.com/gb/movie/example/id1003');
  assert(!findElement(t.root,e=>String(e.href).includes('unrelated.test')));
 });
@@ -1994,7 +1994,7 @@ test('exact offers appear before slow country metadata, including an iTunes Appl
  try{
   await until(()=>!!findElement(t.root,e=>e.href===destination));
   assert.equal(pending.length,1);
-  assert(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Buy on iTunes'));
+  assert.equal(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Open on iTunes').href,destination);
  }finally{
   for(const finish of pending)finish(jsonReply({schemaVersion:1,countries:[{code:'US',name:'United States',services:[]}],sources:[]}));
   await opened;
