@@ -148,9 +148,17 @@ private struct OfflinePage: Decodable { var Items: [OfflineRecord] }
     }
 }
 
+private struct DownloadStatusDetails: Identifiable, Equatable {
+    let id = UUID()
+    let status: LocalAssistanceDownloadStatus
+    let progressPercent: UInt8?
+    let context: UUID
+}
+
 struct DownloadsView: View {
     @EnvironmentObject private var store: LibraryStore
     @ObservedObject var offline: OfflineLibrary
+    @State private var statusDetails: DownloadStatusDetails?
     var body: some View {
         Group {
             if offline.records.isEmpty && !offline.loading {
@@ -179,6 +187,12 @@ struct DownloadsView: View {
                                 #else
                                 Menu {
                                     downloadAction(record)
+                                    if let status = LocalAssistanceDownloadStatus(rawValue: record.state) {
+                                        Button("Download status") {
+                                            let percent = status == .downloading ? record.progress.map { UInt8(($0 * 100).rounded(.down)) } : nil
+                                            statusDetails = DownloadStatusDetails(status: status, progressPercent: percent, context: store.accountContext)
+                                        }
+                                    }
                                 } label: { Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44) }
                                     .accessibilityLabel("Download options")
                                 #endif
@@ -196,6 +210,21 @@ struct DownloadsView: View {
             }
         }.navigationTitle("Downloads")
         .bluefinRefresh { if let session = store.session { await offline.refresh(session) } }
+        .sheet(item: $statusDetails) { details in
+            if details.context == store.accountContext {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(details.status.title).font(.title2.bold())
+                    if let percent = details.progressPercent {
+                        Text("\(percent)% received when opened")
+                    }
+                    LocalAssistanceExplanation(observation: details, context: details.context, actionTitle: "Explain download status") { snapshot in
+                        LocalAssistanceInput.download(status: snapshot.status, progressPercent: snapshot.progressPercent)
+                    }
+                    Button("Done") { statusDetails = nil }
+                }.padding(24)
+            }
+        }
+        .onChange(of: store.accountContext) { _ in statusDetails = nil }
         .alert("Downloads", isPresented: Binding(get: { offline.failure != nil }, set: { if !$0 { offline.failure = nil } })) {
             Button("OK") { offline.failure = nil }
         } message: { Text(offline.failure ?? "") }

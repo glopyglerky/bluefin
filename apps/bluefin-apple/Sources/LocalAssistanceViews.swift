@@ -92,21 +92,36 @@ struct LocalAssistanceSummary: View {
 
 struct LocalAssistancePlayback: View {
     let status: LocalAssistancePlaybackStatus
+    let context: UUID
+
+    var body: some View {
+        LocalAssistanceExplanation(observation: status, context: context, actionTitle: "Explain playback status",
+            input: LocalAssistanceInput.playback(status:))
+    }
+}
+
+struct LocalAssistanceExplanation<Observation: Equatable>: View {
+    let observation: Observation
     @State private var inputContext: UUID
+    let actionTitle: String
+    let input: (Observation) -> [String: Any]
     @EnvironmentObject private var store: LibraryStore
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var model = LocalAssistanceModel()
 
-    init(status: LocalAssistancePlaybackStatus, context: UUID) {
-        self.status = status
+    init(observation: Observation, context: UUID, actionTitle: String,
+         input: @escaping (Observation) -> [String: Any]) {
+        self.observation = observation
         _inputContext = State(initialValue: context)
+        self.actionTitle = actionTitle
+        self.input = input
     }
 
     var body: some View {
         if LocalAssistanceAvailability.isAvailable && store.signedIn && inputContext == store.accountContext {
             VStack(alignment: .leading, spacing: 10) {
-                LocalAssistanceControls(model: model, actionTitle: "Explain playback status") {
-                    model.start(input: LocalAssistanceInput.playback(status: status), context: inputContext,
+                LocalAssistanceControls(model: model, actionTitle: actionTitle) {
+                    model.start(input: input(observation), context: inputContext,
                         isCurrent: { store.signedIn && store.accountContext == inputContext })
                 }
                 if let result = model.result {
@@ -115,7 +130,7 @@ struct LocalAssistancePlayback: View {
                     }
                 }
             }
-            .onChange(of: status) { _ in model.cancel() }
+            .onChange(of: observation) { _ in model.cancel() }
             .onChange(of: store.accountContext) { _ in model.cancel() }
             .onChange(of: scenePhase) { if $0 != .active { model.cancel() } }
             .onDisappear { model.cancel() }
