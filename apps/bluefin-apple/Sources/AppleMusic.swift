@@ -81,6 +81,15 @@ struct AppleMusicLifetime {
     }
     var hasNextBatch: Bool { next != nil }
     func nextBatch(limit: Int) async throws -> AppleMusicPage<Item>? { try await next?(limit) }
+    /// A search continuation keeps its endpoint limit even after it becomes a
+    /// player queue or the visible browse source changes.
+    func limitingBatchSize(to maximum: Int) -> AppleMusicPage<Item> {
+        guard let next else { return self }
+        return AppleMusicPage(items) { limit in
+            let page = try await next(min(limit, maximum))
+            return page?.limitingBatchSize(to: maximum)
+        }
+    }
     static func sdk(_ items: MusicItemCollection<Item>) -> AppleMusicPage<Item> {
         guard items.hasNextBatch else { return AppleMusicPage(items) }
         return AppleMusicPage(items) { limit in
@@ -243,6 +252,15 @@ struct AppleMusicAccess: Sendable {
     private var subscription: Task<Void, Never>?
     private var externalPlaybackObserver: AnyCancellable?
     private let pageSize = 50
+    // The Apple Music catalog search endpoint permits at most 25 per type.
+    static let catalogSearchPageSize = 25
+    static func catalogSearchRequest(term: String) -> MusicCatalogSearchRequest {
+        var request = MusicCatalogSearchRequest(term: term, types: [
+            MusicKit.Song.self, MusicKit.Album.self, MusicKit.Artist.self, MusicKit.Playlist.self
+        ])
+        request.limit = catalogSearchPageSize
+        return request
+    }
 
     init(services: AppleMusicServices? = nil, accountContext: (() -> UUID?)? = nil) {
         self.services = services ?? .live
@@ -489,16 +507,13 @@ struct AppleMusicAccess: Sendable {
                         if let page = response.playlistCharts.first?.items { self.acceptPlaylists(page, append: false) }
                     }
                 } else {
-                    var request = MusicCatalogSearchRequest(term: term, types: [
-                        MusicKit.Song.self, MusicKit.Album.self, MusicKit.Artist.self, MusicKit.Playlist.self
-                    ])
-                    request.limit = pageSize
+                    let request = Self.catalogSearchRequest(term: term)
                     let response = try await request.response()
                     guard self.current(generation), self.searchGeneration == queryID, !Task.isCancelled else { return }
-                    self.accept(response.songs, append: false)
-                    self.acceptAlbums(response.albums, append: false)
-                    self.acceptArtists(response.artists, append: false)
-                    self.acceptPlaylists(response.playlists, append: false)
+                    self.accept(AppleMusicPage.sdk(response.songs).limitingBatchSize(to: Self.catalogSearchPageSize), append: false)
+                    self.acceptAlbums(AppleMusicPage.sdk(response.albums).limitingBatchSize(to: Self.catalogSearchPageSize), append: false)
+                    self.acceptArtists(AppleMusicPage.sdk(response.artists).limitingBatchSize(to: Self.catalogSearchPageSize), append: false)
+                    self.acceptPlaylists(AppleMusicPage.sdk(response.playlists).limitingBatchSize(to: Self.catalogSearchPageSize), append: false)
                 }
                 guard self.current(generation), self.searchGeneration == queryID, !Task.isCancelled else { return }
                 self.loaded = true
