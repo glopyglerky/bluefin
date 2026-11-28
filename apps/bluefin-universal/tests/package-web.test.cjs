@@ -10,13 +10,20 @@ function fixture(t){
  fs.copyFileSync(path.join(__dirname,'../manifest.webmanifest'),path.join(app,'manifest.webmanifest'));
  fs.copyFileSync(path.join(__dirname,'../assets/bluefin-app-512.png'),path.join(app,'assets/bluefin-app-512.png'));
  fs.mkdirSync(path.join(app,'vendor'),{recursive:true});fs.mkdirSync(path.join(engine,'snippets/bridge'),{recursive:true});
- fs.writeFileSync(path.join(app,'index.html'),installMetadata+'<link href="./bluefin.css"><script src="./bootstrap.js"></script><script src="./apple-music.js"></script><script src="./native-view.js"></script>');
+ fs.writeFileSync(path.join(app,'index.html'),installMetadata+'<link href="./bluefin.css"><link href="./music-services.css"><script src="./bootstrap.js"></script><script src="./apple-music.js"></script><script src="./music-services.js"></script><script src="./native-view.js"></script>');
  fs.writeFileSync(path.join(app,'install.html'),installMetadata+'<meta name="referrer" content="no-referrer"><link href="./bluefin.css"><!-- Bluefin installation channels --><a href="./">Continue in the browser</a>');
  fs.writeFileSync(path.join(app,'install-channels.json'),'{}');
  fs.writeFileSync(path.join(app,'bluefin.css'),'body{color:#006e91}');
  fs.writeFileSync(path.join(app,'bootstrap.js'),"import('./bluefin_universal.js');new URL('./media-worker.js',document.baseURI);");
  fs.writeFileSync(path.join(app,'native-view.js'),"new URL('./vendor/hls.light.min.js',document.baseURI);");
  fs.writeFileSync(path.join(app,'apple-music.js'),"globalThis.BluefinAppleMusic={};");
+ fs.writeFileSync(path.join(app,'music-services.js'),"globalThis.BluefinMusicServices={};");
+ fs.writeFileSync(path.join(app,'music-services.css'),'.music-services-panel{color:inherit}');
+ fs.copyFileSync(path.join(__dirname,'../spotify-callback.html'),path.join(app,'spotify-callback.html'));
+ fs.copyFileSync(path.join(__dirname,'../spotify-callback.js'),path.join(app,'spotify-callback.js'));
+ fs.mkdirSync(path.join(app,'assets/providers'),{recursive:true});
+ for(const name of ['spotify-logo-black.png','spotify-logo-white.png'])fs.copyFileSync(path.join(__dirname,'../assets/providers',name),path.join(app,'assets/providers',name));
+
  fs.writeFileSync(path.join(app,'media-worker.js'),'self.addEventListener("fetch",()=>{});');
  fs.writeFileSync(path.join(app,'mesh-policy.json'),'{"version":1,"enabled":false,"relays":[]}');
  fs.writeFileSync(path.join(app,'vendor/hls.light.min.js'),'globalThis.Hls={};');
@@ -124,5 +131,21 @@ test('installed web launches use the application root without carrying an invita
   assert(html.includes('href="./'+entry.path+'"'));
   assert(html.includes('href="./'+iconPath+'"'));
   assert(!html.includes('href="./assets/bluefin-app-512.png"'));
+ }
+});
+
+test('music services and the registered callback are packaged with immutable script/style references',t=>{
+ const f=fixture(t),manifest=packageWeb(f.engine,f.output,f.source);
+ const index=fs.readFileSync(path.join(f.output,'index.html'),'utf8');
+ assert.match(index,/music-services-[a-f0-9]{64}\.js/);
+ assert.match(index,/music-services-[a-f0-9]{64}\.css/);
+ const callback=fs.readFileSync(path.join(f.output,'spotify-callback.html'),'utf8');
+ assert.match(callback,/spotify-callback-[a-f0-9]{64}\.js/);
+ assert.match(callback,/music-services-[a-f0-9]{64}\.css/);
+ assert.match(callback,/connect-src 'none'/);assert.match(callback,/no-referrer/);
+ for(const name of ['spotify-logo-black.png','spotify-logo-white.png']){
+  const asset='assets/providers/'+name;
+  assert(manifest.assets.some(entry=>entry.path===asset));
+  assert.deepEqual(fs.readFileSync(path.join(f.output,asset)),fs.readFileSync(path.join(f.app,asset)));
  }
 });

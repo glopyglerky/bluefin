@@ -106,7 +106,7 @@ function packageWeb(engineInput,output,sourceRoot){
  if(/<base(?:\s|>)/i.test(index))throw Error('The document base must remain at its deployment root.');
  write(output,cssName,css);
  index=replace(index,'./bluefin.css','./'+cssName,'stylesheet');
- const scripts=['bootstrap.js','native-view.js','apple-music.js'];
+ const scripts=['bootstrap.js','native-view.js','apple-music.js','music-services.js'];
  if(fs.existsSync(path.join(app,'local-music.js')))scripts.push('local-music.js');
  if(fs.existsSync(path.join(app,'browse-window.js')))scripts.push('browse-window.js');
  for(const name of scripts){
@@ -120,6 +120,18 @@ function packageWeb(engineInput,output,sourceRoot){
   write(output,versioned,bytes);
   index=replace(index,'./'+name,'./'+versioned,name);
  }
+ const musicCss=read(app,'music-services.css'),musicCssName=hashed('music-services.css',musicCss);
+ write(output,musicCssName,musicCss);
+ index=replace(index,'./music-services.css','./'+musicCssName,'music services stylesheet');
+ const callbackScript=read(app,'spotify-callback.js'),callbackScriptName=hashed('spotify-callback.js',callbackScript);
+ write(output,callbackScriptName,callbackScript);
+ let callback=read(app,'spotify-callback.html').toString('utf8');
+ callback=replace(callback,'./spotify-callback.js','./'+callbackScriptName,'Spotify callback script');
+ callback=replace(callback,'./bluefin.css','./'+cssName,'callback stylesheet');
+ callback=replace(callback,'./music-services.css','./'+musicCssName,'callback music stylesheet');
+ callback=replace(callback,'./assets/bluefin-app-512.png','./'+iconName,'callback app icon');
+ write(output,'spotify-callback.html',callback);
+ for(const name of ['spotify-logo-black.png','spotify-logo-white.png'])write(output,'assets/providers/'+name,read(app,'assets/providers/'+name));
  write(output,iconName,icon);
  write(output,webManifestName,webManifest);
  write(output,'index.html',installationMetadata(index));

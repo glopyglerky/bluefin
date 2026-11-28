@@ -1,0 +1,14 @@
+.music-services-panel{padding-bottom:calc(24px + env(safe-area-inset-bottom));max-width:760px;margin-inline:auto}
+.music-services-list,.music-transfer-list{margin-block:20px}.music-service-row{display:flex;align-items:center;gap:16px;padding:16px 0;min-height:76px;border-bottom:1px solid var(--line)}
+.music-service-row>.grow{flex:1;min-width:0}.music-service-row strong,.music-service-row small{display:block}.music-service-row small{margin-top:5px}.music-service-row a{display:inline-block;min-height:44px;padding-block:10px}.music-service-row button,.music-service-row>a{flex-shrink:0}
+.music-services-actions{display:flex;gap:12px;flex-wrap:wrap;margin-block:16px}.music-services-empty{padding:28px 20px;text-align:center;background:var(--secondary);border-radius:18px}
+.music-services-status{min-height:28px;margin-block:20px;overflow-wrap:anywhere}.music-review-list{margin-block:20px}.music-review-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;padding:16px 0;border-bottom:1px solid var(--line);align-items:center}
+.music-review-row strong,.music-review-row small{display:block}.music-review-row a{display:inline-block;min-height:44px;padding-block:10px}.music-review-row select{width:100%;margin:0}
+.music-file-import{display:block;margin-top:24px;font-weight:600}.music-file-import input{display:block;margin-top:10px;font-weight:400}
+.music-provider-logo{display:block;margin:24px 16px}.music-provider-logo img{display:block;width:104px;height:auto;min-width:70px;object-fit:contain}
+.music-services-panel details{margin-top:24px;border-top:1px solid var(--line);padding-top:12px}.music-services-panel summary{min-height:44px;padding-block:10px;cursor:pointer}
+.spotify-return{max-width:560px;margin:auto;padding:calc(32px + env(safe-area-inset-top)) 24px calc(32px + env(safe-area-inset-bottom));min-height:100svh;display:flex;flex-direction:column;justify-content:center;gap:16px}
+.spotify-return textarea{min-height:130px;resize:vertical;font-size:14px;word-break:break-all}.spotify-return h1{font-size:28px}.spotify-return button{width:100%}
+@media(max-width:560px){.music-review-row{grid-template-columns:1fr;gap:12px}.music-service-row{gap:12px}.music-service-row button{padding-inline:12px}}
+@media(prefers-contrast:more){.music-service-row,.music-review-row{border-color:var(--text)}.music-services-panel small{color:var(--text)}}
+@media(forced-colors:active){.music-services-empty{background:Canvas;border:1px solid CanvasText}.music-provider-logo{background:white;padding:12px}.music-services-panel a{color:LinkText}}
