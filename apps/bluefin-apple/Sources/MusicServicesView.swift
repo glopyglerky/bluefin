@@ -306,20 +306,21 @@ private struct SpotifyServiceView: View {
             }
             if !model.spotify.connected {
                 Section {
-                    DisclosureGroup("Advanced setup") {
-                        Text("Use the public client ID and exact HTTPS return address registered for this Bluefin instance. Never enter a client secret.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        TextField("Public client ID", text: $publicClientID).disableAutocorrection(true)
-                        TextField("Registered HTTPS return address", text: $redirectURI).disableAutocorrection(true)
-                        Button("Save connection settings") {
-                            do {
-                                try model.spotify.configure(SpotifyClientConfiguration(
-                                    clientID: publicClientID.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    redirectURI: redirectURI.trimmingCharacters(in: .whitespacesAndNewlines)))
-                                localProblem = nil
-                            } catch { localProblem = error.localizedDescription }
-                        }.disabled(model.spotify.busy)
+                    #if os(tvOS)
+                    NavigationLink("Advanced setup") {
+                        Form {
+                            advancedSetupFields
+                            if let localProblem {
+                                Text(localProblem).foregroundStyle(.secondary)
+                            }
+                        }
+                        .navigationTitle("Spotify setup")
                     }
+                    #else
+                    DisclosureGroup("Advanced setup") {
+                        advancedSetupFields
+                    }
+                    #endif
                 }
             }
             Section {
@@ -340,6 +341,22 @@ private struct SpotifyServiceView: View {
                 publicClientID = configuration.clientID; redirectURI = configuration.redirectURI
             }
         }
+    }
+
+    @ViewBuilder
+    private var advancedSetupFields: some View {
+        Text("Use the public client ID and exact HTTPS return address registered for this Bluefin instance. Never enter a client secret.")
+            .font(.footnote).foregroundStyle(.secondary)
+        TextField("Public client ID", text: $publicClientID).disableAutocorrection(true)
+        TextField("Registered HTTPS return address", text: $redirectURI).disableAutocorrection(true)
+        Button("Save connection settings") {
+            do {
+                try model.spotify.configure(SpotifyClientConfiguration(
+                    clientID: publicClientID.trimmingCharacters(in: .whitespacesAndNewlines),
+                    redirectURI: redirectURI.trimmingCharacters(in: .whitespacesAndNewlines)))
+                localProblem = nil
+            } catch { localProblem = error.localizedDescription }
+        }.disabled(model.spotify.busy)
     }
 
     private func connect() {
