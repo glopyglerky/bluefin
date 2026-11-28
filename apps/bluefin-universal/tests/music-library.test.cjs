@@ -183,3 +183,13 @@ test('the local activity map stays bounded in memory as well as on disk',async t
  assert.equal(f.model.signals.size,500);
  assert.equal(JSON.parse(f.persisted.getItem(f.model.historyKey)).entries.length,500);
 });
+
+test('retired entity activity is pruned locally after a library refresh',async t=>{
+ const f=fixture(t);await f.model.prepare();f.model.setHistory(true);
+ f.model.remember({id:'retired-song'});
+ f.engine.webMusicLibraryRecommend=()=>JSON.stringify({items:[],reasons:[],ignoredSignalIds:['retired-song']});
+ f.model.recommend();
+ assert.equal(f.model.signals.has('retired-song'),false);
+ assert.deepEqual(JSON.parse(f.persisted.getItem(f.model.historyKey)).entries,[]);
+ assert.equal(f.model.historyEnabled,true);
+});
