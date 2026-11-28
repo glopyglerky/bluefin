@@ -262,7 +262,7 @@ internal class AndroidMusicLibrary(private val core: CoreClient, val owner: Acco
                     sourceOffset = start + raw.length(); sourceTotal = all
                     counts = summary.getInt("artists").toString() + " artists · " + summary.getInt("albums") + " albums · " + summary.getInt("tracks") + " songs · " + summary.getInt("playlists") + " playlists"
                     conflicts = replaced.getJSONArray("conflicts").length()
-                    offset = 0; queryJob?.cancel(); val view = ++queryGeneration
+                    queryJob?.cancel(); val view = ++queryGeneration
                     try { read(own, nextRevision, epoch, view) }
                     catch (error: CancellationException) { if (!current(epoch)) throw error }
                     if (!incomplete || atLimit) break
@@ -282,6 +282,13 @@ internal class AndroidMusicLibrary(private val core: CoreClient, val owner: Acco
         } else { request.put("query", term); "musicLibrarySearch" }
         val value = core.localMusicCall(own, operation, request) { current(epoch) && view == queryGeneration && revision == expectedRevision }
         if (!current(epoch) || view != queryGeneration || revision != expectedRevision) return
+        val resultTotal = value.getInt("total")
+        require(resultTotal >= 0) { "The local library returned an invalid total." }
+        if (offset > 0 && offset >= resultTotal) {
+            offset = maxOf(0, ((resultTotal - 1) / 100) * 100)
+            read(own, expectedRevision, epoch, view)
+            return
+        }
         val projected = withContext(Dispatchers.Default) { musicRows(value, owner.scope) }
         if (!current(epoch) || view != queryGeneration || revision != expectedRevision) return
         rows = projected; total = value.getInt("total"); hasMoreResults = value.optBoolean("hasMore")

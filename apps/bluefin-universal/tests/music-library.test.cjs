@@ -205,3 +205,47 @@ test('partial indexing retains history for source pages that have not arrived ye
  await f.model.loadMore();assert.equal(f.model.incomplete,false);
  assert.equal(f.model.signals.has('future-song'),false);
 });
+
+
+test('pausing before the first page prevents a render-triggered prepare from restarting loading',async t=>{
+ const later=deferred();let requests=0;
+ const f=fixture(t,{personal:async({kind})=>{requests++;return kind==='track'?later.promise:{Items:[],TotalRecordCount:0};}});
+ const pending=f.model.prepare();await until(()=>requests===4);f.model.pauseAutomatic();
+ await f.model.prepare();assert.equal(requests,4);assert.equal(f.model.revision,null);
+ later.resolve({Items:[{Id:'one',Type:'Audio',Name:'Song'}],TotalRecordCount:1});
+ await assert.rejects(pending,error=>error.name==='AbortError');
+ await f.model.prepare();assert.equal(requests,4);
+ await f.model.resumeAutomatic();assert.equal(f.model.summary.total,1);
+});
+test('a hidden document cannot restart first-page loading through prepare',async t=>{
+ const previous=globalThis.document;
+ t.after(()=>{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;});
+ const f=fixture(t);globalThis.document={visibilityState:'hidden'};
+ await f.model.prepare();assert.equal(f.requests.length,0);assert.equal(f.model.revision,null);
+ globalThis.document.visibilityState='visible';await f.model.prepare();assert.equal(f.model.summary.total,1);
+});
+test('skipped provider rows consume the finite source budget and remain visibly incomplete',async t=>{
+ let requests=0;
+ const f=fixture(t,{personal:async({kind,offset})=>{requests++;return kind==='track'?
+  {Items:Array.from({length:100},(_,i)=>({Id:'bad'+(offset+i),Type:'Audio',Name:''})),TotalRecordCount:1000000}:{Items:[],TotalRecordCount:0};}});
+ await f.model.prepare();for(let i=0;i<110&&!f.model.atLimit;i++)await f.model.loadMore();
+ assert.equal(f.model.sourceRows,10000);assert.equal(f.model.skipped,10000);assert.equal(f.model.summary.total,0);
+ assert.equal(f.model.atLimit,true);assert.equal(f.model.incomplete,true);assert.equal(f.model.sourceErrors.length,0);
+ const stopped=requests;await f.model.loadMore();assert.equal(requests,stopped);
+});
+test('tiny provider pages also have a finite page budget',async t=>{
+ let requests=0;
+ const f=fixture(t,{personal:async({kind,offset})=>{requests++;return kind==='track'?
+  {Items:[{Id:'bad'+offset,Type:'Audio',Name:''}],TotalRecordCount:1000000}:{Items:[],TotalRecordCount:0};}});
+ await f.model.prepare();for(let i=0;i<410&&!f.model.atLimit;i++)await f.model.loadMore();
+ assert.equal(f.model.sourcePages,400);assert.equal(requests,400);assert.equal(f.model.atLimit,true);assert.equal(f.model.incomplete,true);
+ const stopped=requests;await f.model.loadMore();assert.equal(requests,stopped);
+});
+test('background batches preserve result pages and clamp only when the selected page disappears',async t=>{
+ const f=fixture(t,{personal:async({kind,offset})=>kind==='track'?
+  {Items:Array.from({length:Math.min(100,201-offset)},(_,i)=>({Id:'song'+(offset+i),Type:'Audio',Name:'Song '+(offset+i)})),TotalRecordCount:201}:{Items:[],TotalRecordCount:0}});
+ await f.model.prepare();await f.model.loadMore();f.model.moreResults();assert.equal(f.model.offset,100);
+ await f.model.loadMore();assert.equal(f.model.offset,100);assert.equal(f.model.items.length,100);assert.equal(f.model.total,201);
+ const retained=new Map(Array.from(f.model.observations).slice(0,30));f.model.observations=retained;f.model.publish();
+ assert.equal(f.model.offset,0);assert.equal(f.model.items.length,30);assert.equal(f.model.total,30);
+});

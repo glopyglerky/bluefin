@@ -2,7 +2,7 @@
 // Only explicitly supported library sources enter this index. No provider data is sent to AI.
 (function(root){
 'use strict';
-const MAX_ITEMS=10000,MAX_BYTES=8*1024*1024,PAGE_SIZE=100;
+const MAX_ITEMS=10000,MAX_BYTES=8*1024*1024,PAGE_SIZE=100,MAX_SOURCE_PAGES=400;
 const KINDS=['track','album','artist','playlist'];
 const APPLE={track:'songs',album:'albums',artist:'artists',playlist:'playlists'};
 const PERSONAL={track:'Audio',album:'MusicAlbum',artist:'MusicArtist',playlist:'Playlist'};
@@ -104,7 +104,7 @@ class Controller{
   this.options=options;this.engine=null;this.contextKey=null;this.contextEpoch=null;this.generation=0;this.busy=false;this.destroyed=false;
   this.observations=new Map();this.resources=new Map();this.cursors=new Map();this.revision=null;this.summary=null;this.items=[];this.total=0;this.hasMore=false;
   this.query='';this.kind='';this.offset=0;this.expanded=null;this.problem='';this.unavailable='';this.sourceErrors=[];this.skipped=0;this.atLimit=false;
-  this.historyEnabled=false;this.signals=new Map();this.recommended=[];this.reasons=new Map();this.notificationPending=false;this.appleMusic=null;this.appleGeneration=null;this.appleConnected=false;this.localLoaded=false;this.localOverflow=false;this.active=false;this.automaticPaused=false;this.loadTimer=null;
+  this.historyEnabled=false;this.signals=new Map();this.recommended=[];this.reasons=new Map();this.notificationPending=false;this.appleMusic=null;this.appleGeneration=null;this.appleConnected=false;this.localLoaded=false;this.localOverflow=false;this.sourceRows=0;this.sourcePages=0;this.active=false;this.automaticPaused=false;this.loadTimer=null;
   this.listener=event=>{if(event.key===this.historyKey){this.loadHistory();this.recommend();this.notify();}};
   root.addEventListener?.('storage',this.listener);
   this.visibilityListener=()=>{if(root.document?.visibilityState==='hidden')this.suspendLoading();else {this.scheduleMore();this.notify();}};
@@ -129,7 +129,7 @@ class Controller{
  pauseAutomatic(){this.automaticPaused=true;this.suspendLoading();this.notify();}
  resumeAutomatic(){this.automaticPaused=false;if(this.busy)return;return this.loadMore().catch(()=>{});}
  reset(){
-  this.cancelScheduled();this.generation++;this.controller?.abort();this.controller=null;this.busy=false;this.clearEngine();this.localLoaded=false;this.localOverflow=false;
+  this.cancelScheduled();this.generation++;this.controller?.abort();this.controller=null;this.busy=false;this.clearEngine();this.localLoaded=false;this.localOverflow=false;this.sourceRows=0;this.sourcePages=0;
   this.observations.clear();this.resources.clear();this.cursors.clear();this.revision=null;this.summary=null;this.items=[];this.total=0;this.hasMore=false;
   this.offset=0;this.expanded=null;this.sourceErrors=[];this.skipped=0;this.atLimit=false;this.recommended=[];this.reasons.clear();this.problem='';
  }
@@ -159,7 +159,7 @@ class Controller{
   return typeof result==='string'?JSON.parse(result):result;
  }
  async prepare(){
-  this.bind();if(!this.context().available||this.busy)return;
+  this.bind();if(!this.context().available||this.busy||this.automaticPaused||root.document?.visibilityState==='hidden')return;
   if(this.revision)return;
   return this.loadMore();
  }
@@ -188,9 +188,12 @@ class Controller{
    const jobs=[];
    if(typeof this.options.personal==='function')for(const kind of KINDS)jobs.push({provider:'personalLibrary',kind});
    if(this.appleConnected)for(const kind of KINDS)jobs.push({provider:'appleMusic',kind});
-   const remaining=Math.max(0,MAX_ITEMS-this.observations.size);
-   const active=jobs.filter(job=>!this.cursors.get(job.provider+':'+job.kind)?.done).slice(0,Math.ceil(remaining/PAGE_SIZE));
-   if(!active.length){this.atLimit=this.localOverflow||remaining===0&&jobs.some(job=>!this.cursors.get(job.provider+':'+job.kind)?.done);this.publish();return;}
+   const remaining=Math.max(0,MAX_ITEMS-this.observations.size),unfinished=()=>jobs.some(job=>!this.cursors.get(job.provider+':'+job.kind)?.done);
+   // Reserve a full bounded page for each request, including malformed or skipped metadata.
+   const capacity=Math.min(Math.ceil(remaining/PAGE_SIZE),Math.floor((MAX_ITEMS-this.sourceRows)/PAGE_SIZE),MAX_SOURCE_PAGES-this.sourcePages);
+   const active=jobs.filter(job=>!this.cursors.get(job.provider+':'+job.kind)?.done).slice(0,Math.max(0,capacity));
+   if(!active.length){this.atLimit=this.localOverflow||unfinished();this.publish();return;}
+   this.sourcePages+=active.length;
    const pages=await Promise.allSettled(active.map(job=>this.fetchPage(job,generation,controller.signal)));
    this.assert(generation);
    for(let i=0;i<pages.length;i++){
@@ -199,14 +202,14 @@ class Controller{
      if(result.reason?.name==='AbortError')throw result.reason;
      this.sourceErrors.push(PROVIDERS[job.provider]+' '+LABELS[job.kind].toLowerCase()+' could not refresh. Try loading more again.');continue;
     }
-    const page=result.value;this.cursors.set(job.provider+':'+job.kind,page.cursor);
+    const page=result.value;this.sourceRows+=page.rows.length+page.skipped;this.cursors.set(job.provider+':'+job.kind,page.cursor);
     for(const {observation,resource}of page.rows){
      const key=sourceKey(observation.source);if(this.observations.size>=MAX_ITEMS&&!this.observations.has(key)){this.atLimit=true;break;}
      this.observations.set(key,observation);this.resources.set(key,resource);
     }
     this.skipped+=page.skipped;
    }
-   this.assert(generation);this.atLimit=this.localOverflow||this.observations.size>=MAX_ITEMS&&jobs.some(job=>!this.cursors.get(job.provider+':'+job.kind)?.done);this.publish();
+   this.assert(generation);this.atLimit=this.localOverflow||unfinished()&&(this.observations.size>=MAX_ITEMS||MAX_ITEMS-this.sourceRows<PAGE_SIZE||this.sourcePages>=MAX_SOURCE_PAGES);this.publish();
   }catch(error){if(this.current(generation)&&error?.name!=='AbortError')this.problem=String(error.message||error);throw error;}
   finally{if(this.current(generation)){this.busy=false;this.controller=null;this.notify();this.scheduleMore();}}
  }
@@ -246,13 +249,14 @@ class Controller{
   let reply;try{reply=this.call('Replace',{context:this.contextKey,observations:Array.from(this.observations.values())});}
   catch(error){this.clearEngine();this.revision=null;this.summary=null;this.items=[];this.total=0;this.hasMore=false;throw error;}
   if(typeof reply?.revision!=='string'||!Number.isSafeInteger(reply.total)||!reply.counts||!Array.isArray(reply.conflicts))throw Error('The local library index returned an invalid revision.');
-  this.revision=reply.revision;this.summary=reply;this.offset=0;this.read();this.recommend();this.notify();
+  this.revision=reply.revision;this.summary=reply;this.read();this.recommend();this.notify();
  }
  read(append=false){
   if(!this.revision)return;
   const body={context:this.contextKey,revision:this.revision,offset:this.offset,limit:PAGE_SIZE};
   const reply=this.query.trim()?this.call('Search',{...body,query:this.query.trim()}):this.call('Page',{...body,...(this.kind?{kind:this.kind}:{})});
-  if(!Array.isArray(reply?.items)||reply.items.length>PAGE_SIZE||!Number.isSafeInteger(reply.total))throw Error('The local library returned invalid results.');
+  if(!Array.isArray(reply?.items)||reply.items.length>PAGE_SIZE||!Number.isSafeInteger(reply.total)||reply.total<0)throw Error('The local library returned invalid results.');
+  if(this.offset>0&&this.offset>=reply.total){this.offset=Math.max(0,Math.floor((reply.total-1)/PAGE_SIZE)*PAGE_SIZE);return this.read(false);}
   this.items=append?this.items.concat(reply.items):reply.items;this.total=reply.total;this.hasMore=reply.hasMore===true;
   this.needsInterpretation=reply.needsInterpretation===true;
  }
@@ -354,7 +358,7 @@ class Controller{
    if(this.total>PAGE_SIZE){const pages=element('nav',undefined,'actions');pages.setAttribute('aria-label','Music result pages');if(this.offset)pages.append(this.button('Previous',()=>this.previousResults()));pages.append(element('span',(this.offset+1)+'–'+(this.offset+this.items.length)+' of '+this.total,'secondary'));if(this.hasMore)pages.append(this.button('Next',()=>this.moreResults()));panel.append(pages);}
    if(this.needsInterpretation)panel.append(element('p','This browser uses direct library search. Try a song, artist, album or genre name.','secondary'));
   }
-  const state=element('p',this.busy?'Loading library sources…':this.atLimit?'This device index reached its limit of 10,000 source items. Browse a source below to see more.':this.incomplete?'Search covers loaded music. More library items may be available.':'All available pages loaded for the connected sources.','secondary');state.setAttribute('role','status');panel.append(state);
+  const state=element('p',this.busy?'Loading library sources…':this.atLimit?'This device reached its source loading limit. Browse a source below to see more.':this.incomplete?'Search covers loaded music. More library items may be available.':'All available pages loaded for the connected sources.','secondary');state.setAttribute('role','status');panel.append(state);
   if(this.skipped)panel.append(element('p',this.skipped+' source items could not be indexed with reliable music metadata. They remain available in their original library.','secondary'));
   for(const error of this.sourceErrors)panel.append(element('p',error,'notice'));
   const actions=element('div',undefined,'actions'),refresh=this.button('Refresh library',()=>this.loadMore(true),'plain');

@@ -174,3 +174,12 @@ test('removed and local source songs remain unavailable without sending invalid 
  await f.model.previewPlaylist({id:'playlist1',title:'List'});
  assert.equal(matched,1);assert.equal(f.model.preview.rows[0].kind,'unavailable');assert.equal(f.model.preview.rows[1].selectedId,'101');
 });
+
+
+test('missing Spotify availability remains unknown for explicit review',()=>{
+ const raw={type:'track',id:'song1',name:'A',artists:[{name:'B'}]};
+ assert.equal(spotifyTrack({item:raw}).playable,undefined);
+ assert.equal(spotifyTrack({item:{...raw,is_playable:true}}).playable,true);
+ assert.equal(spotifyTrack({item:{...raw,is_playable:false}}).playable,false);
+ assert(!Object.hasOwn(JSON.parse(JSON.stringify(spotifyTrack({item:raw}))),'playable'));
+});

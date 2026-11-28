@@ -52,7 +52,7 @@ function spotifyTrack(row,index=0){
  if(!item||item.type!=='track'||item.is_local||!validId(item.id))return {id:'unavailable:'+index,title:'Unavailable song',artists:[],playable:false};
  return {id:item.id,title:clean(item.name)||'Untitled song',artists:(Array.isArray(item.artists)?item.artists:[]).slice(0,12).map(a=>clean(a.name,200)).filter(Boolean),
   isrc:clean(item.external_ids?.isrc,32)||undefined,durationMs:Number.isSafeInteger(item.duration_ms)&&item.duration_ms>0?item.duration_ms:undefined,
-  explicit:typeof item.explicit==='boolean'?item.explicit:undefined,playable:item.is_playable!==false,url:'https://open.spotify.com/track/'+item.id};
+  explicit:typeof item.explicit==='boolean'?item.explicit:undefined,playable:typeof item.is_playable==='boolean'?item.is_playable:undefined,url:'https://open.spotify.com/track/'+item.id};
 }
 function appleTrack(item){
  if(!item||item.type!=='songs'||!validId(item.id)||!item.attributes)return null;

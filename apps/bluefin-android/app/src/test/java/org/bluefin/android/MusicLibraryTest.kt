@@ -216,4 +216,52 @@ class MusicLibraryTest {
             assertEquals(0, replacements); assertNull(library.revision)
         } finally { release.countDown(); library.retire() }
     }
+
+    @Test fun progressiveRevisionsPreserveTheSelectedPageOrClampWhenMergedAway() = runBlocking {
+        for (finalTotal in listOf(201, 50)) {
+            val thirdPage = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            var visible = 0
+            val core = CoreClient(store()) { operation, fields, _ ->
+                when (operation) {
+                    "items" -> {
+                        val start = fields.getInt("startIndex")
+                        if (start == 200) { thirdPage.countDown(); assertTrue(release.await(5, TimeUnit.SECONDS)) }
+                        JSONObject().put("Items", JSONArray((0 until minOf(100, 201 - start)).map { song("song" + (start + it)) }))
+                            .put("TotalRecordCount", 201)
+                    }
+                    "musicLibraryReplace" -> {
+                        val size = fields.getJSONArray("observations").length()
+                        visible = if (size == 201) finalTotal else size
+                        indexReply(visible)
+                    }
+                    "musicLibraryPage" -> {
+                        val start = fields.getInt("offset")
+                        val rows = JSONArray((start until minOf(visible, start + 100)).map { id ->
+                            JSONObject().put("id", "entity:$id").put("kind", "track").put("title", "Song $id")
+                                .put("artists", JSONArray().put("Artist")).put("available", true)
+                                .put("sources", JSONArray().put(JSONObject().put("provider", "personalLibrary")
+                                    .put("account", account.scope).put("id", "Audio:song$id")))
+                        })
+                        JSONObject().put("items", rows).put("total", visible).put("hasMore", start + 100 < visible)
+                    }
+                    else -> pageReply()
+                }
+            }
+            val library = AndroidMusicLibrary(core, account, this)
+            try {
+                library.resume()
+                assertTrue(withContext(Dispatchers.IO) { thirdPage.await(5, TimeUnit.SECONDS) })
+                library.next()
+                withTimeout(2000) { while (library.rows.firstOrNull()?.sources?.firstOrNull() != "Audio:song100") delay(10) }
+                assertEquals(100, library.offset)
+                release.countDown()
+                withTimeout(5000) { while (library.busy) delay(10) }
+                assertEquals(if (finalTotal == 201) 100 else 0, library.offset)
+                assertEquals(finalTotal, library.total)
+                assertEquals(if (finalTotal == 201) "Audio:song100" else "Audio:song0", library.rows.first().sources.first())
+            } finally { release.countDown(); library.retire() }
+        }
+    }
+
 }
