@@ -18,7 +18,7 @@ use serde::Serialize;
 use uuid::Uuid;
 use crate::{auth::RequireAuth, state::AppState};
 
-const TOKEN_SECONDS: u64 = 600;
+const TOKEN_SECONDS: u64 = 24 * 60 * 60;
 const REQUESTS_PER_MINUTE: u8 = 8;
 const MAX_RATE_USERS: usize = 2048;
 const KEY_BYTES: u64 = 16 * 1024;
@@ -132,6 +132,9 @@ async fn token(
     if auth.is_api_key || !auth.is_authenticated || auth.user_id().is_nil() || auth.user.is_none() {
         return reply(StatusCode::FORBIDDEN, serde_json::json!({"code":"user_session_required"}));
     }
+    if !auth.user_policy.as_deref().is_some_and(|policy| policy.enable_media_playback) {
+        return reply(StatusCode::FORBIDDEN, serde_json::json!({"code":"media_playback_not_permitted"}));
+    }
     let Some(config) = &service.config else {
         return reply(StatusCode::SERVICE_UNAVAILABLE, serde_json::json!({"code":"apple_music_web_not_configured"}));
     };
@@ -236,6 +239,20 @@ mod tests {
         let value: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
         assert_eq!(value["developerToken"].as_str().unwrap().split('.').count(), 3);
         assert!(value["expiresAt"].as_u64().is_some());
+    }
+    #[tokio::test]
+    async fn current_user_without_media_playback_permission_cannot_mint_tokens() {
+        let policy = ferrofin_model::users::UserPolicy {
+            enable_media_playback: false,
+            enable_remote_access: true,
+            ..Default::default()
+        };
+        let response = test_router(crate::test_support::authed_fake_state_with_policy(policy), Some(config()))
+            .oneshot(request(Some("https://bluefin.example"))).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"code":"media_playback_not_permitted"}));
     }
     #[tokio::test]
     async fn missing_key_is_an_explicit_configuration_state_without_secrets() {

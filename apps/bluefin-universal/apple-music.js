@@ -6,6 +6,14 @@ const SDK_URL='https://js-cdn.music.apple.com/musickit/v3/musickit.js';
 const MAX_ROWS=500;
 let sdkPromise;
 function quiet(operation){try{return Promise.resolve(operation()).catch(()=>{});}catch(_){return Promise.resolve();}}
+async function clearPlayer(music,disconnect=false){
+ if(!music)return;
+ let failed=false;
+ for(const action of ['stop','clearQueue',...(disconnect?['unauthorize']:[])]){
+  try{await music[action]();}catch(_){failed=true;}
+ }
+ if(failed)throw new Error('Apple Music cleanup could not be confirmed.');
+}
 function canceled(){return Object.assign(new Error('The Apple Music account or player changed.'),{name:'AbortError'});}
 function catalogReference(raw){
  try{
@@ -74,7 +82,7 @@ function artwork(resource){
 class Controller {
  constructor(adapter){
   this.adapter=adapter;this.generation=0;this.playbackGeneration=0;this.searchGeneration=0;
-  this.boundKey=undefined;this.music=null;this.sdk=null;this.work=Promise.resolve();
+  this.boundKey=undefined;this.music=null;this.sdk=null;this.work=Promise.resolve();this.retirement=Promise.resolve();
   this.ready=false;this.connected=false;this.busy=false;this.loading=false;this.hasPlayback=false;
   this.query='';this.source='catalog';this.rows=[];this.next=null;this.problem='';this.requested=null;
   this.listeners=[];this.expiry=0;this.timer=null;this.notificationPending=false;
@@ -99,10 +107,10 @@ class Controller {
   return result;
  }
  async execute(operation,message){
-  const generation=this.generation;
+  const generation=this.generation,retirement=this.retirement;
   if(this.busy)throw new Error('Wait for Apple Music to finish changing.');
   this.busy=true;this.problem='';this.notify();
-  try{return await this.schedule(async()=>{this.assert(generation);return operation(generation);});}
+  try{return await this.schedule(async()=>{await retirement;this.assert(generation);return operation(generation);});}
   catch(error){
    if(this.current(generation)&&error?.name!=='AbortError'){this.problem=message;this.notify();}
    throw error;
@@ -113,17 +121,25 @@ class Controller {
   this.assert(generation);
   if(typeof config?.developerToken!=='string'||config.developerToken.length>4096||
      !Number.isSafeInteger(config.expiresAt)||config.expiresAt<=Date.now()/1000+30||
-     config.expiresAt>Date.now()/1000+660)throw new Error('Invalid Apple Music configuration.');
+     config.expiresAt>Date.now()/1000+86460)throw new Error('Invalid Apple Music configuration.');
   const sdk=await (this.adapter.loadSDK||loadSDK)();
   this.assert(generation);
+  const previous=this.music;
+  this.removeListeners();
   const instance=await sdk.configure({developerToken:config.developerToken,app:{name:'Bluefin',build:'1.0'}});
   const music=instance||sdk.getInstance();
-  if(!this.current(generation)){if(music){await music.stop();await music.unauthorize();}throw canceled();}
-  if(!music||typeof music.authorize!=='function'||typeof music.setQueue!=='function')throw new Error('MusicKit is unavailable.');
-  if(this.music&&this.music!==music){await this.music.stop();this.hasPlayback=false;}
-  this.removeListeners();this.sdk=sdk;this.music=music;
+  // configure() has retired its previous instance. Publish the new cleanup
+  // target even if this account left while configuration was in flight.
+  this.music=music;
+  if(!this.current(generation)){await clearPlayer(music,true);throw canceled();}
+  if(!music||typeof music.authorize!=='function'||typeof music.setQueue!=='function'||typeof music.clearQueue!=='function')throw new Error('MusicKit is unavailable.');
+  if(previous!==music)this.hasPlayback=false;
+  this.sdk=sdk;
   // Never silently adopt an SDK token left behind by a different Bluefin account.
-  if(initial)await music.unauthorize();
+  if(initial){
+   this.connected=false;this.rows=[];this.next=null;this.searchGeneration++;
+   await music.unauthorize();
+  }
   else if(this.connected&&!music.isAuthorized){this.connected=false;this.rows=[];this.next=null;this.hasPlayback=false;}
   this.assert(generation);
   this.installListeners();
@@ -135,14 +151,30 @@ class Controller {
   this.bind();
   if(!this.context().available){this.problem=this.context().reason||'Sign in to Bluefin to connect Apple Music.';this.notify();return;}
   if(this.ready&&this.expiry>Date.now()/1000+60)return;
+  if(this.hasPlayback){this.problem='This Apple Music session needs renewal. Pause or stop playback, then choose Renew Apple Music.';this.notify();return;}
   return this.execute(generation=>this.configure(generation,true),
    'Apple Music web playback is not set up on this server, or Apple could not be reached. Ask the server owner to configure MusicKit, then try again.');
  }
+ async reconnect(){
+  const generation=this.generation;
+  await this.stop();this.assert(generation);
+  return this.prepare();
+ }
  async refreshToken(){
+  const generation=this.generation;
+  clearTimeout(this.timer);this.timer=null;
   if(!this.ready||!this.context().available)return;
+  if(this.hasPlayback){
+   if(this.expiry<=Date.now()/1000){
+    this.ready=false;
+    this.problem='This Apple Music session expired. Pause and Stop still work. Choose Renew Apple Music to continue.';
+    this.notify();
+   }else this.timer=setTimeout(()=>this.refreshToken().catch(()=>{}),Math.max(1000,(this.expiry-Date.now()/1000)*1000));
+   return;
+  }
   if(this.busy){this.timer=setTimeout(()=>this.refreshToken().catch(()=>{}),10000);return;}
   try{await this.execute(generation=>this.configure(generation,false),'Apple Music access could not be refreshed. Reopen Apple Music and try again.');}
-  catch(error){if(error?.name!=='AbortError'){this.ready=false;this.stop().catch(()=>{});}}
+  catch(error){if(this.current(generation)&&error?.name!=='AbortError'){this.ready=false;this.stop().catch(()=>{});}}
  }
  async connect(){
   if(!this.ready||!this.context().available)throw new Error('Prepare Apple Music first.');
@@ -155,24 +187,27 @@ class Controller {
   },'Apple Music was not connected. Complete Apple’s sign-in and permission prompt, then try again.');
  }
  installListeners(){
-  const music=this.music;
+  const music=this.music,generation=this.generation;
+  const current=()=>this.music===music&&this.current(generation);
   const listen=(name,handler)=>{music.addEventListener(name,handler);this.listeners.push([music,name,handler]);};
   for(const name of ['playbackStateDidChange','nowPlayingItemDidChange','queueItemsDidChange'])listen(name,()=>{
-   if(this.music===music&&this.connected)this.notify();
+   if(current()&&this.connected)this.notify();
   });
-  for(const name of ['playbackTimeDidChange','playbackDurationDidChange'])listen(name,()=>this.updateTime());
+  for(const name of ['playbackTimeDidChange','playbackDurationDidChange'])listen(name,()=>{if(current())this.updateTime();});
   listen('authorizationStatusDidChange',()=>{
-   if(this.music!==music||music.isAuthorized||!this.connected)return;
+   if(!current()||music.isAuthorized||!this.connected)return;
    this.connected=false;this.rows=[];this.next=null;this.searchGeneration++;
    this.stop().catch(()=>{});this.problem='Apple Music permission changed. Connect again to continue.';this.notify();
   });
-  listen('storefrontCountryCodeDidChange',()=>{this.rows=[];this.next=null;this.searchGeneration++;this.notify();});
+  listen('storefrontCountryCodeDidChange',()=>{if(!current())return;this.rows=[];this.next=null;this.searchGeneration++;this.notify();});
   listen('drmUnsupported',()=>{
-   this.stop().catch(()=>{});
+   if(!current())return;
+   if(this.hasPlayback)this.stop().catch(()=>{});
    this.problem='This browser cannot play protected Apple Music content. Open Apple Music or use the native Bluefin app.';this.notify();
   });
   listen('mediaPlaybackError',()=>{
-   this.stop().catch(()=>{});
+   if(!current())return;
+   if(this.hasPlayback)this.stop().catch(()=>{});
    this.problem='Apple Music could not play this selection. Check your subscription, region and browser support, then choose Play again.';this.notify();
   });
  }
@@ -250,7 +285,12 @@ class Controller {
   },'Apple Music could not play this selection. Check your subscription and browser support, then press Play to retry.');
  }
  async control(action,value){
-  if(!this.connected||!this.music?.isAuthorized||!this.hasPlayback||!this.ready)return;
+  if(!this.music||!this.hasPlayback)return;
+  if(action==='pause'){
+   const generation=this.generation,music=this.music;
+   return this.schedule(async()=>{this.assert(generation);await music.pause();this.assert(generation);});
+  }
+  if(!this.connected||!this.music.isAuthorized||!this.ready)return;
   const playback=this.playbackGeneration;
   return this.execute(async generation=>{
    if(playback!==this.playbackGeneration)throw canceled();
@@ -270,19 +310,23 @@ class Controller {
  stop(){
   this.playbackGeneration++;this.hasPlayback=false;this.notify();
   const music=this.music;
-  if(music)quiet(()=>music.stop());
-  return this.schedule(async()=>{if(music){await music.stop();await music.setQueue({items:[]});}});
+  const immediate=music?quiet(()=>music.stop()):Promise.resolve();
+  // The immediate promise is also owned: it cannot outlive this retirement.
+  this.retirement=this.schedule(async()=>{await immediate;await clearPlayer(this.music||music);});
+  this.retirement.catch(()=>{});
+  return this.retirement;
  }
  retire(){
   this.generation++;this.playbackGeneration++;this.searchGeneration++;
   clearTimeout(this.timer);this.timer=null;this.ready=false;this.connected=false;this.busy=false;this.loading=false;
   this.rows=[];this.next=null;this.query='';this.source='catalog';this.hasPlayback=false;this.requested=null;this.problem='';
   const music=this.music;this.removeListeners();
-  if(music){quiet(()=>music.stop());quiet(()=>music.unauthorize());}
-  // Late authorization or play results are cleared before another account can prepare.
-  return this.schedule(async()=>{
-   if(music){await music.stop();await music.setQueue({items:[]});await music.unauthorize();}
-  });
+  const immediate=music?Promise.all([quiet(()=>music.stop()),quiet(()=>music.unauthorize())]):Promise.resolve();
+  // Finish every old command, then clear any late playback or authorization.
+  // A failed stop/queue clear still attempts unauthorize and rejects the barrier.
+  this.retirement=this.schedule(async()=>{await immediate;await clearPlayer(this.music||music,true);});
+  this.retirement.catch(()=>{});
+  return this.retirement;
  }
  async disconnect(){
   const cleanup=this.retire(),generation=this.generation;this.notify();
@@ -290,9 +334,12 @@ class Controller {
   catch(_){if(generation!==this.generation)return;this.problem='Apple Music stopped locally, but disconnect could not be confirmed. Reload before connecting again.';this.notify();}
  }
  destroy(){this.boundKey=undefined;return this.retire();}
- invoke(operation){Promise.resolve().then(operation).catch(error=>{
-  if(error?.name!=='AbortError'&&!this.problem){this.problem='Apple Music could not complete that action. Try again.';this.notify();}
- });}
+ invoke(operation){
+  const generation=this.generation;
+  Promise.resolve().then(()=>{this.assert(generation);return operation();}).catch(error=>{
+   if(this.current(generation)&&error?.name!=='AbortError'&&!this.problem){this.problem='Apple Music could not complete that action. Try again.';this.notify();}
+  });
+ }
  button(text,operation,className=''){
   const button=element('button',text,className);button.type='button';button.onclick=()=>this.invoke(operation);return button;
  }
@@ -302,7 +349,7 @@ class Controller {
   const context=this.context();
   if(!context.available){panel.append(element('p',context.reason||'Sign in to Bluefin to connect Apple Music.'));return panel;}
   const controls=element('div',undefined,'actions');
-  if(!this.ready)controls.append(this.button(this.busy?'Preparing Apple Music…':'Prepare Apple Music',()=>this.prepare()));
+  if(!this.ready||this.expiry<=Date.now()/1000+60)controls.append(this.button(this.busy?'Preparing Apple Music…':this.expiry?'Renew Apple Music':'Prepare Apple Music',()=>this.reconnect()));
   else if(!this.connected)controls.append(this.button(this.busy?'Connecting…':'Connect Apple Music',()=>this.connect(),'primary'));
   else{controls.append(element('span','Connected to Apple Music','secondary'),this.button('Disconnect',()=>this.disconnect(),'plain'));}
   if(this.busy)for(const button of controls.querySelectorAll('button'))button.disabled=true;
@@ -351,7 +398,7 @@ class Controller {
   player.append(element('h3',item?.attributes?.name||'Apple Music'),element('p',item?.attributes?.artistName||'','secondary'));
   const controls=element('div',undefined,'actions');
   for(const [label,action]of [['Previous','previous'],[this.music?.isPlaying?'Pause':'Play',this.music?.isPlaying?'pause':'play'],['Next','next']]){
-   const button=this.button(label,()=>this.control(action));button.disabled=this.busy;controls.append(button);
+   const button=this.button(label,()=>this.control(action));button.disabled=this.busy||(!this.ready&&action!=='pause');controls.append(button);
   }
   controls.append(this.button('Stop',()=>this.stop(),'plain'));player.append(controls);
   const seek=element('input');seek.id='apple-music-seek';seek.type='range';seek.min='0';seek.max=String(Math.max(1,this.music?.currentPlaybackDuration||1));seek.step='1';seek.value=String(this.music?.currentPlaybackTime||0);seek.setAttribute('aria-label','Apple Music playback position');
@@ -363,7 +410,7 @@ class Controller {
   const mini=element('aside',undefined,'apple-music-mini');mini.setAttribute('aria-label','Apple Music Now Playing');
   mini.append(this.button(this.music?.nowPlayingItem?.attributes?.name||'Apple Music',()=>this.adapter.open(),'plain grow'),
    element('span','Apple Music','secondary'));
-  const pause=this.button(this.music?.isPlaying?'Pause':'Play',()=>this.control(this.music?.isPlaying?'pause':'play'));pause.disabled=this.busy;
+  const pause=this.button(this.music?.isPlaying?'Pause':'Play',()=>this.control(this.music?.isPlaying?'pause':'play'));pause.disabled=this.busy||(!this.ready&&!this.music?.isPlaying);
   mini.append(pause,this.button('Stop',()=>this.stop(),'plain'));return mini;
  }
  updateTime(){

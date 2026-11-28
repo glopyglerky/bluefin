@@ -71,11 +71,11 @@ Configure the service process with:
 
 The private key stays outside the repository, app bundle, web root and logs. Mount it through the existing service-secret mechanism and restart the service after key/configuration rotation. No key has been created, read or deployed by this change.
 
-POST /Bluefin/AppleMusic/Token requires the current authenticated user session and an exact configured browser Origin. API keys and anonymous requests cannot mint tokens. Sec-Fetch-Site, when present, must be same-origin. The response contains a developer JWT with ES256, a 10-minute lifetime and a single exact origin claim, with Cache-Control: private, no-store. Issuance is limited to eight requests per user per minute, with a bounded 2,048-user rate table. The endpoint returns an explicit unavailable configuration state when setup is missing or invalid; it never returns key paths or cryptographic error details.
+POST /Bluefin/AppleMusic/Token requires the current authenticated user session, current media-playback permission and an exact configured browser Origin. API keys and anonymous requests cannot mint tokens. Sec-Fetch-Site, when present, must be same-origin. The response contains a developer JWT with ES256, a 24-hour lifetime and a single exact origin claim, with Cache-Control: private, no-store. Issuance is limited to eight requests per user per minute, with a bounded 2,048-user rate table. The endpoint returns an explicit unavailable configuration state when setup is missing or invalid; it never returns key paths or cryptographic error details.
 
 The signer uses ring 0.17.14, already present in the workspace lockfile, and the existing Base64 crate. No external signing process or additional crypto package is introduced. This is a developer token broker, not an Apple account token store or media relay.
 
-The client renews the short developer token through the same authenticated endpoint. Account changes, disconnect and page exit cancel private work and immediately stop provider output; any late authorization/play completion is drained and cleared before another account/player is admitted. The browser bluefin-external-playback event accepts waitUntil(promise) so Bluefin, MusicKit and visible YouTube await asynchronous retirement.
+The client renews the bounded developer token through the same authenticated endpoint only when its Apple Music queue is stopped. MusicKit.configure creates a new instance, so it is never used to refresh an active queue. A session that expires during playback keeps Pause and Stop available and asks for an explicit renewal before further playback actions. The token is app-level developer authorization; MusicKit separately owns the user authorization and subscription decision. Account changes, disconnect and page exit cancel private work and immediately stop provider output; any late authorization/play completion is drained and cleared before another account/player is admitted. The browser bluefin-external-playback event accepts waitUntil(promise) so Bluefin, MusicKit and visible YouTube await asynchronous retirement.
 
 ### Browser qualification
 
@@ -90,3 +90,5 @@ Additional official references:
 - [Apple Music developer tokens and origin claims](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens)
 - [User-token management](https://developer.apple.com/documentation/applemusicapi/user-authentication-for-musickit)
 - [MusicKit v3 reference](https://js-cdn.music.apple.com/musickit/v3/docs/index.html)
+
+The browser retirement barrier waits for immediate stop/unauthorize calls and any in-flight provider command, then uses the official clearQueue API. Queue clearing and account unauthorization are each attempted even if another cleanup step fails; a cleanup failure prevents admission of the next player.
