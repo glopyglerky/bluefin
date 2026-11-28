@@ -32,7 +32,7 @@ internal fun musicKindLabel(kind: String) = when (kind) {
 }
 
 @Composable
-internal fun PublicMusicResults(core: CoreClient, query: String) {
+internal fun PublicMusicResults(core: CoreClient, query: String, openCopy: (LibraryItem) -> Unit) {
     val kinds = listOf("artist", "releaseGroup", "recording")
     var kind by remember(query) { mutableStateOf("all") }
     var offset by remember(query) { mutableLongStateOf(0) }
@@ -99,11 +99,13 @@ internal fun PublicMusicResults(core: CoreClient, query: String) {
     val failures = pages.orEmpty().flatMap { it.second.sources }.filter { !it.knownResult }
     if (!results.isNullOrEmpty() && failures.isNotEmpty())
         Text("Some music sources could not be checked.", style = MaterialTheme.typography.bodySmall)
-    selected?.let { PublicMusicDetails(core, it) { selected = null } }
+    selected?.let { PublicMusicDetails(core, it, openCopy) { selected = null } }
 }
 
 @Composable
-private fun PublicMusicDetails(core: CoreClient, initial: CatalogMusicItem, dismiss: () -> Unit) {
+private fun PublicMusicDetails(
+    core: CoreClient, initial: CatalogMusicItem, openCopy: (LibraryItem) -> Unit, dismiss: () -> Unit
+) {
     var stack by remember(initial.identity.key) { mutableStateOf(listOf(initial)) }
     val current = stack.last()
     var detail by remember(current.identity.key) { mutableStateOf<CatalogMusicDetail?>(null) }
@@ -152,6 +154,10 @@ private fun PublicMusicDetails(core: CoreClient, initial: CatalogMusicItem, dism
                     if (failed || detail?.item == null && detail != null) {
                         Text("Some details could not be loaded.")
                         TextButton(onClick = { failed = false; detail = null; retry++ }) { Text("Retry details") }
+                    }
+                    CatalogLibrarySection(core, current.identity) { copy ->
+                        dismiss()
+                        openCopy(copy)
                     }
                     CatalogOffersSection(core, current.identity)
                     val related = detail?.related.orEmpty()
