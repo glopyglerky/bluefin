@@ -215,6 +215,13 @@ mod tests {
             .layer(middleware::from_fn_with_state(state.clone(), crate::auth::auth_context_layer))
             .with_state(state)
     }
+    fn playback_allowed_state() -> AppState {
+        crate::test_support::authed_fake_state_with_policy(ferrofin_model::users::UserPolicy {
+            enable_media_playback: true,
+            enable_remote_access: true,
+            ..Default::default()
+        })
+    }
     fn request(origin: Option<&str>) -> Request<Body> {
         let mut request = Request::builder().method("POST").uri("/Bluefin/AppleMusic/Token");
         if let Some(origin) = origin { request = request.header(header::ORIGIN, origin); }
@@ -229,7 +236,7 @@ mod tests {
     }
     #[tokio::test]
     async fn current_user_needs_exact_origin_and_gets_noncacheable_short_token() {
-        let router = test_router(crate::test_support::authed_fake_state(), Some(config()));
+        let router = test_router(playback_allowed_state(), Some(config()));
         for origin in [None, Some("null"), Some("https://other.example")] {
             assert_eq!(router.clone().oneshot(request(origin)).await.unwrap().status(), StatusCode::FORBIDDEN);
         }
@@ -256,7 +263,7 @@ mod tests {
     }
     #[tokio::test]
     async fn missing_key_is_an_explicit_configuration_state_without_secrets() {
-        let response = test_router(crate::test_support::authed_fake_state(), None)
+        let response = test_router(playback_allowed_state(), None)
             .oneshot(request(Some("https://bluefin.example"))).await.unwrap();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
