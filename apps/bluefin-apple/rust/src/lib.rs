@@ -972,7 +972,9 @@ impl Drop for Lease {
 fn envelope(input: &[u8]) -> Value {
     let r = (|| {
         if input.len() > MUSIC_INPUT_MAX { return Err(err("Input too large")); }
-        let v: Value = serde_json::from_slice(input).map_err(|_| err("Invalid input JSON"))?;
+        let v: Value = serde_json::from_slice(input).map_err(|_| {
+            err(if input.len() > INPUT_MAX { "Input too large" } else { "Invalid input JSON" })
+        })?;
         if input.len() > INPUT_MAX
             && !matches!(v["operation"].as_str(), Some("musicServicesMatch" | "musicServicesAdditions" | "musicServicesImport"))
         {
