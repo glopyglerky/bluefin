@@ -2368,7 +2368,9 @@ test('public title details find an authorized library movie outside the loaded s
     assert(options.headers.Authorization||options.headers['X-Emby-Authorization']);
     return jsonReply({Items:[copy,{...copy,Id:'77777777777747778777777777777777',ProviderIds:{Tmdb:'597',Imdb:'tt9999999'}}],TotalRecordCount:2});
    }
-   if(url.searchParams.has('SearchTerm'))return jsonReply({Items:[],TotalRecordCount:120});
+   if(url.searchParams.has('SearchTerm'))return jsonReply({Items:Array.from({length:60},(_,index)=>({
+    Id:'11111111-1111-4111-8111-'+(index+1).toString(16).padStart(12,'0'),Name:movie.title,Type:'Movie',
+    ProviderIds:{Tmdb:String(1000+index)}})),TotalRecordCount:120});
   }
  }});
  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
