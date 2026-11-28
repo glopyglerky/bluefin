@@ -34,7 +34,7 @@ impl Drop for Fixture {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn binary_youtube_entry_authenticates_and_returns_external_fallback_without_a_key() {
     let root = tempfile::tempdir().unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -51,6 +51,8 @@ async fn binary_youtube_entry_authenticates_and_returns_external_fallback_withou
     command
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        // Keep both runtimes within this small subprocess test's thread budget.
+        .env("TOKIO_WORKER_THREADS", "2")
         .env("FERROFIN_ADMIN_USER", "youtube-fixture")
         .env(
             "FERROFIN_ADMIN_PASSWORD",
