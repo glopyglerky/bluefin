@@ -15,6 +15,7 @@ mod discovery;
 mod home_assistant;
 mod home;
 mod music_assistant;
+mod music_services;
 mod iroh_transport;
 mod mesh_onboarding;
 mod mesh_browser;
@@ -44,6 +45,7 @@ mod youtube;
 /// These types carry no transport, credentials, or media authorization.
 pub use bluefin_sync_play as sync_play;
 const INPUT_MAX: usize = 65536;
+const MUSIC_INPUT_MAX: usize = bluefin_contract::music_services::MAX_REQUEST_BYTES;
 const RESPONSE_MAX: usize = 8 * 1024 * 1024;
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static HTTP_CLIENT: OnceLock<Result<Client>> = OnceLock::new();
@@ -548,6 +550,9 @@ fn plan_playback(api: &Api<'_>, info: &Value) -> Result<Value> {
 /// JSON interface, also useful for non-FFI hosts. Synchronous and bounded.
 pub fn call(v: &Value) -> Result<Value> {
     let op = text(v, "operation")?;
+    if matches!(op, "musicServicesMatch" | "musicServicesAdditions" | "musicServicesImport") {
+        return music_services::call(v, op);
+    }
     if op == "syncPlay" { return room_requests::call(v); }
     if op == "syncPlayProjection" { return room_projection::call(v); }
     if op == "publicTvSearch" {
@@ -662,6 +667,9 @@ pub fn call(v: &Value) -> Result<Value> {
         return Err(err("A replaced server session must use its original server credential."));
     }
     let api = Api::new(v)?;
+    if op == "musicServicesConfiguration" {
+        return api.get(&["Bluefin", "MusicServices", "Configuration"], vec![]);
+    }
     if op == "youtubePrepare" { return youtube::prepare(&api); }
     if op == "meshAccountInvite" {
         return api.post(&["Bluefin","Accounts","Mesh","Invite"], json!({"intent":"login","lifetimeSeconds":600}));
@@ -963,7 +971,13 @@ impl Drop for Lease {
 #[allow(deprecated)] // fetch_update supports Apple stable and NAS toolchains.
 fn envelope(input: &[u8]) -> Value {
     let r = (|| {
+        if input.len() > MUSIC_INPUT_MAX { return Err(err("Input too large")); }
         let v: Value = serde_json::from_slice(input).map_err(|_| err("Invalid input JSON"))?;
+        if input.len() > INPUT_MAX
+            && !matches!(v["operation"].as_str(), Some("musicServicesMatch" | "musicServicesAdditions" | "musicServicesImport"))
+        {
+            return Err(err("Input too large"));
+        }
         // Local cancellation is bounded by the two existing proxy slots and never
         // waits for ordinary network-call admission.
         if matches!(
@@ -1037,7 +1051,8 @@ pub unsafe extern "C" fn bluefin_decode_qr_image(input: *const u8, len: usize) -
     CString::new(result.to_string()).unwrap_or_default().into_raw()
 }
 /// # Safety
-/// `input` must be readable through its NUL terminator, at most INPUT_MAX+1 bytes.
+/// `input` must be readable through its NUL terminator, at most MUSIC_INPUT_MAX+1 bytes.
+/// Existing network operations retain their separate 64 KiB envelope limit.
 #[no_mangle]
 pub unsafe extern "C" fn bluefin_call(input: *const c_char) -> *mut c_char {
     let result = std::panic::catch_unwind(|| {
@@ -1045,13 +1060,13 @@ pub unsafe extern "C" fn bluefin_call(input: *const c_char) -> *mut c_char {
             return json!({"ok":false,"error":"Null input"});
         }
         let mut n = 0;
-        while n <= INPUT_MAX {
+        while n <= MUSIC_INPUT_MAX {
             if unsafe { *input.add(n) } == 0 {
                 break;
             }
             n += 1;
         }
-        if n > INPUT_MAX {
+        if n > MUSIC_INPUT_MAX {
             return json!({"ok":false,"error":"Input too large"});
         }
         envelope(unsafe { std::slice::from_raw_parts(input.cast::<u8>(), n) })

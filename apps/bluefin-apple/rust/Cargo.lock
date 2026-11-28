@@ -336,6 +336,7 @@ version = "1.0.0"
 dependencies = [
  "bluefin-catalog",
  "serde",
+ "serde_json",
  "uuid",
 ]
 
