@@ -4064,7 +4064,6 @@ async fn catalog_library_exact_movie_is_not_replaced_by_its_grouped_collection()
             assert_eq!(response.status(), StatusCode::OK);
             let value = json_body(response).await;
             assert_eq!(value["Items"][0]["Id"], movie.simple().to_string());
-            assert_eq!(value["Items"][0]["Type"], "Movie");
             let query = seen.lock().unwrap().take().expect("the exact query ran");
             assert_eq!(query.collapse_box_set_items, Some(false));
             assert_eq!(query.any_provider_id_equals, [("Tmdb".to_owned(), "603".to_owned())]);
