@@ -1508,17 +1508,19 @@ async function loadPublicDetail(route,signal,current){
   const url=new URL('/Bluefin/Catalog/Details/'+kind+'/'+value,document.baseURI);
   const availability=catalogOfferIdentity(item)
    ?loadRegionalOffers(route,route.offerCountry??(item.kind?defaultCountry():''),signal):null;
-  try{
-   const response=await publicCatalogJson(url,signal);current();
-   const details=specialistRecord(response);
-   if(!details||details.id!==item.id)throw Error('Invalid catalog identity');
-   for(const [key,value] of Object.entries(details))if(value!==null&&value!=='')item[key]=value;
-   route.credits=(Array.isArray(response.credits)?response.credits:[]).slice(0,36).flatMap(credit=>{
-    const related=specialistRecord({id:credit.id,title:credit.name});
-    return related?[{...related,role:catalogText(credit.role,120)}]:[];
-   });
-  }catch{current();route.detailUnavailable=true;}
-  await availability;
+  const details=(async()=>{
+   try{
+    const response=await publicCatalogJson(url,signal);current();
+    const details=specialistRecord(response);
+    if(!details||details.id!==item.id)throw Error('Invalid catalog identity');
+    for(const [key,value] of Object.entries(details))if(value!==null&&value!=='')item[key]=value;
+    route.credits=(Array.isArray(response.credits)?response.credits:[]).slice(0,36).flatMap(credit=>{
+     const related=specialistRecord({id:credit.id,title:credit.name});
+     return related?[{...related,role:catalogText(credit.role,120)}]:[];
+    });
+   }catch{current();route.detailUnavailable=true;}
+  })();
+  await Promise.all([details,availability,loadPublicLibrary(route,signal,current)]);current();
   return;
  }
  const jobs=[];
@@ -1584,7 +1586,8 @@ async function loadPublicDetail(route,signal,current){
  const results=await Promise.allSettled(jobs);current();
  if(results.length&&results.every(result=>result.status==='rejected'))route.detailUnavailable=true;
  if(!item.offerRef&&item.kind&&filmId.test(item.imdbId||''))item.offerRef={kind:item.kind,source:'imdb',id:item.imdbId};
- if(catalogOfferIdentity(item))await loadRegionalOffers(route,route.offerCountry??defaultCountry(),signal);
+ await Promise.all([catalogOfferIdentity(item)?loadRegionalOffers(route,route.offerCountry??defaultCountry(),signal):null,
+  loadPublicLibrary(route,signal,current)]);current();
 }
 function defaultCountry(){
  try{
@@ -2084,15 +2087,78 @@ async function openPublicTitle(item){
  const loading=loadRoute();render();await loading;render();
 }
 async function backFromPublicTitle(){state.route=state.back.pop()||{kind:'search'};await loadRoute();render();}
+function catalogLibraryIdentity(item){
+ const ref=item.catalogRef||item.offerRef,kind=ref?.kind||item.kind;
+ const type={movie:'Movie',series:'Series',artist:'MusicArtist',album:'MusicAlbum',releaseGroup:'MusicAlbum',release:'MusicAlbum',recording:'Audio'}[kind];
+ if(!type)return null;
+ const ids=[];
+ const add=(key,raw)=>{
+  const value=normalizeLibraryProviderId(key,raw);
+  if(value&&!ids.some(([name,id])=>name===key&&id===value))ids.push([key,value]);
+ };
+ if(type==='Movie'||type==='Series'){
+  if(item.catalogRef&&item.catalogRef.kind===kind)add('Tmdb',item.catalogRef.value);
+  if(item.offerRef?.kind===kind){
+   if(item.offerRef.source==='tmdb')add('Tmdb',String(item.offerRef.id).replace(kind==='movie'?/^movie\//:/^tv\//,''));
+   if(item.offerRef.source==='imdb')add('Imdb',item.offerRef.id);
+  }
+  for(const value of [...(item.sources?.imdbIds||[]),...(item.imdbId?[item.imdbId]:[])])add('Imdb',value);
+ }else{
+  const provider={artist:'MusicBrainzArtist',album:'MusicBrainzReleaseGroup',releaseGroup:'MusicBrainzReleaseGroup',release:'MusicBrainzAlbum',recording:'MusicBrainzRecording'}[kind];
+  if(item.catalogRef)add(provider,item.catalogRef.value);
+  else if(ref?.source==='musicbrainz')add(provider,ref.id);
+ }
+ return ids.length?{type,ids:ids.slice(0,8)}:null;
+}
+function normalizeLibraryProviderId(key,raw){
+ if(typeof raw!=='string'||raw!==raw.trim())return null;
+ const value=raw.toLowerCase();
+ if(key.toLowerCase()==='tmdb')return /^[1-9][0-9]{0,14}$/.test(value)?value:null;
+ if(key.toLowerCase()==='imdb')return filmId.test(value)?value:null;
+ return uuidText.test(value)&&uuid(value)?value:null;
+}
+function catalogLibraryMatch(item,media){
+ const identity=catalogLibraryIdentity(item);
+ if(!identity||media.Type!==identity.type||!uuid(media.Id))return false;
+ let matched=false;
+ for(const [key,raw] of Object.entries(media.ProviderIds||{})){
+  const expected=identity.ids.filter(([name])=>name.toLowerCase()===key.toLowerCase());
+  if(!expected.length)continue;
+  const value=normalizeLibraryProviderId(key,raw);
+  if(!value||!expected.some(([,id])=>id===value))return false;
+  matched=true;
+ }
+ return matched;
+}
+async function loadPublicLibrary(route,signal,current,start=0){
+ const session=state.session,identity=catalogLibraryIdentity(route.item);
+ if(!session||!identity)return;
+ current();route.libraryLoading=true;route.libraryUnavailable=false;
+ const query=[['Recursive',true],['IncludeItemTypes',identity.type],
+  ['AnyProviderIdEquals',identity.ids.map(([key,value])=>key+'.'+value).join(',')],
+  ['Fields','Overview,PrimaryImageAspectRatio,ProviderIds'],['StartIndex',start],['Limit',60]];
+ try{
+  const result=await api('Users/'+session.user+'/Items','GET',undefined,query,signal);current();
+  const received=items(result),copies=new Map();
+  for(const media of [...(route.owned||[]),...received])if(catalogLibraryMatch(route.item,media))copies.set(id(media.Id),media);
+  route.owned=[...copies.values()];
+  const next=start+received.length,total=Number.isSafeInteger(result?.TotalRecordCount)?result.TotalRecordCount:null;
+  route.libraryNext=received.length&&(total===null?received.length===60:next<total)?next:null;
+  route.libraryMore=()=>loadPublicLibrary(route,signal,current,route.libraryNext||0);
+ }catch(error){
+  current();route.libraryUnavailable=true;
+ }finally{
+  if(state.route===route&&state.session===session&&!signal.aborted){route.libraryLoading=false;render();}
+ }
+}
 function publicTitleActions(item,library=[],catalogLinks=true,showStatus=false){
  const actions=node('div',undefined,'provider-actions'),status=item.sources;
- const ids=[...(status?.imdbIds||[]),...(item.imdbId?[item.imdbId]:[])];
- const owned=library.filter(value=>value.Type==='Movie'&&item.kind==='movie'&&
-  ids.includes(value.ProviderIds?.Imdb||value.ProviderIds?.IMDb));
+ const owned=library.filter(value=>catalogLibraryMatch(item,value));
  for(const media of owned){
-  const caption=resumeTicks(media)>0?'Resume in Bluefin':'Play in Bluefin';
-  const start=action(caption,()=>play(media),'primary','play');
-  start.dataset.focusKey='film-play|'+id(media.Id);
+  const playable=media.Type==='Movie'||media.Type==='Audio',epoch=state.epoch,session=state.session;
+  const caption=playable?(resumeTicks(media)>0?'Resume in Bluefin':'Play in Bluefin'):'Open in Bluefin';
+  const start=action(caption,()=>{assertLive(epoch,session);return playable?play(media):openItem(media,false);},'primary',playable?'play':'library');
+  start.dataset.focusKey=(media.Type==='Movie'?'film-play|':'library-open|')+id(media.Id);
   actions.append(start);
  }
  const links=catalogLinks?mergeProviderLinks(status?.links||[],item.firstLinks||[]):[];
@@ -2159,6 +2225,9 @@ function publicTitleDetail(main,route){
   const availability=node('section',undefined,'detail-availability');
   availability.append(node('h2',item.category==='music'?'Where to listen':'Where to watch'),
    publicTitleActions(item,route.owned,false));
+  if(route.libraryLoading)availability.append(node('p','Checking your library…','loading'));
+  if(route.libraryUnavailable)availability.append(node('p','Your library could not be checked.','secondary'),action('Retry library lookup',()=>loadRoute()));
+  else if(route.libraryNext!==null&&route.libraryNext!==undefined)availability.append(action('Load more library copies',route.libraryMore));
   if(catalogOfferIdentity(item))availability.append(offersView(route));
   else availability.append(node('p','Regional availability is unknown for this title.','secondary'));
   main.append(availability);
