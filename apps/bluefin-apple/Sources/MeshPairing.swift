@@ -27,6 +27,8 @@ import UIKit
     @Published private(set) var problem: String?
     @Published private(set) var presentationOwner: UUID?
     private var presentationAttached = false
+    private var reconnectTarget: MeshReconnectTarget?
+    private var reconnectContext: UUID?
     private var work: Task<Void, Never>?
     #if !os(tvOS)
     private let browser = MeshPasskeyBrowser()
@@ -49,10 +51,21 @@ import UIKit
         problem = message
     }
 
-    func restore(owner: UUID) {
-        guard ownsPresentation(owner), !busy else { return }
-        do { pending = try MeshPendingVault.load() }
-        catch { problem = error.localizedDescription }
+    func restore(owner: UUID, reconnectTarget: MeshReconnectTarget?, reconnectContext: UUID?) -> Bool {
+        guard ownsPresentation(owner), !busy else { return false }
+        do {
+            pending = nil
+            pending = try MeshPendingVault.load()
+            if let pending, pending.reconnectTarget != reconnectTarget {
+                throw BluefinError.message("Resume your saved connection from the screen where you started it.")
+            }
+            self.reconnectTarget = reconnectTarget
+            self.reconnectContext = reconnectContext
+            return true
+        } catch {
+            reportProblem(error.localizedDescription, owner: owner)
+            return false
+        }
     }
 
     @discardableResult
@@ -78,8 +91,11 @@ import UIKit
             let identity: MeshIdentity = try await RustBridge.call("meshIdentityCreate")
             try Task.checkCancellation()
             let name = accountName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if self.reconnectTarget != nil, preview.intent != "login" {
+                throw BluefinError.message("Use an invitation for your existing account.")
+            }
             let saved = MeshPending(identity: identity, code: preview.code,
-                accountName: name.isEmpty ? nil : name)
+                accountName: name.isEmpty ? nil : name, reconnectTarget: self.reconnectTarget)
             try MeshPendingVault.save(saved)
             self.pending = saved
             try await self.obtainChallenge()
@@ -128,6 +144,9 @@ import UIKit
     private func prepareBrowser() async throws {
         guard let begin = pending?.begin, pending?.signupHandle == nil,
               pending?.discardRequested != true else { return }
+        if let target = pending?.reconnectTarget, !target.matches(origin: begin.apiOrigin) {
+            throw BluefinError.message("The invitation did not connect to your signed-in server.")
+        }
         let result: MeshBrowserLocation = try await RustBridge.call("meshBrowserValidate", fields: [
             "apiOrigin": begin.apiOrigin, "challengeId": begin.challengeId,
             "browserUrl": begin.passkey["browserUrl"].foundation])
@@ -221,7 +240,8 @@ import UIKit
         let connection = MeshSavedSession(serverAddress: begin.serverAddress, sessionId: id,
             deviceSeed: saved.identity.deviceSeed, apiOrigin: begin.apiOrigin,
             deviceId: saved.identity.deviceId, userId: userId)
-        try await store.acceptMeshSession(connection, username: completion.username ?? "Your account")
+        try await store.acceptMeshSession(connection, username: completion.username ?? "Your account",
+            reconnectTarget: saved.reconnectTarget, reconnectContext: reconnectContext)
         try MeshPendingVault.clear()
         pending = nil; preview = nil; browserURL = nil
     }
@@ -383,7 +403,10 @@ struct MeshPairingView: View {
     @State private var photos = false
     @State private var presentationID = UUID()
     @State private var visible = false
+    @State private var restored = false
     var initialCode: String? = nil
+    var reconnectTarget: MeshReconnectTarget? = nil
+    var reconnectContext: UUID? = nil
 
     var body: some View {
         BluefinNavigation {
@@ -392,7 +415,7 @@ struct MeshPairingView: View {
                     Section {
                         Text("A connection is open in another Bluefin window. Finish or close it to continue here.")
                     }
-                } else {
+                } else if restored {
                     if let pending = model.pending {
                         Section("Saved connection") {
                             Text("This invitation is reserved for this device. You can resume without using the invitation again.")
@@ -425,7 +448,7 @@ struct MeshPairingView: View {
                             }
                             Text("Discarding does not make the old invitation reusable.").font(.footnote).foregroundStyle(.secondary)
                         }
-                    } else {
+                    } else if reconnectTarget == nil {
                         Section("Connect with an invitation") {
                             Text("Scan a Bluefin QR code, open an invitation image, or paste the full connection code.")
                             TextField("Connection code", text: $code).bluefinAddressInput()
@@ -449,18 +472,24 @@ struct MeshPairingView: View {
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                         }
-                        if let preview = model.preview {
-                            Section("Ready to connect") {
-                                Text(preview.intent == "signup" ? "Request your own account" : "Connect to your existing account")
-                                Text("The invitation is used once. A passkey is required before this device receives access.")
-                                Button("Connect securely") { code = ""; model.begin(owner: presentationID) }
-                                    .disabled(model.busy)
-                                    .accessibilityIdentifier("meshBegin")
-                            }
+                    }
+                    if model.pending == nil, let preview = model.preview {
+                        Section("Ready to connect") {
+                            Text(preview.intent == "signup" ? "Request your own account" : "Connect to your existing account")
+                            Text("The invitation is used once. A passkey is required before this device receives access.")
+                            Button("Connect securely") { code = ""; model.begin(owner: presentationID) }
+                                .disabled(model.busy)
+                                .accessibilityIdentifier("meshBegin")
                         }
                     }
-                    if model.busy { ProgressView("Connecting securely") }
-                    if let problem = model.problem { Text(problem).foregroundStyle(.secondary).accessibilityIdentifier("meshPairingError") }
+                } else if model.pending != nil {
+                    Button("Discard saved request", role: .destructive) {
+                        model.discard(owner: presentationID)
+                    }.disabled(model.busy)
+                }
+                if model.ownsPresentation(presentationID), model.busy { ProgressView("Connecting securely") }
+                if model.ownsPresentation(presentationID), let problem = model.problem {
+                    Text(problem).foregroundStyle(.secondary).accessibilityIdentifier("meshPairingError")
                 }
             }
             .navigationTitle("Connect Bluefin")
@@ -468,7 +497,9 @@ struct MeshPairingView: View {
         }
         .task { visible = true; claimPresentation() }
         .onChange(of: model.presentationOwner) { if $0 == nil { claimPresentation() } }
+        .onChange(of: model.busy) { if !$0, !restored, model.pending == nil { claimPresentation() } }
         .onChange(of: store.signedIn) { if $0 { close() } }
+        .onChange(of: store.session?.meshSessionId) { if $0 != nil, reconnectTarget != nil { close() } }
         .onDisappear {
             visible = false; code = ""
             model.releasePresentation(presentationID)
@@ -504,7 +535,9 @@ struct MeshPairingView: View {
 
     private func claimPresentation() {
         guard visible, model.claimPresentation(presentationID) else { return }
-        model.restore(owner: presentationID)
+        restored = model.restore(owner: presentationID, reconnectTarget: reconnectTarget,
+            reconnectContext: reconnectContext)
+        guard restored else { return }
         if model.pending != nil { model.resume(owner: presentationID) }
         else if let initialCode {
             code = initialCode

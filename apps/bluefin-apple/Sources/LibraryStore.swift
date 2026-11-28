@@ -115,29 +115,46 @@ import CryptoKit
         await refresh()
     }
 
-    func acceptMeshSession(_ mesh: MeshSavedSession, username: String) async throws {
-        guard session == nil, !preview, !signingOut else {
-            throw BluefinError.message("Sign out before connecting another account.")
-        }
+    func acceptMeshSession(_ mesh: MeshSavedSession, username: String,
+                           reconnectTarget: MeshReconnectTarget? = nil, reconnectContext: UUID? = nil) async throws {
         let generation = accountGeneration
+        let previous = session
+        func canActivate() -> Bool {
+            guard !preview, !signingOut, accountGeneration == generation else { return false }
+            guard let reconnectTarget else { return session == nil }
+            guard reconnectContext == generation, let session, playback == nil, !startingPlayback else { return false }
+            return MeshReconnectTarget(session: session) == reconnectTarget &&
+                reconnectTarget.matches(origin: mesh.apiOrigin, userId: mesh.userId)
+        }
+        guard canActivate() else {
+            throw BluefinError.message(reconnectTarget == nil
+                ? "Sign out before connecting another account."
+                : "Keep the same account signed in and stop playback before switching to Iroh.")
+        }
         guard try !MeshRevocationVault.contains(mesh.sessionId) else {
             throw BluefinError.message("This device connection is being signed out. Use a new invitation.")
         }
         try MeshSessionVault.save(mesh)
-        var candidate = AccountSession(server: mesh.apiOrigin, token: "", userId: mesh.userId,
+        // Keep the existing local account storage identity across a route change.
+        var candidate = AccountSession(server: previous?.server ?? mesh.apiOrigin, token: "",
+            userId: previous?.userId ?? mesh.userId,
             username: username, deviceId: mesh.deviceId, allowHttp: false)
         candidate.meshSessionId = mesh.sessionId
         // Exercise the ordinary library entry point before making this sign-in active.
         let page: ItemPage = try await RustBridge.call("libraries", session: candidate)
         try Task.checkCancellation()
-        guard session == nil, accountGeneration == generation, !signingOut else { throw CancellationError() }
+        guard canActivate() else { throw CancellationError() }
         #if os(iOS) && !targetEnvironment(macCatalyst)
         try await WatchCompanion.shared.beginAccountChange()
         defer { WatchCompanion.shared.endAccountChange() }
         #endif
         try Task.checkCancellation()
-        guard session == nil, !preview, accountGeneration == generation, !signingOut else { throw CancellationError() }
+        guard canActivate() else { throw CancellationError() }
         try SessionVault.save(candidate)
+        if previous != nil {
+            offline.disconnect()
+            sports.disconnect()
+        }
         Artwork.clearCache()
         #if os(tvOS)
         TopShelfSnapshot.clear()
@@ -151,6 +168,18 @@ import CryptoKit
         home = .init(resume: [], latest: [], nextUp: [])
         meshInvitationCode = nil
         restoreMusicQueue()
+        if let previous {
+            // The replacement is already authorized and durable. Retire only
+            // the old HTTPS session; a lost logout must not undo the switch.
+            Task {
+                do { try await RustBridge.notify("logout", session: previous) }
+                catch {
+                    if session?.meshSessionId == mesh.sessionId {
+                        self.error = "Connected through Iroh. Signing out the previous server-address session could not be confirmed."
+                    }
+                }
+            }
+        }
         await refresh()
     }
 

@@ -24,8 +24,8 @@ enum RustBridge {
                     throw BluefinError.message("This device connection is being signed out.")
                 }
                 let mesh = try MeshSessionVault.load(reference: reference)
-                guard mesh.sessionId == reference, mesh.apiOrigin == session.server,
-                      mesh.deviceId == session.deviceId, mesh.userId == session.userId else {
+                guard mesh.sessionId == reference, mesh.deviceId == session.deviceId,
+                      MeshReconnectTarget.sameAccount(session, as: mesh) else {
                     throw BluefinError.message("The saved device connection does not match this account.")
                 }
                 request["mesh"] = mesh.fields
