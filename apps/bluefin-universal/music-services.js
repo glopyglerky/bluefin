@@ -353,6 +353,9 @@ class Controller {
   const result=[],cache=new Map();
   for(const index of indices){
    const track=all[index];let matched=cache.get(track.id);
+   if(!matched&&(!track.playable||!track.artists?.length)){
+    matched={candidates:[],decision:{kind:'unavailable',selectedId:null,candidateIds:[],reason:'The source did not provide a song that can be copied.'}};cache.set(track.id,matched);
+   }
    if(!matched){
     const candidates=await this.candidates(track,generation);
     const {url:attributionURL,...matchingTrack}=track;
@@ -410,7 +413,7 @@ class Controller {
    for(const row of selected)if(!row.candidates.some(item=>item.id===row.selectedId&&item.playable))throw problem('Review the selected song matches again.','review');
    const destinationIds=selected.map(row=>row.selectedId),sourceIds=selected.map(row=>row.source.id),accountId=preview.source.provider==='file'?'device':this.account.id;
    return this.journal.exclusive(async()=>{
-    this.assert(generation);this.writing=true;
+    this.assert(generation);
     let snapshot=this.journal.read(),revision=snapshot.revision;
     let record=preview.recordId?snapshot.records.find(item=>item.id===preview.recordId):null;
     if(preview.recordId&&(!record||record.source.accountId!==accountId||!['current','partial'].includes(record.status)||record.pending))throw problem('The existing playlist transfer needs review before more songs can be added.','journal');
@@ -425,6 +428,7 @@ class Controller {
      const actual=await this.destinationTracks(record.destinationId,generation);
      if(!actual||!arrayEqual(actual,record.writtenIds))throw problem('The Apple Music playlist changed. Check it before adding more songs. No changes were made.','destination-changed');
     }
+    this.writing=true;
     try{
      if(!record.destinationId){
       record.status='creating';record.pending={kind:'create',at:Date.now()};save();
