@@ -130,6 +130,7 @@ enum UnifiedMusicAction {
     private var refreshWasPaused = false
     private var refreshHadIncompleteSource = false
     private var snapshotIsComplete = false
+    private var rawRowsConsumed = 0
     private let observationLimit = 10_000
 
     private static func key(kind: String, source: UnifiedMusicSource) -> String {
@@ -195,7 +196,7 @@ enum UnifiedMusicAction {
         guard current, !loading, let store else { return }
         let epoch = generation
         loading = true; problem = nil; notices = []; capped = false; refreshWasPaused = false
-        snapshotIsComplete = false; refreshHadIncompleteSource = false
+        snapshotIsComplete = false; refreshHadIncompleteSource = false; rawRowsConsumed = 0
         stagedObservations = observations; stagedActions = actions
         seedKnownItems(store)
         work = Task { [weak self, weak store] in
@@ -287,8 +288,9 @@ enum UnifiedMusicAction {
         transform: (T) -> (UnifiedMusicObservation, UnifiedMusicAction)?) async {
         do {
             try check(epoch)
+            guard rawRowsConsumed < observationLimit else { capped = true; return }
             progress = "Loading Apple Music \(Self.kindTitle(kind))"
-            var request = MusicLibraryRequest<T>(); request.limit = 100
+            var request = MusicLibraryRequest<T>(); request.limit = min(100, observationLimit - rawRowsConsumed)
             var page: MusicItemCollection<T>? = try await request.response().items
             var seen = Set<String>(), pageCount = 0
             while let values = page {
@@ -296,7 +298,9 @@ enum UnifiedMusicAction {
                 guard MusicAuthorization.currentStatus == .authorized, store?.appleMusic.connected == true else { throw CancellationError() }
                 pageCount += 1
                 guard pageCount <= 101 else { capped = true; return }
-                for item in values {
+                let admittedCount = min(values.count, observationLimit - rawRowsConsumed)
+                rawRowsConsumed += admittedCount
+                for item in values.prefix(admittedCount) {
                     guard let pair = transform(item) else { continue }
                     let key = Self.key(kind: pair.0.kind, source: pair.0.source)
                     guard seen.insert(key).inserted else { throw MusicServicesFailure.message("Apple Music changed during paging. Refresh this library again.") }
@@ -304,10 +308,11 @@ enum UnifiedMusicAction {
                 }
                 progress = "Loaded \(stagedObservations.count) music items"
                 if pageCount == 1 || pageCount % 5 == 0 { try await publish(epoch: epoch) }
+                if admittedCount < values.count || (rawRowsConsumed >= observationLimit && values.hasNextBatch) { capped = true; return }
                 if stagedObservations.count >= observationLimit && values.hasNextBatch { capped = true; return }
                 if values.isEmpty && values.hasNextBatch { throw MusicServicesFailure.message("Apple Music returned an incomplete library page.") }
                 if !values.hasNextBatch { break }
-                guard let next = try await values.nextBatch(limit: 100) else {
+                guard let next = try await values.nextBatch(limit: min(100, observationLimit - rawRowsConsumed)) else {
                     throw MusicServicesFailure.message("Apple Music returned an incomplete library page.")
                 }
                 page = next
@@ -327,8 +332,10 @@ enum UnifiedMusicAction {
             var expectedTotal: Int?
             while true {
                 try check(epoch)
+                guard rawRowsConsumed < observationLimit else { capped = true; return }
                 progress = "Loading library \(Self.kindTitle(kind))"
-                let page = try await store.musicItems(type: type, start: start, limit: 60)
+                let pageLimit = min(60, observationLimit - rawRowsConsumed)
+                let page = try await store.musicItems(type: type, start: start, limit: pageLimit)
                 try check(epoch)
                 pages += 1
                 guard pages <= 168 else { capped = true; return }
@@ -338,7 +345,9 @@ enum UnifiedMusicAction {
                     }
                     expectedTotal = total
                 }
-                for item in page.Items {
+                let admittedCount = min(page.Items.count, observationLimit - rawRowsConsumed)
+                rawRowsConsumed += admittedCount
+                for item in page.Items.prefix(admittedCount) {
                     guard let pair = personalObservation(item) else { refreshHadIncompleteSource = true; continue }
                     guard seen.insert(Self.key(kind: pair.0.kind, source: pair.0.source)).inserted else {
                         throw MusicServicesFailure.message("Your library repeated a page. Refresh it again.")
@@ -347,6 +356,7 @@ enum UnifiedMusicAction {
                 }
                 progress = "Loaded \(stagedObservations.count) music items"
                 if pages == 1 || pages % 9 == 0 { try await publish(epoch: epoch) }
+                if admittedCount < page.Items.count { capped = true; return }
                 start += page.Items.count
                 if let expectedTotal, start > expectedTotal {
                     throw MusicServicesFailure.message("Your library changed during paging. Refresh it again.")
@@ -358,7 +368,8 @@ enum UnifiedMusicAction {
                     break
                 }
                 if let total = page.TotalRecordCount, start >= total { break }
-                if page.TotalRecordCount == nil && page.Items.count < 60 { break }
+                if page.TotalRecordCount == nil && page.Items.count < pageLimit { break }
+                if rawRowsConsumed >= observationLimit { capped = true; return }
                 if stagedObservations.count >= observationLimit { capped = true; return }
             }
             removeMissing(provider: "personalLibrary", kind: kind, seen: seen)
@@ -370,11 +381,12 @@ enum UnifiedMusicAction {
     private func stageDeviceItems(_ store: LibraryStore) {
         guard let catalog = store.deviceMusic.catalog else { return }
         var seen = Set<String>()
-        for track in catalog.items {
+        for track in catalog.items.prefix(observationLimit) {
             let source = UnifiedMusicSource(provider: "fileImport", account: "device", id: track.id)
             let value = UnifiedMusicObservation(kind: "track", source: source, title: track.title, available: true)
             seen.insert(Self.key(kind: "track", source: source)); stage((value, .device(track)))
         }
+        guard catalog.items.count <= observationLimit else { capped = true; return }
         removeMissing(provider: "fileImport", kind: "track", seen: seen)
     }
 
@@ -565,8 +577,9 @@ enum UnifiedMusicAction {
         let sameSearch = currentQuery == query && currentKind == kind && appliedIntent == intent
         currentQuery = query; currentKind = kind; appliedIntent = intent
         queryGeneration = UUID()
+        let visibleCount = sameSearch ? max(80, items.count) : 80
         if !sameSearch { items = []; hasMore = false; total = 0; needsInterpretation = false }
-        await loadPage(append: false)
+        await loadPage(append: false, visibleCount: visibleCount)
     }
 
     func loadMore(after entity: UnifiedMusicEntity) async {
@@ -574,28 +587,47 @@ enum UnifiedMusicAction {
         await loadPage(append: true)
     }
 
-    private func loadPage(append: Bool) async {
+    private func loadPage(append: Bool, visibleCount: Int = 80) async {
         guard current, let revision else { return }
         let request = queryGeneration, epoch = generation, term = currentQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        let offset = append ? items.count : 0
+        var offset = append ? items.count : 0
+        let targetCount = min(observationLimit, max(80, visibleCount))
+        var refreshed: [UnifiedMusicEntity] = []
         searching = true
         defer { if queryGeneration == request { searching = false } }
         do {
-            var fields: [String: Any] = ["context": context, "revision": revision, "offset": offset, "limit": 80]
-            let operation: String
-            if term.isEmpty {
-                operation = "musicLibraryPage"
-                if let currentKind { fields["kind"] = currentKind }
-            } else {
-                operation = "musicLibrarySearch"; fields["query"] = term
-                if let appliedIntent { fields["intent"] = appliedIntent.fields }
+            while true {
+                var fields: [String: Any] = ["context": context, "revision": revision, "offset": offset,
+                    "limit": append ? 80 : min(80, targetCount - refreshed.count)]
+                let operation: String
+                if term.isEmpty {
+                    operation = "musicLibraryPage"
+                    if let currentKind { fields["kind"] = currentKind }
+                } else {
+                    operation = "musicLibrarySearch"; fields["query"] = term
+                    if let appliedIntent { fields["intent"] = appliedIntent.fields }
+                }
+                let page: UnifiedMusicPage = try await RustBridge.call(operation, fields: fields)
+                try check(epoch)
+                guard queryGeneration == request, self.revision == revision else { return }
+                guard !page.items.isEmpty || !page.hasMore else {
+                    throw MusicServicesFailure.message("The local index returned an incomplete page.")
+                }
+                if append {
+                    let prior = Set(items.map(\.id))
+                    items += page.items.filter { !prior.contains($0.id) }
+                } else {
+                    refreshed += page.items
+                }
+                if append || !page.hasMore || refreshed.count >= targetCount {
+                    if !append { items = refreshed }
+                    total = page.total; hasMore = page.hasMore; needsInterpretation = page.needsInterpretation ?? false
+                    return
+                }
+                // Refill the entire already-visible prefix when an index revision changes.
+                // Cached rows remain on screen until that replacement prefix is complete.
+                offset += page.items.count
             }
-            let page: UnifiedMusicPage = try await RustBridge.call(operation, fields: fields)
-            try check(epoch)
-            guard queryGeneration == request, self.revision == revision else { return }
-            let prior = Set(items.map(\.id))
-            if append { items += page.items.filter { !prior.contains($0.id) } } else { items = page.items }
-            total = page.total; hasMore = page.hasMore; needsInterpretation = page.needsInterpretation ?? false
         } catch is CancellationError {}
         catch { if queryGeneration == request && generation == epoch { problem = "The local search could not complete. Refresh your music library and try again." } }
     }
