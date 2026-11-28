@@ -57,7 +57,7 @@ struct BluefinNativeTabs<Content: View>: View {
             TabView(selection: $selection) {
                 ForEach(categories) { category in
                     Tab(category.title, systemImage: category.symbol, value: category.rawValue) {
-                        content(category)
+                        tabContent(category)
                     }
                 }
             }
@@ -65,12 +65,23 @@ struct BluefinNativeTabs<Content: View>: View {
         } else {
             TabView(selection: $selection) {
                 ForEach(categories) { category in
-                    content(category)
+                    tabContent(category)
                         .tabItem { Label(category.title, systemImage: category.symbol) }
                         .tag(category.rawValue)
                 }
             }
         }
+    }
+
+    private func tabContent(_ category: BluefinCategory) -> some View {
+        content(category)
+            // Reserve space for the full bottom action touch target. The system
+            // continues to reserve the native tab bar and player accessory height.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: 16)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
     }
 }
 #endif
