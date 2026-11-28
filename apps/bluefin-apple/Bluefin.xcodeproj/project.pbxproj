@@ -25,6 +25,7 @@
 		0945C316BC768ECFEBA4204E /* AuthorizedUse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BDDAA60743495AF5D9F39A5 /* AuthorizedUse.swift */; };
 		09C5DECF766EB3BED5EA7356 /* BluefinApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCB87ECD3A2D26C375F3D55C /* BluefinApp.swift */; };
 		0A6CA706E27E1CB67445E44C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DF0280F112CF1BBC0F287DCD /* Assets.xcassets */; };
+		0B0690CF448E5EAFC094FB46 /* UnifiedMusicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E1500F37880810497996292 /* UnifiedMusicTests.swift */; };
 		0B1E2674ECCF1A866062C076 /* NativePlaybackFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FAC5D92CC21A4DF2B39C342 /* NativePlaybackFixtures.swift */; };
 		0B52E3221CD5BDF833CB1DBA /* AudioQualityPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F661FDB4528C9FE378372F5 /* AudioQualityPolicy.swift */; };
 		0BBF0B32D39D8A6C6E13A922 /* SportsDashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BD92C1DF1443AE0C88DD9DC /* SportsDashboard.swift */; };
@@ -37,6 +38,7 @@
 		0D88D2941BDA840B09FEBB1D /* SessionRetirementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9766ED29EE5A93A30F92BB33 /* SessionRetirementTests.swift */; };
 		0DF3C0601DEE72C12B361DD7 /* LiveGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF2309B1CA75DF4B84355FB /* LiveGuide.swift */; };
 		0E4A6B58F65C68838B6EC22E /* ProviderHandoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D64C602C6429167CD4DF0ACF /* ProviderHandoffTests.swift */; };
+		0EF190577C3385FAF5591D2A /* MusicServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC13A93D8B1270E92D920EE7 /* MusicServices.swift */; };
 		10AC92F96554A7463AC9768C /* PagedMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A0761B9530242844AD8AB6 /* PagedMedia.swift */; };
 		110F323927F8A2E9E6650B0D /* MusicExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF41EA8217CC01ED78F5B230 /* MusicExtras.swift */; };
 		1117B0CB30849EA527399862 /* AudioSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8510BA858AF05A7716E9F3AB /* AudioSettings.swift */; };
@@ -45,6 +47,7 @@
 		12DE54ADCEDAD4834765538A /* SportsSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 723A92A154BA65DDC7BC4A16 /* SportsSettings.swift */; };
 		1349478B7835ED0D70D767C7 /* NativeLegalText.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0C62959371831E8F25A2161 /* NativeLegalText.swift */; };
 		140EDFB8C7A8ADC81AD3E71F /* YouTubeVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E7CA8142BF27D5448AD8712 /* YouTubeVideo.swift */; };
+		1677C13E0538B25BA0945C46 /* UnifiedMusicLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 911CD34F2F74EB604EE981D6 /* UnifiedMusicLibrary.swift */; };
 		1728B6C5819AF13E6CAA1763 /* SportsScores.swift in Sources */ = {isa = PBXBuildFile; fileRef = A36875178264392C752B6455 /* SportsScores.swift */; };
 		1750B1E2CAB977C8A5C58954 /* PreviewArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28DA06E996BD91035921718F /* PreviewArtwork.swift */; };
 		1766BDAB82DA632C1769B617 /* MeshNearby.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF97159CEBF61BA7FDEB0061 /* MeshNearby.swift */; };
@@ -67,6 +70,8 @@
 		20B782EE4425370F11C47F47 /* MusicExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF41EA8217CC01ED78F5B230 /* MusicExtras.swift */; };
 		20EFE7466F6B2774AB93F5C6 /* ServerDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0211ABA63728B2203262877 /* ServerDiscovery.swift */; };
 		211E90AF971F30180C7E64FA /* LiveGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF2309B1CA75DF4B84355FB /* LiveGuide.swift */; };
+		214235D761B31DDA656C9E3D /* UnifiedMusicLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 911CD34F2F74EB604EE981D6 /* UnifiedMusicLibrary.swift */; };
+		217CFB4531FCC618A156C510 /* SpotifyConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05A9247CB13E713B5CDABE8A /* SpotifyConnection.swift */; };
 		220D7C750B03BA789D7F2D95 /* BluefinAudioCheck.m4a in Resources */ = {isa = PBXBuildFile; fileRef = 79B40C813F78E1CD75D9520B /* BluefinAudioCheck.m4a */; };
 		24415DC1C342F2E9D6F64C72 /* KaraokeAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D9BCFE68C5BB0A2D5703231 /* KaraokeAudio.swift */; };
 		24744243352FD7FC6545097C /* MediaScheduleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84B30DCC56D593C323C511A0 /* MediaScheduleTests.swift */; };
@@ -87,6 +92,7 @@
 		29A00921934D3319F6C4AC46 /* NativeHomeScenes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B93418762ED988465849B32 /* NativeHomeScenes.swift */; };
 		2AC3E3B19781B8E37DD2B857 /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DE689159E4853343AA651D0 /* LibraryStore.swift */; };
 		2AD4F47BD14AC2021D53EC71 /* AudioQualityPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F661FDB4528C9FE378372F5 /* AudioQualityPolicy.swift */; };
+		2B9C30F9B3A703EE5453879F /* SpotifyConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05A9247CB13E713B5CDABE8A /* SpotifyConnection.swift */; };
 		2CA8197A6DE60C38AF0AAB36 /* AudioQuality.swift in Sources */ = {isa = PBXBuildFile; fileRef = B28593266A15D0DCF100B3A1 /* AudioQuality.swift */; };
 		2CFBC46C901707B24BAD06DC /* MeshRevocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF2D3232B5B64954B9A7CEB /* MeshRevocation.swift */; };
 		2DABA2BD990BF23786B150BF /* MeshImageControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 678A863EFC337F759772435E /* MeshImageControls.swift */; };
@@ -112,6 +118,7 @@
 		36A24A4BA77F6F6DEB7893F6 /* MeshRelayRoutes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A00E290C5B6622606A0F500 /* MeshRelayRoutes.swift */; };
 		36D28A1B38D6D11C27CEA9FF /* AppleMusicConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAF0A8663894C26A173CE228 /* AppleMusicConnectionTests.swift */; };
 		36F22BB19587DC3F898AD26A /* IrohSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B49DB857C424585BC6F92237 /* IrohSettings.swift */; };
+		36F36333510D978EB7F802E5 /* MusicServicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8590475FAAF224BA2E2C1724 /* MusicServicesView.swift */; };
 		37DBC0B0D29851E6F6178ED0 /* MusicLibraryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D006ABB8323A0134B9F3E64C /* MusicLibraryModel.swift */; };
 		392D13ADCFB1B9B0CFE0D649 /* AdaptiveNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F1E05FA54088CF8DE6C3607 /* AdaptiveNavigation.swift */; };
 		396332B5DD4ED02B4C5287F4 /* SportsPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA08FC051213BA0AAC530C4F /* SportsPresentationTests.swift */; };
@@ -134,6 +141,7 @@
 		4668420625F1FD7EE3704BB0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3283CBFB68059E09887B7B5D /* Assets.xcassets */; };
 		46A527C026C30B77DABC95B9 /* KaraokePreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA965C7003B2CD5A408C2903 /* KaraokePreparation.swift */; };
 		4705BE5A8EBB1B50627A01B9 /* MeshSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C52A4597FDFDF77A09452DF5 /* MeshSession.swift */; };
+		475A4ED2B065479CD43C22FF /* UnifiedMusicLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 911CD34F2F74EB604EE981D6 /* UnifiedMusicLibrary.swift */; };
 		483F926DD4FDA91E78F9AA92 /* DeviceMusic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2731F38240322619C234293C /* DeviceMusic.swift */; };
 		4877711DFFF3ADC4D027CB62 /* LocalAssistanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D87DDC959D366A201E4D2DF /* LocalAssistanceTests.swift */; };
 		487AB037E5F03E465ED917B6 /* WatchCompanionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F593F80CA8D70A19A7254966 /* WatchCompanionTests.swift */; };
@@ -155,9 +163,11 @@
 		5246175DF89AEFA224A98A23 /* UnifiedSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */; };
 		5277E282FEE3812FB8EDCEDC /* NoticeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA793EB36B1D8E01F4C255B1 /* NoticeViews.swift */; };
 		539F083F5F00E44C00AF4998 /* NativeAssetAdmission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9079883C6976008F4733D1BC /* NativeAssetAdmission.swift */; };
+		53A7DE4C11E82D3ECF5E7A40 /* UnifiedMusicLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 911CD34F2F74EB604EE981D6 /* UnifiedMusicLibrary.swift */; };
 		53AEE0ABA688742E7BC34533 /* AppleMusic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 019EC51DE56B182CB3526E1D /* AppleMusic.swift */; };
 		554191D9BB4AA117CF5055A3 /* ProviderHandoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D64C602C6429167CD4DF0ACF /* ProviderHandoffTests.swift */; };
 		55B482FA2F257E380D4F0F94 /* MusicBrowse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 799273373E82D96BA3538811 /* MusicBrowse.swift */; };
+		561EA8713388AAA4A3F362A7 /* UnifiedMusicLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 405E135C539BF1ECA2A3462B /* UnifiedMusicLibraryView.swift */; };
 		56222E06A41C5E7E69126BD8 /* NativeLibraryIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 197ECAABB535B43743CCB101 /* NativeLibraryIntents.swift */; };
 		5740E48A11C7741B27DF98B5 /* RustBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 706B3CC35EBF8FE54AD7791A /* RustBridge.swift */; };
 		575EB4F23D1B50357885BF3B /* MusicLibraryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D006ABB8323A0134B9F3E64C /* MusicLibraryModel.swift */; };
@@ -189,7 +199,10 @@
 		695B450C219B7D4822A692AD /* MeshConnectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6226E312B9281C9C1E612A8 /* MeshConnectionsView.swift */; };
 		6ABEC3CCE04BC5E28C882AC8 /* NativeShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85C15446CBCC5BD594B4205 /* NativeShortcuts.swift */; };
 		6ADB54EF1E022CE45962C2E9 /* CatalogLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EAC324BB1CFDA4C6D9E7A3F /* CatalogLibraryTests.swift */; };
+		6AE07355B659E32FDB0E47D7 /* SpotifyConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05A9247CB13E713B5CDABE8A /* SpotifyConnection.swift */; };
+		6B0B27E68BB7D25960A2D86C /* MusicServicesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B230C2A7CD74F1A379951CF5 /* MusicServicesTests.swift */; };
 		6B702DF9FC8693A522D43AFE /* WatchLibraryIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C56989D464766D147D9C451 /* WatchLibraryIntents.swift */; };
+		6B901081CB3B95050BF3EFB6 /* MusicServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC13A93D8B1270E92D920EE7 /* MusicServices.swift */; };
 		6CF660F9938362B5F8A34568 /* AudioSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8510BA858AF05A7716E9F3AB /* AudioSettings.swift */; };
 		6D9F7E35990BDA3C3599FA2A /* MeshPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5596FFBD374741BD4AC1E30 /* MeshPairing.swift */; };
 		6DE406BEF60072CF1707F48E /* AuthorizedUse.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BDDAA60743495AF5D9F39A5 /* AuthorizedUse.swift */; };
@@ -248,6 +261,7 @@
 		8E8F374B08DAE8F7F28F8138 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A869924D1D322649B8E44112 /* Models.swift */; };
 		8EDEED84A389499B1828B63C /* SportsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A52F31A8E806B3BB3C273E1 /* SportsModels.swift */; };
 		8FCF33BB4408E2FE11333822 /* MusicDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = C161B9D616DEA7BA78CA3269 /* MusicDesign.swift */; };
+		906F7F481425692453CCDA65 /* MusicServicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8590475FAAF224BA2E2C1724 /* MusicServicesView.swift */; };
 		9077C0603C46784C7CD4074C /* OfflineLibraryTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42BBB6C334A89A0E3BCA2A4B /* OfflineLibraryTransportTests.swift */; };
 		90CBF6092C1237BB2BF0B8D2 /* MediaScheduleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84B30DCC56D593C323C511A0 /* MediaScheduleTests.swift */; };
 		915EAD3B2B3801B77540B432 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A869924D1D322649B8E44112 /* Models.swift */; };
@@ -262,9 +276,11 @@
 		96252005AA7BA97222F290C9 /* SportsPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54132E01D5B3C0A8ABEE63EF /* SportsPresentation.swift */; };
 		9686649530D07B6EBB09E75E /* LiveTV.swift in Sources */ = {isa = PBXBuildFile; fileRef = 982BE933C743D9BFA5CE7B37 /* LiveTV.swift */; };
 		96B1FCD4A22DF47992FA561B /* BluefinWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91A5BCC153DF517499560FE0 /* BluefinWidgets.swift */; };
+		97615F555C53C1DC4C0EA0BB /* MusicServicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8590475FAAF224BA2E2C1724 /* MusicServicesView.swift */; };
 		97E6881D69BE50868A46817B /* CarPlayVideoSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C53CB77C1078300B3B71D7A /* CarPlayVideoSupport.swift */; };
 		983E31A4C915FC5E33CBA988 /* OfflineLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D285970E9B54011DA8C30BA /* OfflineLibrary.swift */; };
 		984F9003FFC31C5D04466613 /* TrailersViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B9BE6359C39645FC464E057 /* TrailersViews.swift */; };
+		99CBE602DD9E09161580C1B5 /* MusicServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC13A93D8B1270E92D920EE7 /* MusicServices.swift */; };
 		9AD5EBFBCE756E6825B644D6 /* KaraokeContinuityAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7322B01463782B4656C7DD /* KaraokeContinuityAudio.swift */; };
 		9B50AA542ADD3F35C570640F /* MeshRelayRoutesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4C98A866363DAD4AE8BBB0D /* MeshRelayRoutesTests.swift */; };
 		9BBB40184EC319DA6EEA9F6D /* SoftwareLicensesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA837F728DAB98C7BEE124A0 /* SoftwareLicensesView.swift */; };
@@ -272,7 +288,9 @@
 		9C93FE807E1337C6C0D5C099 /* TrailersModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B16FA8243019237A7638B76 /* TrailersModels.swift */; };
 		9CD05834EC9D582DF652D312 /* SportsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A52F31A8E806B3BB3C273E1 /* SportsModels.swift */; };
 		9D0732F8B0E6736C4BDA79F4 /* AdaptiveLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EB832273C3F7049A4B0DAC8 /* AdaptiveLayoutTests.swift */; };
+		9D248624221668246E126971 /* UnifiedMusicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E1500F37880810497996292 /* UnifiedMusicTests.swift */; };
 		9D351540197622B0C1EC84F9 /* TVTopShelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = 204622CF419E90AE72B82059 /* TVTopShelf.swift */; };
+		9DE9B25F4A30040B373138DF /* UnifiedMusicLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 405E135C539BF1ECA2A3462B /* UnifiedMusicLibraryView.swift */; };
 		9E67CE5847954A10F491E5C2 /* TrailersModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B16FA8243019237A7638B76 /* TrailersModels.swift */; };
 		9EB46946AFAC10FC5C659F76 /* BluefinOceanStudy.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 26BD4A8C5AB4CFEA96586328 /* BluefinOceanStudy.mp4 */; };
 		9EBB23A50450392501BD2BEE /* NativeRoomViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEAD8004AC91D10633402E59 /* NativeRoomViews.swift */; };
@@ -307,6 +325,8 @@
 		AA703AB17C94EF0FA482F4F2 /* LocalAssistanceViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A611B442B2A0E01834E3E28 /* LocalAssistanceViews.swift */; };
 		AAB2D67AF1A21FB8BF768323 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A869924D1D322649B8E44112 /* Models.swift */; };
 		AAFD6525AC0DBBEBC63B4CB1 /* KaraokeLyricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F5B920A78E13647FCE304AF /* KaraokeLyricsView.swift */; };
+		AB0556BE0FA0993E636630C8 /* SpotifyConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05A9247CB13E713B5CDABE8A /* SpotifyConnection.swift */; };
+		AB74146A8F4FBDFBE1B7F703 /* MusicServicesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B230C2A7CD74F1A379951CF5 /* MusicServicesTests.swift */; };
 		ABECCCD47CAB64F4CCDFC553 /* Artwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FF25D78AA631E5A41B8B313 /* Artwork.swift */; };
 		ABFA23B020F37858E358626A /* BluefinWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 865750C407640DAF0D4571F7 /* BluefinWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AC608535D914818A19FC6324 /* MeshConnectionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6226E312B9281C9C1E612A8 /* MeshConnectionsView.swift */; };
@@ -346,6 +366,7 @@
 		C118EC334FC03D5BFD8FEFED /* AppleMusicConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAF0A8663894C26A173CE228 /* AppleMusicConnectionTests.swift */; };
 		C28FBD6BBC426D48A1937E43 /* KaraokeContinuityLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C687D323B772AA3B1A871B01 /* KaraokeContinuityLifecycle.swift */; };
 		C42692D685AE0DB54D5B1D7E /* MeshImageControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 678A863EFC337F759772435E /* MeshImageControls.swift */; };
+		C5A5D85B8253C67B5EA31A62 /* UnifiedMusicLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 405E135C539BF1ECA2A3462B /* UnifiedMusicLibraryView.swift */; };
 		C5C8F63F9166746987128869 /* MusicDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = C161B9D616DEA7BA78CA3269 /* MusicDesign.swift */; };
 		C6231739C6CA06F75BCD50C9 /* HomeAssistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 056DC1B10B8679BB4BFF9872 /* HomeAssistant.swift */; };
 		C6C5113C0D4CEEE467771A49 /* SportsStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92A57ECD46DFF66059C2CC2 /* SportsStoreTests.swift */; };
@@ -383,6 +404,7 @@
 		D7AB5AB67493D8FD2F5D5C90 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = DBCDDCED380E226B8BA1540C /* PrivacyInfo.xcprivacy */; };
 		D8D2E0847E16AEF1BE05C295 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = DBCDDCED380E226B8BA1540C /* PrivacyInfo.xcprivacy */; };
 		D90FE5AFC3B955F226538467 /* TrailersModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B16FA8243019237A7638B76 /* TrailersModels.swift */; };
+		D93B1F98E890DE3AD8F4846D /* UnifiedMusicLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 405E135C539BF1ECA2A3462B /* UnifiedMusicLibraryView.swift */; };
 		DA9A166AED07EB84DB14BA76 /* WatchCompanion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49E55D2D281781288D3567DC /* WatchCompanion.swift */; };
 		DB1D4E0BA2059B9F64FD2DB9 /* SportsPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54132E01D5B3C0A8ABEE63EF /* SportsPresentation.swift */; };
 		DB7D896D4144893819D4FA3F /* OfflineLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D285970E9B54011DA8C30BA /* OfflineLibrary.swift */; };
@@ -423,10 +445,12 @@
 		EB65753346AEFB43AC116417 /* MusicDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = C161B9D616DEA7BA78CA3269 /* MusicDesign.swift */; };
 		EBBFEFD6AE60C3053BA983E7 /* WatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A4EBB1E469987A3EB78192 /* WatchApp.swift */; };
 		ECB3D2907CABE701EB3FFEC2 /* NativeAudioDSP.swift in Sources */ = {isa = PBXBuildFile; fileRef = E88CF800F2A3D9B8F0779C5B /* NativeAudioDSP.swift */; };
+		ECC50369AD5ADDFC34FCE592 /* MusicServicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8590475FAAF224BA2E2C1724 /* MusicServicesView.swift */; };
 		ECC8E1F69E00188A4AF7AE5B /* ProviderHandoffs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18FFDECE868BE15617A6FE95 /* ProviderHandoffs.swift */; };
 		ECF5BE8CED401BEFFED6AE1B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = DBCDDCED380E226B8BA1540C /* PrivacyInfo.xcprivacy */; };
 		EE9447236818A1AE848FB9EB /* KaraokeMicrophone.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7334128659740C5E2692A24 /* KaraokeMicrophone.swift */; };
 		EEA8753713BA4BDC56E53D33 /* MeshRevocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CF2D3232B5B64954B9A7CEB /* MeshRevocation.swift */; };
+		EEE58A61A4A1FACF91CE1464 /* MusicServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC13A93D8B1270E92D920EE7 /* MusicServices.swift */; };
 		EF3D16707A5FD8797E720C4B /* KaraokeContinuityAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7322B01463782B4656C7DD /* KaraokeContinuityAudio.swift */; };
 		EF46E4B5CE0CE0980A9CDB07 /* NativeIntegrations.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63091525FC2417A600865C5 /* NativeIntegrations.swift */; };
 		EFAC73A43F4DAA006B222FA3 /* DeviceMusic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2731F38240322619C234293C /* DeviceMusic.swift */; };
@@ -540,6 +564,7 @@
 /* Begin PBXFileReference section */
 		019EC51DE56B182CB3526E1D /* AppleMusic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMusic.swift; sourceTree = "<group>"; };
 		056DC1B10B8679BB4BFF9872 /* HomeAssistant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeAssistant.swift; sourceTree = "<group>"; };
+		05A9247CB13E713B5CDABE8A /* SpotifyConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotifyConnection.swift; sourceTree = "<group>"; };
 		05B1F9CBDB9782B42D2EC439 /* NativeTitleSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTitleSelection.swift; sourceTree = "<group>"; };
 		0C571608A3F14B07D357FF34 /* SharePlayContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharePlayContractTests.swift; sourceTree = "<group>"; };
 		0CCE1271A6DE0258BD662552 /* BluefinTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = BluefinTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -566,6 +591,7 @@
 		2731F38240322619C234293C /* DeviceMusic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceMusic.swift; sourceTree = "<group>"; };
 		28DA06E996BD91035921718F /* PreviewArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewArtwork.swift; sourceTree = "<group>"; };
 		2DE689159E4853343AA651D0 /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStore.swift; sourceTree = "<group>"; };
+		2E1500F37880810497996292 /* UnifiedMusicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedMusicTests.swift; sourceTree = "<group>"; };
 		2E42514AB51ECAC2803C85E3 /* MusicAssistant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicAssistant.swift; sourceTree = "<group>"; };
 		2E7CA8142BF27D5448AD8712 /* YouTubeVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeVideo.swift; sourceTree = "<group>"; };
 		2FF25D78AA631E5A41B8B313 /* Artwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Artwork.swift; sourceTree = "<group>"; };
@@ -584,6 +610,7 @@
 		3D7322B01463782B4656C7DD /* KaraokeContinuityAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaraokeContinuityAudio.swift; sourceTree = "<group>"; };
 		3DE116ED3D8575226DD2B37A /* BluefinMac.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = BluefinMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3F661FDB4528C9FE378372F5 /* AudioQualityPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioQualityPolicy.swift; sourceTree = "<group>"; };
+		405E135C539BF1ECA2A3462B /* UnifiedMusicLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedMusicLibraryView.swift; sourceTree = "<group>"; };
 		41418B5DDBBF2D43F8D7D23D /* ManagedPairingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedPairingTests.swift; sourceTree = "<group>"; };
 		42BBB6C334A89A0E3BCA2A4B /* OfflineLibraryTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineLibraryTransportTests.swift; sourceTree = "<group>"; };
 		45454C11F9CB4E0BF62FAEBF /* PlaybackController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackController.swift; sourceTree = "<group>"; };
@@ -619,6 +646,7 @@
 		8004301C4A8B9B7CF56DB3F4 /* CoreAdmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreAdmission.swift; sourceTree = "<group>"; };
 		84B30DCC56D593C323C511A0 /* MediaScheduleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaScheduleTests.swift; sourceTree = "<group>"; };
 		8510BA858AF05A7716E9F3AB /* AudioSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSettings.swift; sourceTree = "<group>"; };
+		8590475FAAF224BA2E2C1724 /* MusicServicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicServicesView.swift; sourceTree = "<group>"; };
 		86205CD24EF81DB4E0B3AE27 /* WidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshot.swift; sourceTree = "<group>"; };
 		865750C407640DAF0D4571F7 /* BluefinWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = BluefinWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		88046A0A0996133AAF5BEFED /* KaraokeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaraokeTests.swift; sourceTree = "<group>"; };
@@ -626,6 +654,7 @@
 		8B9BE6359C39645FC464E057 /* TrailersViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrailersViews.swift; sourceTree = "<group>"; };
 		8F1E05FA54088CF8DE6C3607 /* AdaptiveNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveNavigation.swift; sourceTree = "<group>"; };
 		9079883C6976008F4733D1BC /* NativeAssetAdmission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAssetAdmission.swift; sourceTree = "<group>"; };
+		911CD34F2F74EB604EE981D6 /* UnifiedMusicLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedMusicLibrary.swift; sourceTree = "<group>"; };
 		91A5BCC153DF517499560FE0 /* BluefinWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluefinWidgets.swift; sourceTree = "<group>"; };
 		9423B7E30E32E3D9DA203F0C /* WatchLeaseLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLeaseLifecycle.swift; sourceTree = "<group>"; };
 		9766ED29EE5A93A30F92BB33 /* SessionRetirementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRetirementTests.swift; sourceTree = "<group>"; };
@@ -641,12 +670,14 @@
 		AFF2309B1CA75DF4B84355FB /* LiveGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveGuide.swift; sourceTree = "<group>"; };
 		B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedSearch.swift; sourceTree = "<group>"; };
 		B1832D15539C2E2EA3C2B1EF /* KaraokePreparationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaraokePreparationModels.swift; sourceTree = "<group>"; };
+		B230C2A7CD74F1A379951CF5 /* MusicServicesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicServicesTests.swift; sourceTree = "<group>"; };
 		B28593266A15D0DCF100B3A1 /* AudioQuality.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioQuality.swift; sourceTree = "<group>"; };
 		B49DB857C424585BC6F92237 /* IrohSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IrohSettings.swift; sourceTree = "<group>"; };
 		B503551C38AD609E7BD07089 /* NativeIntegrationActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeIntegrationActions.swift; sourceTree = "<group>"; };
 		B7334128659740C5E2692A24 /* KaraokeMicrophone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaraokeMicrophone.swift; sourceTree = "<group>"; };
 		B85C15446CBCC5BD594B4205 /* NativeShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeShortcuts.swift; sourceTree = "<group>"; };
 		BAF0A8663894C26A173CE228 /* AppleMusicConnectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMusicConnectionTests.swift; sourceTree = "<group>"; };
+		BC13A93D8B1270E92D920EE7 /* MusicServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicServices.swift; sourceTree = "<group>"; };
 		BEEE1BC82779FF018C4635A6 /* VisionPlatform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionPlatform.swift; sourceTree = "<group>"; };
 		C138515A395BFA1379042EF8 /* BluefinWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BluefinWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C161B9D616DEA7BA78CA3269 /* MusicDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicDesign.swift; sourceTree = "<group>"; };
@@ -781,6 +812,7 @@
 				41418B5DDBBF2D43F8D7D23D /* ManagedPairingTests.swift */,
 				84B30DCC56D593C323C511A0 /* MediaScheduleTests.swift */,
 				C4C98A866363DAD4AE8BBB0D /* MeshRelayRoutesTests.swift */,
+				B230C2A7CD74F1A379951CF5 /* MusicServicesTests.swift */,
 				D378DA698DCFE1A5912537BD /* NativeFormatTests.swift */,
 				C4951D96A1B8535945F7F30B /* NativeKaraokeTests.swift */,
 				5FAC5D92CC21A4DF2B39C342 /* NativePlaybackFixtures.swift */,
@@ -797,6 +829,7 @@
 				FA08FC051213BA0AAC530C4F /* SportsPresentationTests.swift */,
 				E92A57ECD46DFF66059C2CC2 /* SportsStoreTests.swift */,
 				F5FAAF9EEEE8712CF7973FC1 /* TrailersTests.swift */,
+				2E1500F37880810497996292 /* UnifiedMusicTests.swift */,
 				AD4BCBF72AAF97F87A0DEA95 /* UnifiedSearchTests.swift */,
 				F593F80CA8D70A19A7254966 /* WatchCompanionTests.swift */,
 				1D6CA237E00B3A9DCE8477E4 /* YouTubeVideoTests.swift */,
@@ -875,6 +908,8 @@
 				CF41EA8217CC01ED78F5B230 /* MusicExtras.swift */,
 				D006ABB8323A0134B9F3E64C /* MusicLibraryModel.swift */,
 				5534EB0309DF3248B8DD64A6 /* MusicPlayer.swift */,
+				BC13A93D8B1270E92D920EE7 /* MusicServices.swift */,
+				8590475FAAF224BA2E2C1724 /* MusicServicesView.swift */,
 				9079883C6976008F4733D1BC /* NativeAssetAdmission.swift */,
 				E88CF800F2A3D9B8F0779C5B /* NativeAudioDSP.swift */,
 				47BE634F958F04F003BF6EEF /* NativeRoomProtocol.swift */,
@@ -898,9 +933,12 @@
 				A36875178264392C752B6455 /* SportsScores.swift */,
 				723A92A154BA65DDC7BC4A16 /* SportsSettings.swift */,
 				F8F4534B3596F2D95F39EDB7 /* SportsStore.swift */,
+				05A9247CB13E713B5CDABE8A /* SpotifyConnection.swift */,
 				4B16FA8243019237A7638B76 /* TrailersModels.swift */,
 				8B9BE6359C39645FC464E057 /* TrailersViews.swift */,
 				204622CF419E90AE72B82059 /* TVTopShelf.swift */,
+				911CD34F2F74EB604EE981D6 /* UnifiedMusicLibrary.swift */,
+				405E135C539BF1ECA2A3462B /* UnifiedMusicLibraryView.swift */,
 				B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */,
 				C8408F8A6A7152DBA9996513 /* VideoOptions.swift */,
 				2E7CA8142BF27D5448AD8712 /* YouTubeVideo.swift */,
@@ -1436,6 +1474,8 @@
 				180D6971BD075194B2101332 /* MusicExtras.swift in Sources */,
 				30A8E469DAE5F63A806D9497 /* MusicLibraryModel.swift in Sources */,
 				E4B4A0D1C9C3DF6B184D5971 /* MusicPlayer.swift in Sources */,
+				EEE58A61A4A1FACF91CE1464 /* MusicServices.swift in Sources */,
+				ECC50369AD5ADDFC34FCE592 /* MusicServicesView.swift in Sources */,
 				E411DFE70D68EEDAA2DA09B4 /* NativeAssetAdmission.swift in Sources */,
 				BA860347136C540387259ECE /* NativeAudioDSP.swift in Sources */,
 				F693B483F31548C2F01472F7 /* NativeCarPlay.swift in Sources */,
@@ -1470,9 +1510,12 @@
 				442CA2C22526D5F51F00825D /* SportsScores.swift in Sources */,
 				88DEBCE06138140FA1DD3EB0 /* SportsSettings.swift in Sources */,
 				8B862D2A463A474BB11B7D1D /* SportsStore.swift in Sources */,
+				6AE07355B659E32FDB0E47D7 /* SpotifyConnection.swift in Sources */,
 				9D351540197622B0C1EC84F9 /* TVTopShelf.swift in Sources */,
 				9C93FE807E1337C6C0D5C099 /* TrailersModels.swift in Sources */,
 				984F9003FFC31C5D04466613 /* TrailersViews.swift in Sources */,
+				53A7DE4C11E82D3ECF5E7A40 /* UnifiedMusicLibrary.swift in Sources */,
+				561EA8713388AAA4A3F362A7 /* UnifiedMusicLibraryView.swift in Sources */,
 				4A58F62C6B48576492A01C3F /* UnifiedSearch.swift in Sources */,
 				08CE6F886C4971B999717F53 /* VideoOptions.swift in Sources */,
 				A15FC18F81D614B23AEB0758 /* WatchCompanion.swift in Sources */,
@@ -1530,6 +1573,8 @@
 				20B782EE4425370F11C47F47 /* MusicExtras.swift in Sources */,
 				A09BD06984B2DA35F6ECAF80 /* MusicLibraryModel.swift in Sources */,
 				0D036DE21AD8ACF6F3052240 /* MusicPlayer.swift in Sources */,
+				6B901081CB3B95050BF3EFB6 /* MusicServices.swift in Sources */,
+				36F36333510D978EB7F802E5 /* MusicServicesView.swift in Sources */,
 				B1E3DBE2409E62BF87CC85A6 /* NativeAssetAdmission.swift in Sources */,
 				BF5C1FBF949A718CE2E9C9DC /* NativeAudioDSP.swift in Sources */,
 				D411D49983495E930525B9DD /* NativeCarPlay.swift in Sources */,
@@ -1564,10 +1609,13 @@
 				9520C094B98B6F252705D22E /* SportsScores.swift in Sources */,
 				F7750282BA108521F17157B9 /* SportsSettings.swift in Sources */,
 				E89FECC1D038C3902041B6CD /* SportsStore.swift in Sources */,
+				2B9C30F9B3A703EE5453879F /* SpotifyConnection.swift in Sources */,
 				7176AD0E67C081EC6653ED11 /* TVTopShelf.swift in Sources */,
 				054DAF1C755940CD60C98A8B /* TopShelfSnapshot.swift in Sources */,
 				9E67CE5847954A10F491E5C2 /* TrailersModels.swift in Sources */,
 				A2E2F4A4C3B7455C7088F0FC /* TrailersViews.swift in Sources */,
+				475A4ED2B065479CD43C22FF /* UnifiedMusicLibrary.swift in Sources */,
+				C5A5D85B8253C67B5EA31A62 /* UnifiedMusicLibraryView.swift in Sources */,
 				BC43E1A9FB934E909DC6942E /* UnifiedSearch.swift in Sources */,
 				BEEF40A7258BA8E88F13E2D0 /* VideoOptions.swift in Sources */,
 				DE008E2D960E024E262F8937 /* WatchCompanion.swift in Sources */,
@@ -1625,6 +1673,8 @@
 				2DB38474506A3B641BF62AEE /* MusicExtras.swift in Sources */,
 				575EB4F23D1B50357885BF3B /* MusicLibraryModel.swift in Sources */,
 				12426C61532FC93B52C7D150 /* MusicPlayer.swift in Sources */,
+				99CBE602DD9E09161580C1B5 /* MusicServices.swift in Sources */,
+				97615F555C53C1DC4C0EA0BB /* MusicServicesView.swift in Sources */,
 				F9280781519FE7346295A589 /* NativeAssetAdmission.swift in Sources */,
 				ECB3D2907CABE701EB3FFEC2 /* NativeAudioDSP.swift in Sources */,
 				32722EA3A0DBE305480E9D94 /* NativeCarPlay.swift in Sources */,
@@ -1659,9 +1709,12 @@
 				D6148D8E2F87D2E06B4C8DF8 /* SportsScores.swift in Sources */,
 				12DE54ADCEDAD4834765538A /* SportsSettings.swift in Sources */,
 				335A02DCEE7FF7572026D2F6 /* SportsStore.swift in Sources */,
+				217CFB4531FCC618A156C510 /* SpotifyConnection.swift in Sources */,
 				898CEEA9A3ED896E88E33A5B /* TVTopShelf.swift in Sources */,
 				D90FE5AFC3B955F226538467 /* TrailersModels.swift in Sources */,
 				CD9C48DF9B74677F7337E21D /* TrailersViews.swift in Sources */,
+				1677C13E0538B25BA0945C46 /* UnifiedMusicLibrary.swift in Sources */,
+				9DE9B25F4A30040B373138DF /* UnifiedMusicLibraryView.swift in Sources */,
 				93A0A563ED11661A5C8EE3EF /* UnifiedSearch.swift in Sources */,
 				0945C116129C4BEBBC0D143C /* VideoOptions.swift in Sources */,
 				5B99817265569E81DC5C041D /* VisionPlatform.swift in Sources */,
@@ -1686,6 +1739,7 @@
 				F5AB554CCC67ED4ECCD18B2B /* ManagedPairingTests.swift in Sources */,
 				24744243352FD7FC6545097C /* MediaScheduleTests.swift in Sources */,
 				9B50AA542ADD3F35C570640F /* MeshRelayRoutesTests.swift in Sources */,
+				AB74146A8F4FBDFBE1B7F703 /* MusicServicesTests.swift in Sources */,
 				27EACA61753C36271A00DCE6 /* NativeFormatTests.swift in Sources */,
 				C6FA6FBC3122D174C81DF986 /* NativeKaraokeTests.swift in Sources */,
 				7B529048D78C70B0660E3262 /* NativePlaybackFixtures.swift in Sources */,
@@ -1702,6 +1756,7 @@
 				396332B5DD4ED02B4C5287F4 /* SportsPresentationTests.swift in Sources */,
 				C6C5113C0D4CEEE467771A49 /* SportsStoreTests.swift in Sources */,
 				86FF5C2F89EAE5C62CC23125 /* TrailersTests.swift in Sources */,
+				9D248624221668246E126971 /* UnifiedMusicTests.swift in Sources */,
 				4C534668F133F0AC756F0B40 /* UnifiedSearchTests.swift in Sources */,
 				487AB037E5F03E465ED917B6 /* WatchCompanionTests.swift in Sources */,
 				C7AA716382218C714B12F8B0 /* YouTubeVideoTests.swift in Sources */,
@@ -1758,6 +1813,8 @@
 				110F323927F8A2E9E6650B0D /* MusicExtras.swift in Sources */,
 				37DBC0B0D29851E6F6178ED0 /* MusicLibraryModel.swift in Sources */,
 				702FB15FE4E329C4A2425DAE /* MusicPlayer.swift in Sources */,
+				0EF190577C3385FAF5591D2A /* MusicServices.swift in Sources */,
+				906F7F481425692453CCDA65 /* MusicServicesView.swift in Sources */,
 				539F083F5F00E44C00AF4998 /* NativeAssetAdmission.swift in Sources */,
 				BFE41D00EA94B85CE35A75B8 /* NativeAudioDSP.swift in Sources */,
 				A2FB2ACF6BC94AF9F4CC6280 /* NativeCarPlay.swift in Sources */,
@@ -1792,9 +1849,12 @@
 				1728B6C5819AF13E6CAA1763 /* SportsScores.swift in Sources */,
 				0417BA7D2768339F7370B30C /* SportsSettings.swift in Sources */,
 				E281313CA34EC7435C9666FD /* SportsStore.swift in Sources */,
+				AB0556BE0FA0993E636630C8 /* SpotifyConnection.swift in Sources */,
 				4EEBA461B9406FBE8DB42F51 /* TVTopShelf.swift in Sources */,
 				4F0446970A6D23B95BDC2E2B /* TrailersModels.swift in Sources */,
 				1B2C5ED960F256AB3E6052BB /* TrailersViews.swift in Sources */,
+				214235D761B31DDA656C9E3D /* UnifiedMusicLibrary.swift in Sources */,
+				D93B1F98E890DE3AD8F4846D /* UnifiedMusicLibraryView.swift in Sources */,
 				5246175DF89AEFA224A98A23 /* UnifiedSearch.swift in Sources */,
 				39C8E62F36F70A6FA975D184 /* VideoOptions.swift in Sources */,
 				70BB1BFA18EB02A031CD67B9 /* WatchAPI.swift in Sources */,
@@ -1820,6 +1880,7 @@
 				2F157930CB972FF744FDF487 /* ManagedPairingTests.swift in Sources */,
 				90CBF6092C1237BB2BF0B8D2 /* MediaScheduleTests.swift in Sources */,
 				5C16E591CB72D1D7373E3AEE /* MeshRelayRoutesTests.swift in Sources */,
+				6B0B27E68BB7D25960A2D86C /* MusicServicesTests.swift in Sources */,
 				733A53D6D23B872806DE0899 /* NativeFormatTests.swift in Sources */,
 				E3D2892F2225E71192B5997A /* NativeKaraokeTests.swift in Sources */,
 				0B1E2674ECCF1A866062C076 /* NativePlaybackFixtures.swift in Sources */,
@@ -1836,6 +1897,7 @@
 				AE564236AF23AC4D4B9FD6E6 /* SportsPresentationTests.swift in Sources */,
 				0D1768BA01A3BE5B2913C054 /* SportsStoreTests.swift in Sources */,
 				DCDE9E29569A8E8BE797D593 /* TrailersTests.swift in Sources */,
+				0B0690CF448E5EAFC094FB46 /* UnifiedMusicTests.swift in Sources */,
 				7F7550C29AC6A32B5CCEF21B /* UnifiedSearchTests.swift in Sources */,
 				57B6BBA24BBD37A1DD8204E8 /* WatchCompanionTests.swift in Sources */,
 				5ED10BFA3FD00806B5A6FB4E /* YouTubeVideoTests.swift in Sources */,
