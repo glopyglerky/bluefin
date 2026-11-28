@@ -90,14 +90,17 @@ internal interface CleanupStore {
     fun end()
 }
 
-/** Production state transitions. CoreClient serializes these with all native calls. */
+/** Production state transitions remain serialized. Pure local music readers observe the published account. */
 internal class CleanupCoordinator(private val store: CleanupStore,
     private val request: (String, JSONObject, Account?) -> JSONObject) {
-    private var state = CleanupState()
-    private var unreadable = false
-    private var storageFailed = false
+    @Volatile private var state = CleanupState()
+    @Volatile private var unreadable = false
+    @Volatile private var storageFailed = false
     init { try { state = store.load() } catch (_: Exception) { unreadable = true; state = CleanupState(pending = true) } }
-    val account: Account? get() = state.owner.takeUnless { state.pending || unreadable || storageFailed }
+    val account: Account? get() {
+        val snapshot = state
+        return snapshot.owner.takeUnless { snapshot.pending || unreadable || storageFailed }
+    }
     val cleanupPending get() = state.pending || unreadable || storageFailed
     val cleanupMessage: String get() = when {
         unreadable || storageFailed -> "Sign-out state could not be stored securely. Retry finishing sign out."

@@ -1,6 +1,7 @@
 package org.bluefin.android
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -52,6 +53,45 @@ class CoreClient private constructor(private val context: Context?, store: Clean
     })
     internal constructor(store: CleanupStore, stopReaders: suspend () -> Unit = {}, exchange: (String, JSONObject, Account?) -> JSONObject) : this(null, store, exchange, stopReaders)
     private val mutex = Mutex()
+
+    private val localMusicMutex = Mutex()
+    private var localMusicGeneration = 0L
+    private var localMusicLease: LocalMusicLease? = null
+    internal suspend fun acquireLocalMusic(owner: Account): LocalMusicLease = localMusicMutex.withLock {
+        check(account == owner) { "The music account changed." }
+        val previous = localMusicLease
+        localMusicLease = null
+        withContext(Dispatchers.IO) {
+            previous?.let { localMusicRequest("musicLibraryClear", JSONObject().put("context", it.context)) }
+        }
+        check(account == owner) { "The music account changed." }
+        LocalMusicLease(owner, ++localMusicGeneration, localMusicContext(owner)).also { localMusicLease = it }
+    }
+    internal suspend fun localMusicCall(owner: LocalMusicLease, operation: String, fields: JSONObject,
+        current: () -> Boolean = { true }): JSONObject = localMusicMutex.withLock {
+        if (localMusicLease != owner || account != owner.account || !current()) throw CancellationException("The music account or view changed.")
+        require(fields.optString("context") == owner.context) { "The music context changed." }
+        val reply = withContext(Dispatchers.IO) {
+            if (account != owner.account || !current()) throw CancellationException("The music account or view changed.")
+            localMusicRequest(operation, fields)
+        }
+        if (localMusicLease != owner || account != owner.account || !current()) throw CancellationException("The music account or view changed.")
+        reply
+    }
+    internal suspend fun releaseLocalMusic(owner: LocalMusicLease) = localMusicMutex.withLock {
+        // A retired screen must never clear the replacement screen's cache, even for the same account.
+        if (localMusicLease != owner) return@withLock
+        localMusicLease = null
+        withContext(Dispatchers.IO) { localMusicRequest("musicLibraryClear", JSONObject().put("context", owner.context)) }
+    }
+    private fun localMusicRequest(operation: String, fields: JSONObject): JSONObject {
+        // This path never calls request(), Account.json(), cacheRoot() or environment decoration.
+        val input = localMusicEnvelope(operation, fields)
+        exchange?.let { return it(operation, input, null) }
+        check(NativeCore.available) { "Local music search is unavailable in this build." }
+        return decodeNativeReply(operation, JSONObject(NativeCore.invoke(input.toString())))
+    }
+
     private val cleanup = CleanupCoordinator(store, ::request)
     val account: Account? get() = cleanup.account
     val cleanupPending: Boolean get() = cleanup.cleanupPending

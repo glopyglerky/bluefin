@@ -171,6 +171,9 @@ class MainActivity : ComponentActivity() {
                     "Live TV" -> "Connect a library with Live TV to browse its channels and program guide."
                     else -> "Connect a library to browse your movies, shows, music and saved collections."
                 }, openConnection)
+                model.unifiedMusicRoot && !model.demo && model.core.account != null -> UnifiedMusicScreen(model, television) { item ->
+                    if (item.audio) { offline = false; queueIndex = null; playing = item } else model.select(item)
+                }
                 else -> {
                     Text(model.section, style = MaterialTheme.typography.headlineMedium)
                     val detail = model.selected
@@ -581,6 +584,7 @@ class MainActivity : ComponentActivity() {
                 val pinFocus = remember { FocusRequester() }
                 val httpsFocus = remember { FocusRequester() }
                 val signOutFocus = remember { FocusRequester() }
+                MusicServicesHandoff(model.core.account, television)
                 Text("Optional pinned Iroh route · obtain and verify the peer ID independently")
                 TextEntry(peer, { peer = it }, "Verified peer ID", television,
                     Modifier.fillMaxWidth().focusRequester(peerFocus), next = addressFocus,
