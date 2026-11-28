@@ -269,12 +269,13 @@ class LibraryModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun accountReady(done: () -> Unit) {
+        val destination = section.takeIf { it in setOf("Home", "Sports", "TV Shows", "Movies", "Live TV", "Music", "Search", "Library") } ?: "Home"
         demo = false
         queue = emptyList()
         searchFilters = MediaSearchFilters(); searchFacets = MediaSearchFacets(); facetsOwner = null; homeHistoryGeneration = null
         Artwork.clear()
         done()
-        openSection("Home")
+        openSection(destination)
     }
 
     fun explorePreview() {

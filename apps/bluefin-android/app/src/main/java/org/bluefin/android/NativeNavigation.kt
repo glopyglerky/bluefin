@@ -10,6 +10,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 
 private val destinations = listOf("Home", "Sports", "TV Shows", "Movies", "Live TV", "Music")
+private val compactDestinations = listOf("Home", "TV Shows", "Movies", "Music")
 private fun destinationIcon(name: String): Int = when (name) {
     "Home" -> R.drawable.bluefin_nav_home
     "Sports" -> R.drawable.bluefin_nav_sports
@@ -57,6 +58,16 @@ private fun destinationIcon(name: String): Int = when (name) {
                     Box {
                         TextButton(onClick = { menu = true }) { Text("More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (!expanded) {
+                                listOf("Sports", "Live TV").forEach { title ->
+                                    DropdownMenuItem(
+                                        text = { Text(title) },
+                                        leadingIcon = { Icon(painterResource(destinationIcon(title)), contentDescription = null) },
+                                        onClick = { menu = false; onSection(title) }
+                                    )
+                                }
+                                HorizontalDivider()
+                            }
                             listOf("Search", "Collections", "Queue", "Downloads", "Settings").forEach { title ->
                                 DropdownMenuItem(text = { Text(title) }, onClick = {
                                     menu = false
@@ -69,7 +80,7 @@ private fun destinationIcon(name: String): Int = when (name) {
                 Box(Modifier.weight(1f).fillMaxWidth()) { content() }
                 if (!expanded) {
                     NavigationBar {
-                        destinations.forEach { name ->
+                        compactDestinations.forEach { name ->
                             NavigationBarItem(
                                 selected = selected == name,
                                 onClick = { onSection(name) },

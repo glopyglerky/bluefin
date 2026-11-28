@@ -348,34 +348,59 @@ struct LibraryTabs: View {
         .background(BluefinStyle.background)
         .safeAreaInset(edge: .bottom, spacing: 0) { miniPlayer }
         #else
-        GeometryReader { geometry in
-            let sidebar = geometry.size.width >= 760
-            HStack(spacing: 0) {
-                if sidebar { categorySidebar }
-                ZStack {
-                    ForEach(BluefinCategory.allCases) { category in
-                        if visitedTabs.contains(category.rawValue) {
-                            categoryNavigation(category)
-                                .opacity(selectedTab == category.rawValue ? 1 : 0)
-                                .allowsHitTesting(selectedTab == category.rawValue)
-                                .accessibilityHidden(selectedTab != category.rawValue)
-                                .disabled(selectedTab != category.rawValue)
-                                .zIndex(selectedTab == category.rawValue ? 1 : 0)
-                        }
+        nativeNavigation
+            .background(BluefinStyle.background)
+            .tint(BluefinStyle.accent)
+            #if os(iOS)
+            .modifier(NativeTabBarAccessory(appleMusic: store.appleMusic, deviceMusic: store.deviceMusic))
+            #endif
+        #endif
+    }
+
+    #if !os(tvOS)
+    // The first four remain visible when the system supplies a More tab.
+    private var nativeCategories: [BluefinCategory] { [.home, .shows, .movies, .music, .sports, .liveTV] }
+
+    @ViewBuilder private var nativeNavigation: some View {
+        if #available(iOS 18.0, macCatalyst 18.0, visionOS 2.0, *) {
+            TabView(selection: tabSelection) {
+                ForEach(nativeCategories) { category in
+                    Tab(category.title, systemImage: category.symbol, value: category.rawValue) {
+                        nativeTabContent(category)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .background(BluefinStyle.background)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    miniPlayer
-                    if !sidebar { compactCategories }
+            .tabViewStyle(.sidebarAdaptable)
+        } else {
+            TabView(selection: tabSelection) {
+                ForEach(nativeCategories) { category in
+                    nativeTabContent(category)
+                        .tabItem { Label(category.title, systemImage: category.symbol) }
+                        .tag(category.rawValue)
                 }
             }
         }
-        #endif
     }
+
+    @ViewBuilder private func nativeTabContent(_ category: BluefinCategory) -> some View {
+        if visitedTabs.contains(category.rawValue) {
+            categoryNavigation(category)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if usesPlayerSafeAreaFallback && selectedTab == category.rawValue { miniPlayer }
+                }
+                .accessibilityIdentifier("category-\(category.rawValue)")
+        } else {
+            Color.clear
+        }
+    }
+
+    private var usesPlayerSafeAreaFallback: Bool {
+        #if os(iOS)
+        if #available(iOS 26.0, macCatalyst 26.0, *) { return false }
+        #endif
+        return true
+    }
+    #endif
 
     private func categoryNavigation(_ category: BluefinCategory) -> some View {
         BluefinNavigation {
@@ -513,47 +538,7 @@ struct LibraryTabs: View {
         }
     }
 
-    private var miniPlayer: some View {
-        VStack(spacing: 0) {
-            AppleMusicAccessory(model: store.appleMusic)
-            #if !os(tvOS)
-            DeviceMusicAccessory(model: store.deviceMusic).environmentObject(store)
-            #endif
-            if let playback = store.playback, playback.item.Type == "Audio" {
-                MusicMiniPlayer(playback: playback)
-            }
-        }
-    }
-
-    private var compactCategories: some View {
-        HStack(spacing: 0) {
-            ForEach(BluefinCategory.allCases) { category in
-                Button { select(category.rawValue) } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: category.symbol)
-                            .font(.system(size: 20, weight: selectedTab == category.rawValue ? .semibold : .regular))
-                        Text(category.title).font(.caption2.weight(.semibold))
-                            .lineLimit(2).multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 56)
-                    .foregroundStyle(selectedTab == category.rawValue ? BluefinStyle.accent : BluefinStyle.text)
-                    .background {
-                        if selectedTab == category.rawValue {
-                            Capsule().fill(BluefinStyle.text.opacity(0.10))
-                        }
-                    }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selectedTab == category.rawValue ? .isSelected : [])
-                .accessibilityIdentifier("category-\(category.rawValue)")
-            }
-        }
-        .padding(5)
-        .modifier(BluefinGlassSurface(cornerRadius: 38))
-        .padding(.horizontal, 10).padding(.top, 5).padding(.bottom, 7)
-        .accessibilityElement(children: .contain)
-    }
+    private var miniPlayer: some View { LibraryMiniPlayer() }
 
     #if os(tvOS)
     private var televisionSidebar: some View {
@@ -584,37 +569,48 @@ struct LibraryTabs: View {
     }
     #endif
 
-    private var categorySidebar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                BluefinMark().frame(width: 38, height: 38)
-                Text("Bluefin").font(.system(size: 23, weight: .bold, design: .rounded))
-            }.padding(.horizontal, 8).padding(.vertical, 18)
-            ForEach(BluefinCategory.allCases) { category in
-                Button { select(category.rawValue) } label: {
-                    Label(category.title, systemImage: category.symbol)
-                        .font(.body.weight(selectedTab == category.rawValue ? .semibold : .regular))
-                        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .foregroundStyle(selectedTab == category.rawValue ? BluefinStyle.accent : BluefinStyle.text)
-                        .background {
-                            if selectedTab == category.rawValue {
-                                RoundedRectangle(cornerRadius: 10).fill(BluefinStyle.brand.opacity(0.15))
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selectedTab == category.rawValue ? .isSelected : [])
-                .accessibilityIdentifier("category-\(category.rawValue)")
+
+}
+
+private struct LibraryMiniPlayer: View {
+    @EnvironmentObject private var store: LibraryStore
+    var body: some View {
+        VStack(spacing: 0) {
+            AppleMusicAccessory(model: store.appleMusic)
+            #if !os(tvOS)
+            DeviceMusicAccessory(model: store.deviceMusic).environmentObject(store)
+            #endif
+            if let playback = store.playback, playback.item.Type == "Audio" {
+                MusicMiniPlayer(playback: playback)
             }
-            Spacer(minLength: 12)
         }
-        .padding(12).frame(width: 210)
-        .background(BluefinStyle.secondaryBackground)
-        .overlay(alignment: .trailing) { Rectangle().fill(BluefinStyle.decorativeLine).frame(width: 1) }
     }
 }
+
+#if os(iOS)
+private struct NativeTabBarAccessory: ViewModifier {
+    @EnvironmentObject private var store: LibraryStore
+    @ObservedObject var appleMusic: AppleMusicConnection
+    @ObservedObject var deviceMusic: DeviceMusicLibrary
+
+    private var enabled: Bool {
+        appleMusic.hasPlayback || (deviceMusic.player != nil && !store.deviceMusicVisible)
+            || store.playback?.item.Type == "Audio"
+    }
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.1, macCatalyst 26.1, *) {
+            content.tabViewBottomAccessory(isEnabled: enabled) { LibraryMiniPlayer() }
+        } else if #available(iOS 26.0, macCatalyst 26.0, *) {
+            content.tabViewBottomAccessory {
+                if enabled { LibraryMiniPlayer() }
+            }
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 private struct VideoCategoryView: View {
     @EnvironmentObject private var store: LibraryStore

@@ -667,7 +667,7 @@ struct PublicCatalogExploreView: View {
                         Label("Streaming apps", systemImage: "arrow.up.forward.app")
                     }
                     if let connect {
-                        Button(action: connect) { Label("Connect a library", systemImage: "square.stack") }
+                        Button(action: connect) { Label("Connect", systemImage: "square.stack") }
                     }
                     Button { store.explore() } label: {
                         Label("Explore the sample library", systemImage: "sparkles")
