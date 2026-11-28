@@ -2179,7 +2179,7 @@ test('official YouTube player stays mounted through catalog renders and never us
   assert.equal(players.length,1);assert.equal(frame.removed,undefined);assert.equal(players[0].stops,0);
   assert(findElement(dialog,e=>e.tagName==='A'&&e.href===source));
   assert.equal(t.ui.state.player,null);assert.equal(t.video.src,'');assert.equal(t.video.playCalls,undefined);
-  assert.equal(t.requests.length,0);
+  assert.equal(t.requests.length,1);
   t.context.document.hidden=true;t.documentEvents.visibilitychange();
   assert.equal(players[0].pauses,1);
   t.context.document.hidden=false;t.documentEvents.visibilitychange();

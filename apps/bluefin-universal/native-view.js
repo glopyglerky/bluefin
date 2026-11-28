@@ -1951,7 +1951,7 @@ async function openYouTubePlayer(value,title,returnFocusKey){
    if(document.hidden){fail('Return to this page and reopen the player to watch.');return;}
    window.dispatchEvent?.(new CustomEvent('bluefin-external-playback',{detail:{provider:'youtube'}}));
    message.textContent='Loading YouTube’s player…';
-   const api=await youtubeApi();if(!current())return;
+   const yt=await youtubeApi();if(!current())return;
    if(!youtubeAdmission(eligibility,destination.videoId)||document.hidden){fail('Playback eligibility expired. Reopen the player or open this video on YouTube.');return;}
    const frame=node('iframe');frame.id='bluefin-youtube-frame';frame.title='YouTube player: '+(catalogText(title,256)||'Video');
    frame.width='960';frame.height='540';frame.allowFullscreen=true;
@@ -1962,7 +1962,7 @@ async function openYouTubePlayer(value,title,returnFocusKey){
    if(destination.start)embed.searchParams.set('start',String(destination.start));
    frame.src=embed.href;player.frame=frame;slot.append(frame);consent.remove();privacy.open=false;
    player.timer=setTimeout(()=>fail('YouTube’s player did not become ready. Open this video on YouTube.'),15000);
-   const instance=new api.Player(frame,{
+   const instance=new yt.Player(frame,{
     events:{
      onReady:()=>{if(current()){clearTimeout(player.timer);player.timer=null;message.textContent='Use YouTube’s controls to play.';}},
      onError:event=>fail(youtubePlayerError(event.data)),
