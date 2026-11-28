@@ -392,6 +392,13 @@ struct MeshBrowserLocation: Decodable, Sendable { let url: URL }
 }
 #endif
 
+struct MeshPairingPresentation: Identifiable {
+    let id = UUID()
+    var code: String?
+    var target: MeshReconnectTarget? = nil
+    var context: UUID? = nil
+}
+
 struct MeshPairingView: View {
     @EnvironmentObject private var store: LibraryStore
     @Environment(\.dismiss) private var dismiss
@@ -448,8 +455,11 @@ struct MeshPairingView: View {
                             }
                             Text("Discarding does not make the old invitation reusable.").font(.footnote).foregroundStyle(.secondary)
                         }
-                    } else if reconnectTarget == nil {
-                        Section("Connect with an invitation") {
+                    } else {
+                        Section(reconnectTarget == nil ? "Connect with an invitation" : "Connect this account through Iroh") {
+                            if reconnectTarget != nil {
+                                Text("Use a login invitation from your account on another connected device.")
+                            }
                             Text("Scan a Bluefin QR code, open an invitation image, or paste the full connection code.")
                             TextField("Connection code", text: $code).bluefinAddressInput()
                                 .accessibilityIdentifier("meshConnectionCode")
@@ -465,7 +475,7 @@ struct MeshPairingView: View {
                             Button("Choose photo or screenshot") { photos = true }.disabled(model.busy)
                             #endif
                         }
-                        if !nearby.servers.isEmpty {
+                        if reconnectTarget == nil, !nearby.servers.isEmpty {
                             Section("Nearby Bluefin installations") {
                                 ForEach(nearby.servers) { server in Label(server.name, systemImage: "network") }
                                 Text("Use an invitation from the installation you want to connect. A nearby name alone does not verify its owner.")

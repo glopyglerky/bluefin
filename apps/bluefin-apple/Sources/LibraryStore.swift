@@ -5,7 +5,7 @@ import CryptoKit
 @MainActor final class LibraryStore: ObservableObject {
     @Published var session = SessionVault.load()
     @Published var preview = false
-    @Published var meshInvitationCode: String?
+    @Published var meshPairing: MeshPairingPresentation?
     @Published private(set) var signingOut = false
     @Published var home = HomePage(resume: [], latest: [], nextUp: [])
     @Published private(set) var initialHomeLoaded = false
@@ -166,7 +166,7 @@ import CryptoKit
         preview = false
         libraries = page.Items
         home = .init(resume: [], latest: [], nextUp: [])
-        meshInvitationCode = nil
+        meshPairing = nil
         restoreMusicQueue()
         if let previous {
             // The replacement is already authorized and durable. Retire only
@@ -181,6 +181,19 @@ import CryptoKit
             }
         }
         await refresh()
+    }
+
+    func openMeshPairing(code: String? = nil) {
+        guard !signingOut, meshPairing == nil else { return }
+        if let session {
+            guard let target = MeshReconnectTarget(session: session) else {
+                error = "Sign out before connecting another account."
+                return
+            }
+            meshPairing = MeshPairingPresentation(code: code, target: target, context: accountContext)
+        } else if !preview, let code {
+            meshPairing = MeshPairingPresentation(code: code)
+        }
     }
 
     func handleMeshScene(_ phase: ScenePhase) async {
@@ -867,6 +880,7 @@ import CryptoKit
     func signOut() async {
         guard !signingOut else { return }
         signingOut = true
+        meshPairing = nil
         defer { signingOut = false }
         let previousSession = session
         let deviceTeardown = deviceMusic.stopPlayback()
