@@ -3903,6 +3903,7 @@ async function signOut(){
 }
 function clearImages(){state.imageEpoch++;clearTimeout(artworkScrollTimer);clearTimeout(artworkRetryTimer);for(const controller of imageControllers)controller.abort();imageControllers.clear();artworkPending.clear();artworkMissing.clear();artworkRetries.clear();for(const url of state.images.values())URL.revokeObjectURL(url);state.images.clear();imageSizes.clear();}
 function render(){
+ musicLibrary?.setActive(!pageRetired&&state.route.kind==='music'&&!!state.session);
  if(pageRetired)return;
  appleMusic?.bind();musicServices?.bind();musicLibrary?.bind();
  if(youtubePlayback&&(youtubePlayback.route!==state.route||youtubePlayback.epoch!==state.epoch||state.capability||state.sheet||state.expanded))closeYouTubePlayer(false);

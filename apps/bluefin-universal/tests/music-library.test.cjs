@@ -110,3 +110,76 @@ test('selected local files enter the same index without invented artist or cross
  assert.equal(item.source.provider,'fileImport');assert.deepEqual(item.artists,[]);assert.deepEqual(item.identities,[]);assert.equal(item.durationMs,60000);
  local={catalogId:'device-library',items:[]};f.model.bind();assert.equal(f.model.revision,null);assert.equal(f.model.resources.size,0);
 });
+
+test('identity-bearing text is never truncated into a false duplicate',()=>{
+ const row={Id:'one',Type:'Audio',Name:'A'.repeat(500),Artists:['B'.repeat(500)]};
+ const value=personalObservation(row,'listener');
+ assert.equal(value.title,row.Name);assert.equal(value.artists[0],row.Artists[0]);
+ for(const changed of [
+  {...row,Name:'界'.repeat(342)},
+  {...row,Artists:['界'.repeat(171)]},
+  {...row,Artists:Array.from({length:17},(_,i)=>'Artist '+i)},
+  {...row,Name:'Same\nTitle'},
+  {...row,RunTimeTicks:-1},
+  {...row,ProviderIds:{ISRC:'malformed'}},
+ ])assert.equal(personalObservation(changed,'listener'),null);
+ assert.equal(appleObservation({id:'i.one',type:'library-songs',attributes:{name:'X'.repeat(1025),artistName:'Artist'}},'apple'),null);
+});
+test('recording identity aliases agree or are excluded as contradictory source metadata',()=>{
+ const first='11111111-1111-4111-8111-111111111111',second='22222222-2222-4222-8222-222222222222';
+ const source={Id:'one',Type:'Audio',Name:'Song',ProviderIds:{MusicBrainzTrack:first}};
+ assert.deepEqual(personalObservation(source,'listener').identities,[{namespace:'musicbrainzRecording',id:first}]);
+ assert.equal(personalObservation({...source,ProviderIds:{MusicBrainzTrack:first,MusicBrainzRecording:second}},'listener'),null);
+});
+test('visible music loads remaining pages progressively and stops when leaving the page',async t=>{
+ const queued=[],canceled=new Set();
+ const f=fixture(t,{
+  schedule:task=>{const id=queued.length;queued.push(task);return id;},cancelSchedule:id=>canceled.add(id),
+  personal:async({kind,offset})=>kind==='track'?{Items:Array.from({length:Math.min(100,201-offset)},(_,i)=>({Id:'song'+(offset+i),Type:'Audio',Name:'Song '+(offset+i)})),TotalRecordCount:201}:{Items:[],TotalRecordCount:0}
+ });
+ await f.model.prepare();assert.equal(f.model.summary.total,100);
+ f.model.setActive(true);assert.equal(queued.length,1);
+ await queued[0]();assert.equal(f.model.summary.total,200);assert.equal(queued.length,2);
+ f.model.setActive(false);assert(canceled.has(1));
+ const requests=f.requests.length;await queued[1]();assert.equal(f.requests.length,requests);assert.equal(f.model.summary.total,200);
+ f.model.setActive(true);assert.equal(queued.length,3);await queued[2]();
+ assert.equal(f.model.summary.total,201);assert.equal(f.model.incomplete,false);assert.equal(queued.length,3);
+});
+test('progressive loading pauses on source errors instead of retrying an unavailable provider',async t=>{
+ const queued=[];
+ const f=fixture(t,{schedule:task=>{queued.push(task);return queued.length;},cancelSchedule:()=>{},
+  personal:async({kind})=>{if(kind==='album')throw Error('rate limited');return {Items:[],TotalRecordCount:0};}});
+ f.model.setActive(true);await f.model.prepare();assert.equal(f.model.incomplete,true);assert.equal(queued.length,0);
+ assert.match(f.model.sourceErrors.join(' '),/albums/);
+});
+test('leaving during a provider request fences its late snapshot without clearing cached search',async t=>{
+ const later=deferred();let loading=false;
+ const f=fixture(t,{personal:async({kind,offset})=>{
+  if(kind!=='track')return {Items:[],TotalRecordCount:0};
+  if(offset){loading=true;return later.promise;}
+  return {Items:Array.from({length:100},(_,i)=>({Id:'song'+i,Type:'Audio',Name:'Song '+i})),TotalRecordCount:101};
+ }});
+ await f.model.prepare();const revision=f.model.revision;
+ const pending=f.model.loadMore();await until(()=>loading);f.model.setActive(false);
+ later.resolve({Items:[{Id:'late',Type:'Audio',Name:'Late Song'}],TotalRecordCount:101});
+ await assert.rejects(pending,error=>error.name==='AbortError');
+ assert.equal(f.model.revision,revision);f.model.search('Song 1');assert.equal(f.model.items.length,11);
+ assert(!Array.from(f.model.resources.values()).some(value=>value.Id==='late'));
+});
+test('repeated provider item IDs remain incomplete instead of claiming all pages were read',async t=>{
+ const f=fixture(t,{personal:async({kind,offset})=>kind==='track'?
+  {Items:Array.from({length:100},(_,i)=>({Id:'same'+i,Type:'Audio',Name:'Song '+i})),TotalRecordCount:200}:{Items:[],TotalRecordCount:0}});
+ await f.model.prepare();await f.model.loadMore();
+ assert.equal(f.model.summary.total,100);assert.equal(f.model.incomplete,true);assert(f.model.sourceErrors.length>0);
+});
+test('all selected local files within the index bound enter the cache',async t=>{
+ const f=fixture(t,{personal:async()=>({Items:[],TotalRecordCount:0}),
+  local:()=>({catalogId:'local-account',items:Array.from({length:125},(_,i)=>({id:'local:'+i,title:'Recording '+i,durationSeconds:5}))})});
+ await f.model.prepare();assert.equal(f.model.summary.total,125);assert.equal(f.model.incomplete,false);
+});
+test('the local activity map stays bounded in memory as well as on disk',async t=>{
+ const f=fixture(t);await f.model.prepare();f.model.setHistory(true);
+ for(let i=0;i<510;i++)f.model.remember({id:'entity:'+i});
+ assert.equal(f.model.signals.size,500);
+ assert.equal(JSON.parse(f.persisted.getItem(f.model.historyKey)).entries.length,500);
+});

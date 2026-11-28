@@ -17,41 +17,81 @@ function year(value){const n=typeof value==='number'?value:Number(String(value||
 function duration(value){return Number.isSafeInteger(value)&&value>0&&value<=86400000?value:undefined;}
 function sourceKey(source){return JSON.stringify([source.provider,source.account,source.id]);}
 function uuid(value){return typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);}
+// Identity-bearing text is validated without truncation or character deletion.
+function exactText(value,limit,required=false){
+ if(value===undefined||value===null){if(required)throw Error('Missing music metadata');return undefined;}
+ if(typeof value!=='string'||/[\u0000-\u001f\u007f]/.test(value)||new TextEncoder().encode(value).length>limit)throw Error('Unsupported music metadata');
+ const result=value.trim();if(!result){if(required)throw Error('Missing music metadata');return undefined;}return result;
+}
+function exactNames(value,limit=16,bytes=512){
+ if(value===undefined||value===null)return [];
+ if(!Array.isArray(value)||value.length>limit)throw Error('Unsupported music metadata');
+ return value.map(item=>exactText(item,bytes,true));
+}
+function optionalYear(value){
+ if(value===undefined||value===null||value==='')return undefined;
+ const result=year(value);if(result===undefined)throw Error('Unsupported music year');return result;
+}
+function optionalDuration(value){
+ if(value===undefined||value===null)return undefined;
+ const result=duration(value);if(result===undefined)throw Error('Unsupported music duration');return result;
+}
+function optionalIsrc(value){
+ if(value===undefined||value===null||value==='')return undefined;
+ if(typeof value!=='string'||value.length>32)throw Error('Unsupported recording identity');
+ const result=isrc(value);if(!result)throw Error('Unsupported recording identity');return result;
+}
 function personalObservation(item,account){
- const kind=Object.keys(PERSONAL).find(key=>PERSONAL[key]===item?.Type);
- if(!kind||!validId(item?.Id)||!clean(item.Name))return null;
- if(kind==='playlist'&&item.MediaType!=='Audio'&&item.PlaylistMediaType!=='Audio')return null;
- const ids=new Map(Object.entries(item.ProviderIds||{}).map(([key,value])=>[key.toLowerCase(),value])),identities=[];
- const permitted={artist:[['musicbrainzArtist','musicbrainzartist']],album:[['musicbrainzRelease','musicbrainzalbum'],['musicbrainzReleaseGroup','musicbrainzreleasegroup']],track:[['musicbrainzRecording','musicbrainzrecording']],playlist:[]};
- for(const [namespace,key]of permitted[kind])if(uuid(ids.get(key)))identities.push({namespace,id:ids.get(key).toLowerCase()});
- // A provider namespace is carried only when the API supplies an exact identifier.
- const apple=ids.get('applemusic');
- if(typeof apple==='string'&&(kind==='playlist'?/^pl\.[A-Za-z0-9.-]{1,180}$/.test(apple):/^[1-9][0-9]{0,19}$/.test(apple)))identities.push({namespace:'appleMusicCatalog',id:apple});
- const observation={kind,source:{provider:'personalLibrary',account,id:item.Type+':'+item.Id},title:clean(item.Name),
-  artists:names(item.Artists||(item.ArtistItems||[]).map(row=>row.Name)),identities,genres:names((item.Genres||[]).map(value=>clean(value,32))).slice(0,8),
-  available:item.IsMissing!==true&&item.IsPlaceHolder!==true};
- if(kind==='artist')observation.artists=[];
- if(kind==='track'){observation.album=clean(item.Album)||undefined;observation.isrc=isrc(ids.get('isrc'));observation.durationMs=duration(Math.round(Number(item.RunTimeTicks)/10000));if(typeof item.IsExplicit==='boolean')observation.explicit=item.IsExplicit;}
- observation.year=year(item.ProductionYear);observation.version=clean(item.VersionName,80)||undefined;
- return observation;
+ try{
+  const kind=Object.keys(PERSONAL).find(key=>PERSONAL[key]===item?.Type);
+  if(!kind||!validId(item?.Id))return null;
+  if(kind==='playlist'&&item.MediaType!=='Audio'&&item.PlaylistMediaType!=='Audio')return null;
+  const ids=new Map(Object.entries(item.ProviderIds||{}).map(([key,value])=>[key.toLowerCase(),value])),identities=[];
+  const permitted={artist:[['musicbrainzArtist',['musicbrainzartist']]],album:[['musicbrainzRelease',['musicbrainzalbum']],['musicbrainzReleaseGroup',['musicbrainzreleasegroup']]],track:[['musicbrainzRecording',['musicbrainzrecording','musicbrainztrack']]],playlist:[]};
+  for(const [namespace,keys]of permitted[kind]){
+   const values=Array.from(new Set(keys.map(key=>ids.get(key)).filter(uuid).map(value=>value.toLowerCase())));
+   if(values.length>1)return null;
+   if(values.length&&values[0]!=='00000000-0000-0000-0000-000000000000')identities.push({namespace,id:values[0]});
+  }
+  const apple=ids.get('applemusic');
+  if(typeof apple==='string'&&(kind==='playlist'?/^pl\.[A-Za-z0-9.-]{1,124}$/.test(apple):/^[1-9][0-9]{0,19}$/.test(apple)))identities.push({namespace:'appleMusicCatalog',id:apple});
+  const observation={kind,source:{provider:'personalLibrary',account:exactText(account,512,true),id:item.Type+':'+item.Id},
+   title:exactText(item.Name,1024,true),artists:kind==='artist'?[]:exactNames(item.Artists||(item.ArtistItems||[]).map(row=>row.Name)),
+   identities,genres:exactNames(item.Genres,32,128),available:item.IsMissing!==true&&item.IsPlaceHolder!==true};
+  if(kind==='track'){
+   observation.album=exactText(item.Album,1024);observation.isrc=optionalIsrc(ids.get('isrc'));
+   if(item.RunTimeTicks!==undefined&&item.RunTimeTicks!==null){
+    const ticks=Number(item.RunTimeTicks);if(!Number.isSafeInteger(ticks)||ticks<=0)throw Error('Unsupported music duration');
+    observation.durationMs=optionalDuration(Math.round(ticks/10000));
+   }
+   if(typeof item.IsExplicit==='boolean')observation.explicit=item.IsExplicit;
+  }
+  observation.year=optionalYear(item.ProductionYear);observation.version=exactText(item.VersionName,1024);
+  return observation;
+ }catch(_){return null;}
 }
 function appleObservation(item,account){
- const kind=Object.keys(APPLE).find(key=>'library-'+APPLE[key]===item?.type),a=item?.attributes;
- if(!kind||!validId(item?.id)||!a||!clean(a.name))return null;
- const catalog=(item.relationships?.catalog?.data||[]).find(row=>row.type===APPLE[kind]&&validId(row.id));
- const catalogId=catalog?.id||a.playParams?.catalogId||(kind==='playlist'?a.playParams?.globalId:null);
- const identities=[];
- if(typeof catalogId==='string'&&(kind==='playlist'?/^pl\.[A-Za-z0-9.-]{1,180}$/.test(catalogId):/^[1-9][0-9]{0,19}$/.test(catalogId)))identities.push({namespace:'appleMusicCatalog',id:catalogId});
- const details=catalog?.attributes||{};
- return {kind,source:{provider:'appleMusic',account,id:item.type+':'+item.id},title:clean(a.name),artists:kind==='artist'?[]:names([a.artistName||details.artistName]),
-  album:kind==='track'?clean(a.albumName||details.albumName)||undefined:undefined,identities,
-  isrc:kind==='track'?isrc(a.isrc||details.isrc):undefined,durationMs:kind==='track'?duration(a.durationInMillis||details.durationInMillis):undefined,
-  explicit:a.contentRating==='explicit'?true:a.contentRating==='clean'?false:undefined,year:year(a.releaseDate||details.releaseDate),
-  genres:names((a.genreNames||details.genreNames||[]).map(value=>clean(value,32))).slice(0,8),available:kind==='artist'||!!a.playParams};
+ try{
+  const kind=Object.keys(APPLE).find(key=>'library-'+APPLE[key]===item?.type),a=item?.attributes;
+  if(!kind||!validId(item?.id)||!a)return null;
+  const catalog=(item.relationships?.catalog?.data||[]).find(row=>row.type===APPLE[kind]&&validId(row.id));
+  const catalogId=catalog?.id||a.playParams?.catalogId||(kind==='playlist'?a.playParams?.globalId:null),identities=[];
+  if(typeof catalogId==='string'&&(kind==='playlist'?/^pl\.[A-Za-z0-9.-]{1,124}$/.test(catalogId):/^[1-9][0-9]{0,19}$/.test(catalogId)))identities.push({namespace:'appleMusicCatalog',id:catalogId});
+  const details=catalog?.attributes||{},artist=a.artistName||details.artistName;
+  return {kind,source:{provider:'appleMusic',account:exactText(account,512,true),id:item.type+':'+item.id},
+   title:exactText(a.name,1024,true),artists:kind==='artist'||!artist?[]:exactNames([artist]),
+   album:kind==='track'?exactText(a.albumName||details.albumName,1024):undefined,identities,
+   isrc:kind==='track'?optionalIsrc(a.isrc||details.isrc):undefined,durationMs:kind==='track'?optionalDuration(a.durationInMillis??details.durationInMillis):undefined,
+   explicit:a.contentRating==='explicit'?true:a.contentRating==='clean'?false:undefined,year:optionalYear(a.releaseDate||details.releaseDate),
+   genres:exactNames(a.genreNames||details.genreNames,32,128),available:kind==='artist'||!!a.playParams};
+ }catch(_){return null;}
 }
 function fileObservation(item,account){
- if(!validId(item?.id)||!clean(item.title))return null;
- return {kind:'track',source:{provider:'fileImport',account,id:item.id},title:clean(item.title),artists:[],identities:[],genres:[],durationMs:duration(Math.round(Number(item.durationSeconds)*1000)),available:true};
+ try{
+  if(!validId(item?.id))return null;
+  return {kind:'track',source:{provider:'fileImport',account:exactText(account,512,true),id:item.id},title:exactText(item.title,1024,true),
+   artists:[],identities:[],genres:[],durationMs:item.durationSeconds?optionalDuration(Math.round(Number(item.durationSeconds)*1000)):undefined,available:true};
+ }catch(_){return null;}
 }
 function applePage(raw,kind){
  if(typeof raw!=='string'||raw.length>4096||!raw.startsWith('/v1/me/library/')||raw.includes('\\'))return null;
@@ -64,17 +104,32 @@ class Controller{
   this.options=options;this.engine=null;this.contextKey=null;this.contextEpoch=null;this.generation=0;this.busy=false;this.destroyed=false;
   this.observations=new Map();this.resources=new Map();this.cursors=new Map();this.revision=null;this.summary=null;this.items=[];this.total=0;this.hasMore=false;
   this.query='';this.kind='';this.offset=0;this.expanded=null;this.problem='';this.unavailable='';this.sourceErrors=[];this.skipped=0;this.atLimit=false;
-  this.historyEnabled=false;this.signals=new Map();this.recommended=[];this.reasons=new Map();this.notificationPending=false;this.appleMusic=null;this.appleGeneration=null;this.appleConnected=false;
+  this.historyEnabled=false;this.signals=new Map();this.recommended=[];this.reasons=new Map();this.notificationPending=false;this.appleMusic=null;this.appleGeneration=null;this.appleConnected=false;this.localLoaded=false;this.localOverflow=false;this.active=false;this.automaticPaused=false;this.loadTimer=null;
   this.listener=event=>{if(event.key===this.historyKey){this.loadHistory();this.recommend();this.notify();}};
   root.addEventListener?.('storage',this.listener);
+  this.visibilityListener=()=>{if(root.document?.visibilityState==='hidden')this.suspendLoading();else {this.scheduleMore();this.notify();}};
+  root.document?.addEventListener?.('visibilitychange',this.visibilityListener);
  }
  context(){return this.options.context();}
  notify(){if(this.notificationPending||this.destroyed)return;this.notificationPending=true;queueMicrotask(()=>{this.notificationPending=false;if(!this.destroyed)this.options.changed?.();});}
  current(generation){const context=this.context();return !this.destroyed&&generation===this.generation&&context.available&&context.key===this.contextKey&&context.epoch===this.contextEpoch;}
  assert(generation){if(!this.current(generation))throw canceled();}
  clearEngine(){if(this.engine&&this.contextKey){try{this.engine.webMusicLibraryClear(JSON.stringify({context:this.contextKey}));}catch(_){}}}
+ cancelScheduled(){if(this.loadTimer!==null){(this.options.cancelSchedule||clearTimeout)(this.loadTimer);this.loadTimer=null;}}
+ suspendLoading(){this.cancelScheduled();if(this.busy){this.generation++;this.controller?.abort();this.controller=null;this.busy=false;}}
+ setActive(active){this.active=!!active;if(!this.active)this.suspendLoading();else this.scheduleMore();}
+ scheduleMore(){
+  if(!this.active||this.automaticPaused||this.busy||this.loadTimer!==null||!this.revision||!this.incomplete||this.atLimit||this.sourceErrors.length||this.problem||this.unavailable||root.document?.visibilityState==='hidden')return;
+  this.loadTimer=(this.options.schedule||setTimeout)(async()=>{
+   this.loadTimer=null;
+   if(!this.active||this.automaticPaused||root.document?.visibilityState==='hidden')return;
+   try{await this.loadMore();}catch(_){/* The current operation owns its visible error. */}
+  },250);
+ }
+ pauseAutomatic(){this.automaticPaused=true;this.suspendLoading();this.notify();}
+ resumeAutomatic(){this.automaticPaused=false;if(this.busy)return;return this.loadMore().catch(()=>{});}
  reset(){
-  this.generation++;this.controller?.abort();this.controller=null;this.busy=false;this.clearEngine();
+  this.cancelScheduled();this.generation++;this.controller?.abort();this.controller=null;this.busy=false;this.clearEngine();this.localLoaded=false;this.localOverflow=false;
   this.observations.clear();this.resources.clear();this.cursors.clear();this.revision=null;this.summary=null;this.items=[];this.total=0;this.hasMore=false;
   this.offset=0;this.expanded=null;this.sourceErrors=[];this.skipped=0;this.atLimit=false;this.recommended=[];this.reasons.clear();this.problem='';
  }
@@ -110,7 +165,7 @@ class Controller{
  }
  async loadMore(refresh=false){
   this.bind();if(this.busy||!this.context().available)return;
-  if(refresh)this.reset();
+  if(refresh){this.reset();this.automaticPaused=false;}
   const generation=this.generation;this.busy=true;this.problem='';this.sourceErrors=[];this.notify();
   const controller=this.controller=new AbortController();
   try{
@@ -122,16 +177,20 @@ class Controller{
     }catch(error){this.assert(generation);this.unavailable='Local unified search is unavailable in this browser. You can still browse each library below. No library data was sent to another server.';return;}
    }
    const local=this.localSnapshot;
-   for(const resource of (local?.items||[]).slice(0,100)){
-    const observation=fileObservation(resource,clean(local.catalogId,120)||'device');if(!observation)continue;
-    const key=sourceKey(observation.source);this.observations.set(key,observation);this.resources.set(key,resource);
+   if(!this.localLoaded){
+    this.localOverflow=(local?.items||[]).length>MAX_ITEMS;
+    for(const resource of (local?.items||[]).slice(0,MAX_ITEMS)){
+     const observation=fileObservation(resource,local.catalogId||'device');if(!observation){this.skipped++;continue;}
+     const key=sourceKey(observation.source);this.observations.set(key,observation);this.resources.set(key,resource);
+    }
+    this.localLoaded=true;
    }
    const jobs=[];
    if(typeof this.options.personal==='function')for(const kind of KINDS)jobs.push({provider:'personalLibrary',kind});
    if(this.appleConnected)for(const kind of KINDS)jobs.push({provider:'appleMusic',kind});
    const remaining=Math.max(0,MAX_ITEMS-this.observations.size);
    const active=jobs.filter(job=>!this.cursors.get(job.provider+':'+job.kind)?.done).slice(0,Math.ceil(remaining/PAGE_SIZE));
-   if(!active.length){this.atLimit=remaining===0&&jobs.some(job=>!this.cursors.get(job.provider+':'+job.kind)?.done);this.publish();return;}
+   if(!active.length){this.atLimit=this.localOverflow||remaining===0&&jobs.some(job=>!this.cursors.get(job.provider+':'+job.kind)?.done);this.publish();return;}
    const pages=await Promise.allSettled(active.map(job=>this.fetchPage(job,generation,controller.signal)));
    this.assert(generation);
    for(let i=0;i<pages.length;i++){
@@ -147,9 +206,9 @@ class Controller{
     }
     this.skipped+=page.skipped;
    }
-   this.assert(generation);this.atLimit=this.observations.size>=MAX_ITEMS&&jobs.some(job=>!this.cursors.get(job.provider+':'+job.kind)?.done);this.publish();
+   this.assert(generation);this.atLimit=this.localOverflow||this.observations.size>=MAX_ITEMS&&jobs.some(job=>!this.cursors.get(job.provider+':'+job.kind)?.done);this.publish();
   }catch(error){if(this.current(generation)&&error?.name!=='AbortError')this.problem=String(error.message||error);throw error;}
-  finally{if(this.current(generation)){this.busy=false;this.controller=null;this.notify();}}
+  finally{if(this.current(generation)){this.busy=false;this.controller=null;this.notify();this.scheduleMore();}}
  }
  async fetchPage(job,generation,signal){
   const key=job.provider+':'+job.kind,previous=this.cursors.get(key)||{offset:0,next:null,seen:[]};
@@ -173,10 +232,13 @@ class Controller{
    done=!next;total=Number.isSafeInteger(value.meta?.total)?value.meta.total:null;
    if(next&&!raw.length)throw Error('Apple Music returned an empty page before the library finished.');
   }
-  const rows=[];let skipped=0;
+  const rows=[],seenSources=new Set();let skipped=0;
   for(const resource of raw){
    const observation=job.provider==='personalLibrary'?personalObservation(resource,this.context().account):appleObservation(resource,this.appleAccount);
-   if(!observation||observation.kind!==job.kind){skipped++;continue;}rows.push({observation,resource});
+   if(!observation||observation.kind!==job.kind){skipped++;continue;}
+   const source=sourceKey(observation.source);
+   if(seenSources.has(source)||this.observations.has(source))throw Error('This source changed while its pages were loading. Refresh the library.');
+   seenSources.add(source);rows.push({observation,resource});
   }
   return {rows,skipped,cursor:{offset:previous.offset+raw.length,next,done,total,seen:next?previous.seen.concat(next).slice(-200):previous.seen}};
  }
@@ -213,7 +275,7 @@ class Controller{
  saveHistory(){
   if(!this.historyEnabled)return;
   const entries=Array.from(this.signals.values()).sort((a,b)=>(b.lastSelectedDay||0)-(a.lastSelectedDay||0)).slice(0,500),value=JSON.stringify({enabled:true,entries});
-  try{const storage=this.storage();if(!storage)throw Error();storage.setItem(this.historyKey,value);if(storage.getItem(this.historyKey)!==value)throw Error();}
+  try{const storage=this.storage();if(!storage)throw Error();storage.setItem(this.historyKey,value);if(storage.getItem(this.historyKey)!==value)throw Error();this.signals=new Map(entries.map(row=>[row.id,row]));}
   catch(_){this.historyEnabled=false;this.signals.clear();throw Error('Local history could not be saved. Recommendations remain off.');}
  }
  eraseHistory(disable=true){
@@ -290,8 +352,9 @@ class Controller{
   const state=element('p',this.busy?'Loading library sources…':this.atLimit?'This device index reached its limit of 10,000 source items. Browse a source below to see more.':this.incomplete?'Search covers loaded music. More library items may be available.':'All available pages loaded for the connected sources.','secondary');state.setAttribute('role','status');panel.append(state);
   if(this.skipped)panel.append(element('p',this.skipped+' source items could not be indexed with reliable music metadata. They remain available in their original library.','secondary'));
   for(const error of this.sourceErrors)panel.append(element('p',error,'notice'));
-  const actions=element('div',undefined,'actions'),more=this.button(this.summary?'Load more library':'Load library',()=>this.loadMore()),refresh=this.button('Refresh library',()=>this.loadMore(true),'plain');
-  more.disabled=this.busy||this.atLimit||!!this.summary&&!this.incomplete;refresh.disabled=this.busy;actions.append(more,refresh);panel.append(actions);
+  const actions=element('div',undefined,'actions'),refresh=this.button('Refresh library',()=>this.loadMore(true),'plain');
+  if(this.incomplete&&!this.atLimit){const loading=this.busy||this.loadTimer!==null;const more=this.button(loading?'Pause loading':this.summary?'Load remaining library':'Load library',()=>loading?this.pauseAutomatic():this.resumeAutomatic());actions.append(more);}
+  refresh.disabled=this.busy;actions.append(refresh);panel.append(actions);
   const privacy=element('details',undefined,'unified-music-preferences');privacy.append(element('summary','Local recommendations and privacy'));
   privacy.append(element('p','Search and library matching run on this device. Browser AI is unavailable; no library metadata is sent to a remote model.','secondary'));
   const label=element('label'),toggle=element('input');toggle.type='checkbox';toggle.checked=this.historyEnabled;toggle.onchange=()=>this.setHistory(toggle.checked);toggle.id='unified-history';label.append(toggle,document.createTextNode('Use my selections and likes for recommendations on this device'));privacy.append(label);
@@ -302,7 +365,7 @@ class Controller{
   if(this.problem){const status=element('p',this.problem,'notice');status.setAttribute('role','status');panel.append(status);}
   return panel;
  }
- destroy(){this.reset();this.destroyed=true;this.signals.clear();root.removeEventListener?.('storage',this.listener);}
+ destroy(){this.active=false;this.reset();this.destroyed=true;this.signals.clear();root.removeEventListener?.('storage',this.listener);root.document?.removeEventListener?.('visibilitychange',this.visibilityListener);}
 }
 const api={Controller,create:options=>new Controller(options),personalObservation,appleObservation,fileObservation,applePage,sourceKey,KINDS,MAX_ITEMS};
 if(typeof module==='object'&&module.exports)module.exports=api;else root.BluefinMusicLibrary=Object.freeze(api);
