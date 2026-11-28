@@ -175,7 +175,7 @@ pub struct LibraryIndex {
     pub(crate) revision: String,
     pub(crate) entities: Vec<Entity>,
     pub(crate) explicit: Vec<Option<bool>>,
-    pub(crate) search: search::SearchIndex,
+    search: search::SearchIndex,
     summary: ReplaceResponse,
 }
 
