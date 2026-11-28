@@ -12,7 +12,15 @@ enum RustBridge {
         if !cleanup { try Task.checkCancellation() }
         var request = fields
         request["operation"] = operation
-        request["relayAllowlist"] = Bundle.main.object(forInfoDictionaryKey: "BluefinMeshRelayAllowlist") as? [String] ?? []
+        let approvedRelays = Bundle.main.object(forInfoDictionaryKey: "BluefinMeshRelayAllowlist") as? [String] ?? []
+        switch operation {
+        case "localAssistPrepare", "localAssistComplete", "localAssistCancel":
+            guard session == nil else {
+                throw BluefinError.message("Local assistance cannot use an account connection.")
+            }
+        default:
+            request["relayAllowlist"] = approvedRelays
+        }
         if let session {
             request["server"] = session.server
             request["token"] = session.token
@@ -35,9 +43,7 @@ enum RustBridge {
                 request["iroh"] = ["peerId": pin, "peerAddress": address]
             }
         }
-        request = MeshRelayRoutes.applyingApprovedFallback(
-            to: request,
-            approvedRelays: Bundle.main.object(forInfoDictionaryKey: "BluefinMeshRelayAllowlist") as? [String] ?? [])
+        request = MeshRelayRoutes.applyingApprovedFallback(to: request, approvedRelays: approvedRelays)
         if let allowHttp = request.removeValue(forKey: "allowHttp") { request["allowLocalHttp"] = allowHttp }
         let data = try JSONSerialization.data(withJSONObject: request)
         let (response, decoded) = try await Task.detached(priority: .userInitiated) { () -> (Data, Result<T, Error>) in
@@ -65,9 +71,9 @@ enum RustBridge {
                 }
             }
         }.value
-        // Pairing receipts must reach their caller even after cancellation so
-        // it can persist the exact outcome before honoring the cancellation.
-        if Task.isCancelled && !["releasePlayback", "stopPlaybackProxy", "meshCloseResources", "meshLocalSignOut", "meshRevoke", "meshBegin", "meshFinish", "meshStatus"].contains(operation) {
+        // Pairing receipts and local-assistance tickets reach their caller
+        // after cancellation so it can persist or release the exact result.
+        if Task.isCancelled && !["releasePlayback", "stopPlaybackProxy", "meshCloseResources", "meshLocalSignOut", "meshRevoke", "meshBegin", "meshFinish", "meshStatus", "localAssistPrepare"].contains(operation) {
             if operation == "playback" { try await cleanupPlaybackResponse(response, session: session) }
             throw CancellationError()
         }
