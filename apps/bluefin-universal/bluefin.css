@@ -777,17 +777,28 @@ svg{stroke-width:1.9}
 .apple-music-queue .apple-music-item-row[aria-current=true]{background:var(--tint)}
 .apple-music-mini>img{display:block;flex:none;width:44px;height:44px;object-fit:cover;border-radius:8px}
 .apple-music-mini>button:not(.grow){flex:none;min-width:44px;min-height:44px;padding:8px}
+.apple-music-placeholder{display:grid;place-items:center;aspect-ratio:1;min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--tint);color:var(--muted);font-size:2rem}
+.apple-music-card>.apple-music-placeholder{width:100%;margin-bottom:6px}
+.apple-music-item-row>.apple-music-placeholder{flex:none;width:56px;height:56px;font-size:24px}
+.apple-music-detail-header>.apple-music-placeholder{flex:0 1 200px;width:min(100%,200px);border-radius:20px}
+.apple-music-now-playing>.apple-music-placeholder{flex:none;width:88px;height:88px;border-radius:14px}
+.apple-music-mini>.apple-music-placeholder{flex:none;width:44px;height:44px;border-radius:8px;font-size:22px}
+.apple-music-item-menu{min-width:0;max-width:100%}
+.apple-music-item-menu>summary{min-width:68px;min-height:44px;padding:10px 14px;border:1px solid var(--control-line);border-radius:12px;background:var(--secondary);cursor:pointer;list-style-position:inside}
+.apple-music-item-menu[open]>summary{margin-bottom:8px}
+.apple-music-item-menu>button{display:block;width:100%;margin-top:6px}
+.apple-music-item-menu>div{display:grid;gap:8px;min-width:0}
 @media(max-width:560px){
  .apple-music-library-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,126px),1fr));gap:12px}
  .apple-music-card{padding:10px}
  .apple-music-item-row{flex-wrap:wrap;gap:10px 14px}
  .apple-music-item-row>.actions{flex-basis:100%;justify-content:flex-start;margin-inline-start:70px}
  .apple-music-detail-header{align-items:flex-start;gap:18px}
- .apple-music-detail-header>img{margin-inline:auto}
+ .apple-music-detail-header>img,.apple-music-detail-header>.apple-music-placeholder{margin-inline:auto}
  .apple-music-player{padding:16px}
 }
 @media(forced-colors:active){
- .apple-music-card,.apple-music-player{border-color:CanvasText}
+ .apple-music-card,.apple-music-player,.apple-music-placeholder{border-color:CanvasText}
  .apple-music-categories button[aria-pressed=true],.apple-music-categories button[aria-current=page]{background:Highlight;color:HighlightText;border-color:Highlight}
  .apple-music-queue .apple-music-item-row[aria-current=true]{outline:2px solid Highlight;outline-offset:-2px}
 }
