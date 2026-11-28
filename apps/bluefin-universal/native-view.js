@@ -627,9 +627,13 @@ function specialistRecord(record){
  if(!(id.kind.startsWith('tmdb')?/^[1-9][0-9]{0,14}$/:uuidText).test(value))return null;
  const source=id.kind.startsWith('tmdb')?'TMDB':'MusicBrainz';
  const image=record.artwork?.url,creditUrl=record.artwork?.sourceUrl;
- const assets=typeof image==='string'&&/^https:\/\/(?:image\.tmdb\.org\/t\/p\/w342\/|coverartarchive\.org\/release(?:-group)?\/)/.test(image)&&
+ let assets=typeof image==='string'&&/^https:\/\/(?:image\.tmdb\.org\/t\/p\/w342\/|coverartarchive\.org\/release(?:-group)?\/)/.test(image)&&
   typeof creditUrl==='string'&&/^https:\/\/(?:www\.themoviedb\.org|musicbrainz\.org)\//.test(creditUrl)?
   {art:image,credit:catalogText(record.artwork.credit,120)||source,creditUrl}:{};
+ if(!assets.art&&id.kind==='musicBrainzReleaseGroup'){
+  assets={art:'https://coverartarchive.org/release-group/'+value+'/front-250',
+   credit:'Cover Art Archive',creditUrl:'https://musicbrainz.org/release-group/'+value+'/cover-art'};
+ }
  return {catalogRef:{kind:kind[0],value},id:id.kind+':'+value,category:kind[1],kind:kind[2],name:title,
   artist:kind[0]==='artist',source,year:Number.isInteger(record.year)?String(record.year):'',
   description:catalogText(record.summary,4000),imdbId:typeof record.imdbId==='string'&&filmId.test(record.imdbId)?record.imdbId:null,...assets};

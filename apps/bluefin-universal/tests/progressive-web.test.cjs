@@ -793,9 +793,8 @@ test('public music uses the specialist catalog without a library and opens credi
  const artist='a74b1b7f-71a5-4011-9441-d0b5e4122711',album='b168aa16-81a2-43cb-99de-54d940ab4541';
  const record=(kind,value,title,fields={})=>({id:{kind,value},title,...fields});
  const artistRecord=record('musicBrainzArtist',artist,'Radiohead');
+ const cover='https://coverartarchive.org/release-group/'+album+'/front-250';
  const albumRecord=record('musicBrainzReleaseGroup',album,'OK Computer',{
-  artwork:{url:'https://coverartarchive.org/release-group/'+album+'/front-250',credit:'Cover Art Archive',
-   sourceUrl:'https://musicbrainz.org/release-group/'+album+'/cover-art'},
   credits:[{id:artistRecord.id,name:'Radiohead',role:'Performer'}],
  });
  const t=setup({apiResponse:url=>{
@@ -811,9 +810,15 @@ test('public music uses the specialist catalog without a library and opens credi
  assert(albums.window,'catalog pages use a bounded range');
  await albums.window.request(albums.window.next);t.ui.render();
  const card=findElement(t.root,e=>String(e.dataset.focusKey).includes('musicBrainzReleaseGroup:'+album));
+ assert(findElement(card,e=>e.src===cover));
  await card.listeners.click();
  assert.equal(t.ui.state.route.title,'OK Computer');
- assert(findElement(t.root,e=>String(e.src).endsWith('/front-250')));
+ const image=findElement(t.root,e=>e.src===cover);
+ assert(image);
+ assert.equal(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Cover Art Archive').href,
+  'https://musicbrainz.org/release-group/'+album+'/cover-art');
+ image.onerror();
+ assert(!findElement(t.root,e=>e.src===cover));
  const credit=findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.includes('Radiohead'));
  await credit.listeners.click();
  assert.equal(t.ui.state.route.title,'Radiohead');
