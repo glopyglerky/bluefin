@@ -2,9 +2,9 @@
 
 ## Native feature
 
-The Apple clients use Apple's MusicKit framework directly. From Music or Settings → Music services → Apple Music, the user explicitly grants system Media & Apple Music access. Bluefin then checks MusicSubscription, searches catalog songs, pages through the user's songs, and plays selected content with ApplicationMusicPlayer. Standard pause, resume, previous, next, seek and queue controls operate on that player. Exact Apple Music song, album and playlist offers can enter the same player after official catalog lookup. Provider metadata is not treated as proof of subscription access.
+The Apple clients use Apple's MusicKit framework directly. From Music or Settings → Music services → Apple Music, the user explicitly grants system Media & Apple Music access. Bluefin checks MusicSubscription separately from authorization and immediately loads the real library without requiring a search or a Bluefin server connection. Playlists, artists, albums and songs have independent loading, empty, error and retry states. Library pages, artist albums, album tracks and playlist entries can continue beyond the first response. Catalog search and charts remain available when the personal library is empty or unavailable. ApplicationMusicPlayer owns playback, with a global mini-player and a full player for pause, resume, previous, next, seek, shuffle, repeat and queue selection. Navigating between tabs preserves that player. Exact Apple Music song, album and playlist offers can enter the same player after official catalog lookup. Provider metadata is not treated as proof of subscription access.
 
-MusicKit uses the Apple Media account already signed in on the device. Bluefin does not collect an Apple password or create a separate arbitrary-Apple-account sign-in. Local connection intent is scoped to the signed-in Bluefin server/user identity. Results and the provider queue remain in memory. Bluefin sign-out or local Apple Music disconnect clears the results, stops the player, cancels pending work, and prevents late authorization/search/playback results from being adopted. System permission revocation remains in the device's Settings.
+MusicKit uses the Apple Media account already signed in on the device. Bluefin does not collect an Apple password or create a separate arbitrary-Apple-account sign-in. Local connection intent is scoped to device mode or the current Bluefin server/user identity. An approved connection restores without repeating the system permission prompt; this still rechecks current authorization and subscription capability. Results and the provider queue remain in memory. A Bluefin account transition or local Apple Music disconnect clears the results, stops the player, cancels pending work, and prevents late authorization/search/playback results from being adopted. Readable library data is retained when a subscription check fails, while playback remains disabled until its capability is verified. System permission revocation remains in the device's Settings.
 
 The native app uses automatic MusicKit developer-token management. It does not call the browser token endpoint and does not require a private Apple key in the app bundle.
 
@@ -14,7 +14,7 @@ The native app uses automatic MusicKit developer-token management. It does not c
 2. Use the associated developer team and matching signing profile. This source change does not alter an Apple Developer account or provisioning profile.
 3. The four target Info property lists and XcodeGen source include NSAppleMusicUsageDescription. Build project generation must run in the admitted Forge lane.
 4. Validate consent, denial, system permission revocation, subscriber/non-subscriber behavior, storefront availability, account change, background audio, queue changes, and AirPlay on signed physical devices with an authorized Apple Music subscription.
-5. Native framework playback is available on the current iOS/tvOS 15 deployment baseline; library-song requests require iOS/tvOS 16 or later. The current Catalyst and visionOS targets meet their library API baseline. The UI keeps catalog search available when library requests are unavailable.
+5. Native framework playback is available on the current iOS/tvOS 15 deployment baseline; library requests require iOS/tvOS 16 or later. The current Catalyst and visionOS targets meet their library API baseline. The UI keeps catalog search available when library requests are unavailable.
 
 ## Media ownership
 
@@ -26,9 +26,10 @@ Exact-link parsing only accepts HTTPS music.apple.com song/album/playlist identi
 
 ## Verification boundaries
 
-AppleMusicConnectionTests covers cancelled consent, Bluefin account replacement, signed-out/reconnected lifetimes and strict catalog-link selection. These tests do not exercise Apple's subscription service or prove that a device streamed audio.
+AppleMusicConnectionTests includes injected request tests for successful approval loading a library without a query or server session, restored consent, empty libraries, unknown playback capability, independent category failure/retry, paging and refresh retention, and late data after account retirement. It also covers cancelled consent, account replacement and strict catalog-link selection. These tests do not exercise Apple's subscription service or prove that a device streamed audio.
 
 Source integration is distinct from:
+
 - successful target compilation and XCTest in Forge;
 - a signed build with the correct App Service;
 - real user authorization, subscription playback and provider policy review.
@@ -52,7 +53,7 @@ This implementation uses the official playback path. Distribution remains subjec
 
 ## Web and browser clients
 
-The browser loads Apple's hosted MusicKit v3 SDK only when the user opens Apple Music. Apple sign-in starts only from the explicit Connect button after setup completes. Music and account settings expose the same connection screen; exact Apple Music offers expose Play in Bluefin. Catalog/library results, standard transport controls and a separate mini-player use official MusicKit APIs. User tokens stay with the SDK and are not sent to the Bluefin server.
+The browser loads Apple's hosted MusicKit v3 SDK only when the user opens Apple Music. Apple sign-in starts only from the explicit Connect button after setup completes. The Music destination opens a full page for the provider; exact Apple Music offers retain Play in Bluefin in a title sheet. Once approved, the browser loads playlists, artists, albums and songs without a query. Categories page independently, and a failed category does not erase completed results or stop the current queue. Artist, album and playlist details retain their source identity and offer progressive relationship paging. Standard transport, shuffle, repeat, queue selection, Play Next and Add to Queue use official MusicKit APIs. A persistent mini-player opens the full player; ordinary route changes preserve playback. User tokens stay with the SDK and are not sent to the Bluefin server.
 
 The browser adapter currently requires an authenticated HTTPS session on the server's own Bluefin origin. A separately hosted page or mesh-only browser connection does not reuse or export credentials to obtain a web token. Native Apple clients keep their independent on-device MusicKit route.
 
@@ -77,9 +78,17 @@ The signer uses ring 0.17.14, already present in the workspace lockfile, and the
 
 The client renews the bounded developer token through the same authenticated endpoint only when its Apple Music queue is stopped. MusicKit.configure creates a new instance, so it is never used to refresh an active queue. A session that expires during playback keeps Pause and Stop available and asks for an explicit renewal before further playback actions. The token is app-level developer authorization; MusicKit separately owns the user authorization and subscription decision. Account changes, disconnect and page exit cancel private work and immediately stop provider output; any late authorization/play completion is drained and cleared before another account/player is admitted. The browser bluefin-external-playback event accepts waitUntil(promise) so Bluefin, MusicKit and visible YouTube await asynchronous retirement.
 
+### Browser library and queue behavior
+
+Library and catalog searches request at most 25 results per type, matching the documented library-search maximum. Collection and relationship pages request 50 items and follow the provider's bounded relative next paths. Results have no fixed 500-song ceiling. Rendering does not trigger requests or authorization.
+
+Library albums and playlists remain actual library-albums and library-playlists resources with their original IDs and play parameters. Fetched ordered tracks hydrate the provider resource's relationships.tracks.data for MusicKit's public setQueue and playLater calls. This preserves repeated playlist occurrences; passing all repeated tracks as separate top-level descriptors would allow the SDK to collapse duplicate IDs. A selected occurrence uses the public changeToMediaAtIndex operation after queue creation. Further pages are appended near the end of the queue or through an explicit load action. An append failure leaves the current queue playing and offers retry. Video entries are displayed with a provider link where one is available and are not put into the audio queue.
+
+Reopening the current prepared browser session preserves its library and queue. Initial page setup deliberately does not adopt authorization left by another Bluefin user: setup and the explicit Apple sign-in remain separate. An expired or failed developer-token renewal cannot silently recreate an active player.
+
 ### Browser qualification
 
-The Apple Music Node tests use an injected SDK double. They verify explicit consent, late authorization, discarded private results, expiry during exact-title resolution, late-play retirement and exact URL/pagination boundaries. They do not prove provider authentication or actual protected audio playback. Server unit tests verify ES256 signatures, bounded claims, authenticated user requirements, exact origins, rate limits and missing configuration.
+The Apple Music Node tests use an injected SDK double. They verify immediate four-category browsing, documented search limits, more than 500 songs, independent errors, library container identity and repeated playlist occurrences, nested details, same-session restoration, direct-gesture consent, late authorization and account data, failed replacement and queue-append retirement, expiry, and strict URL/pagination boundaries. They do not prove provider authentication or actual protected audio playback. Server unit tests verify ES256 signatures, bounded claims, authenticated user requirements, exact origins, rate limits and missing configuration.
 
 The asset packager includes a content-hashed apple-music.js reference. The official remote SDK is loaded from https://js-cdn.music.apple.com/musickit/v3/musickit.js; do not bundle a copied SDK or guessed stream decoder. If the host adds a Content Security Policy, qualify the official SDK, sign-in, image and protected-media requirements on actual browsers instead of bypassing failed browser restrictions.
 
@@ -90,5 +99,10 @@ Additional official references:
 - [Apple Music developer tokens and origin claims](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens)
 - [User-token management](https://developer.apple.com/documentation/applemusicapi/user-authentication-for-musickit)
 - [MusicKit v3 reference](https://js-cdn.music.apple.com/musickit/v3/docs/index.html)
+- [Search for library resources](https://developer.apple.com/documentation/applemusicapi/search-for-library-resources)
+- [Fetching resources by page](https://developer.apple.com/documentation/applemusicapi/fetching-resources-by-page)
+- [Library albums](https://developer.apple.com/documentation/applemusicapi/get-all-library-albums)
+- [Library playlists](https://developer.apple.com/documentation/applemusicapi/get-all-library-playlists)
+- [Catalog charts](https://developer.apple.com/documentation/applemusicapi/charts)
 
 The browser retirement barrier waits for immediate stop/unauthorize calls and any in-flight provider command, then uses the official clearQueue API. Queue clearing and account unauthorization are each attempted even if another cleanup step fails; a cleanup failure prevents admission of the next player.
