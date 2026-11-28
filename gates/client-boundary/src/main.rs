@@ -93,6 +93,86 @@ fn check_text(text: &str) -> Result<(), &'static str> {
         .map_or(Ok(()), Err)
 }
 
+
+const OFFICIAL_YOUTUBE_SOURCE: &str = "apps/bluefin-apple/Sources/YouTubeVideo.swift";
+const NATIVE_WEB_MARKERS: &[&str] = &[
+    "import WebKit", "WKWebView", "UIWebView", "import JavaScriptCore",
+    "JSContext", "evaluateJavaScript(", "loadHTMLString(",
+];
+const YOUTUBE_BOUNDARY_REQUIREMENTS: &[&str] = &[
+    "library.authenticated(\"youtubePrepare\"",
+    "Bundle.main.bundleIdentifier",
+    "configuration.allowsPictureInPictureMediaPlayback = false",
+    "configuration.mediaTypesRequiringUserActionForPlayback = .all",
+    "setAllMediaPlaybackSuspended(",
+    "https://www.youtube.com/embed/",
+    "https://www.youtube.com/iframe_api",
+    "referrerpolicy=\"strict-origin-when-cross-origin\"",
+    "controls=1&amp;autoplay=0",
+    "message.frameInfo.isMainFrame",
+    ".onDisappear { model.stop() }",
+];
+
+fn check_apple_web_source(relative: &str, text: &str) -> Result<(), &'static str> {
+    if !NATIVE_WEB_MARKERS.iter().any(|marker| text.contains(marker)) {
+        return Ok(());
+    }
+    if relative != OFFICIAL_YOUTUBE_SOURCE {
+        return Err("Native web runtime outside the official YouTube adapter");
+    }
+    if YOUTUBE_BOUNDARY_REQUIREMENTS.iter().any(|required| !text.contains(required)) {
+        return Err("Official YouTube identity, admission, controls or lifecycle guard missing");
+    }
+    // The exception admits one fixed provider player, never a URL-driven app shell,
+    // arbitrary script execution, an extra JS engine, or a local-file web loader.
+    for forbidden in [
+        "UIWebView", "JavaScriptCore", "JSContext", ".load(", "loadFileURL(",
+        "WKURLSchemeHandler", "eval(", "new Function(", "fetch(", "XMLHttpRequest",
+        "document.write(", "window.location", "document.location",
+    ] {
+        if text.contains(forbidden) {
+            return Err("Arbitrary web shell or script in the official-player exception");
+        }
+    }
+    for line in text.lines().map(str::trim) {
+        if line.contains(".loadHTMLString(") && !matches!(line,
+            "view.loadHTMLString(html, baseURL: origin)" |
+            "webView.loadHTMLString(\"\", baseURL: nil)") {
+            return Err("Unreviewed HTML loader in the official-player exception");
+        }
+        if line.contains(".evaluateJavaScript(")
+            && !(line.ends_with(".evaluateJavaScript(\"window.bluefinPause?.()\")")
+                || line.ends_with(".evaluateJavaScript(\"window.bluefinDispose?.()\")")) {
+            return Err("Unreviewed script bridge in the official-player exception");
+        }
+        // Every HTTPS literal is either the installed app identity, the fixed
+        // YouTube SDK/video target, or the two provider policy links.
+        if line.contains("https://") && ![
+            "URL(string: \"https://\" + identifier)",
+            "https://www.youtube.com/embed/\\(preparation.videoId)",
+            "https://www.youtube.com/iframe_api",
+            "https://www.youtube.com/t/terms",
+            "https://policies.google.com/privacy",
+        ].iter().any(|allowed| line.contains(allowed)) {
+            return Err("Unreviewed web origin in the official-player exception");
+        }
+    }
+    Ok(())
+}
+
+fn check_apple_web_sources(repo: &Path, path: &Path) -> Result<(), Box<dyn Error>> {
+    if fs::symlink_metadata(path)?.file_type().is_symlink() {
+        return Err("Native web source cannot be a symlink".into());
+    }
+    if path.is_dir() {
+        for entry in fs::read_dir(path)? { check_apple_web_sources(repo, &entry?.path())?; }
+        return Ok(());
+    }
+    let relative = path.strip_prefix(repo)?.to_str().ok_or("Non-UTF8 native source path")?;
+    check_apple_web_source(relative, &fs::read_to_string(path)?)
+        .map_err(|reason| format!("{reason}: {relative}").into())
+}
+
 fn check_sources(path: &Path) -> Result<usize, Box<dyn Error>> {
     if fs::symlink_metadata(path)?.file_type().is_symlink() {
         return Err(format!("Native source must not be a symlink: {}", path.display()).into());
@@ -190,6 +270,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             sources += check_sources(&path).map_err(|error| {
                 format!("Cannot inspect native source {}: {error}", path.display())
             })?;
+        }
+        if client.name == "apple" {
+            check_apple_web_sources(&repo, &repo.join("apps/bluefin-apple/Sources"))?;
         }
         println!(
             "Native {} boundary passed: {packages} resolved packages, {sources} source files; no server connector dependency or direct service markers.",
@@ -413,4 +496,36 @@ mod tests {
         assert!(check_packages(Path::new("."), &graph).is_err());
         assert!(check_packages(Path::new("."), &json!({"packages":[]})).is_err());
     }
+    #[test]
+    fn only_the_official_youtube_component_can_host_the_native_web_player() {
+        let reviewed = YOUTUBE_BOUNDARY_REQUIREMENTS.join("\n")
+            .replace("https://www.youtube.com/embed/", "https://www.youtube.com/embed/\\(preparation.videoId)")
+            + "\nimport WebKit\nWKWebView\nview.loadHTMLString(html, baseURL: origin)";
+        assert!(check_apple_web_source(OFFICIAL_YOUTUBE_SOURCE, &reviewed).is_ok());
+        for path in ["apps/bluefin-apple/Sources/RootView.swift",
+            "apps/bluefin-apple/Sources/Other/YouTubeVideo.swift",
+            "apps/bluefin-apple/Sources/ProviderBrowser.swift"] {
+            assert!(check_apple_web_source(path, &reviewed).is_err());
+        }
+        for extra in [
+            "\nview.load(request)",
+            "\nview.loadHTMLString(userHTML, baseURL: origin)",
+            "\nview.evaluateJavaScript(userScript)",
+            "\nimport JavaScriptCore\nlet shell = JSContext()",
+            "\nlet script = \"https://arbitrary.example/app.js\"",
+            "\nfetch(userURL)",
+        ] {
+            assert!(check_apple_web_source(OFFICIAL_YOUTUBE_SOURCE, &(reviewed.clone() + extra)).is_err(), "{extra}");
+        }
+        assert!(check_apple_web_source(OFFICIAL_YOUTUBE_SOURCE,
+            &reviewed.replace("library.authenticated(\"youtubePrepare\"", "unvalidatedPlayer")).is_err());
+    }
+
+    #[test]
+    fn shipped_youtube_adapter_retains_the_narrow_web_boundary() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+        let source = fs::read_to_string(repo.join(OFFICIAL_YOUTUBE_SOURCE)).unwrap();
+        check_apple_web_source(OFFICIAL_YOUTUBE_SOURCE, &source).unwrap();
+    }
+
 }
