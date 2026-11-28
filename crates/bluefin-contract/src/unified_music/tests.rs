@@ -213,3 +213,43 @@ fn recommendations_are_deterministic_local_selection_signals_and_diverse() {
     assert!(index.recommend(&invalid).is_err());
     assert!(index.recommend(&RecommendRequest{signals:vec![],..request}).unwrap().items.is_empty());
 }
+
+#[test]
+fn artist_and_album_likes_use_the_entitys_own_identity() {
+    let song=track("song");
+    let mut artist=track("artist");artist.kind=Kind::Artist;artist.title="Example Artist".into();
+    artist.artists.clear();artist.album=None;artist.duration_ms=None;artist.genres.clear();
+    let mut album=artist.clone();album.kind=Kind::Album;album.source.id="album".into();album.title="First Album".into();
+    let index=LibraryIndex::build(vec![song,artist,album]).unwrap();
+    for kind in [Kind::Artist,Kind::Album] {
+        let liked=index.entities.iter().find(|e|e.kind==kind).unwrap();
+        let result=index.recommend(&RecommendRequest{context:"x".into(),revision:index.revision.clone(),
+            signals:vec![Signal{id:liked.id.clone(),selected_count:0,liked:true,last_selected_day:None}],now_day:10,limit:10}).unwrap();
+        assert_eq!(result.items.len(),1);
+        assert_eq!(result.items[0].sources[0].id,"song");
+        assert!(result.reasons[0].reason.contains(if kind==Kind::Artist {"artists"}else{"albums"}));
+    }
+}
+#[test]
+fn removed_history_is_reported_without_blocking_valid_local_likes() {
+    let mut song=track("song");song.artists.clear();song.album=None;song.genres.clear();
+    let index=LibraryIndex::build(vec![song]).unwrap();
+    let stale=format!("music-{}", "0".repeat(64));
+    let result=index.recommend(&RecommendRequest{context:"x".into(),revision:index.revision.clone(),
+        signals:vec![
+            Signal{id:stale.clone(),selected_count:1,liked:false,last_selected_day:None},
+            Signal{id:index.entities[0].id.clone(),selected_count:0,liked:true,last_selected_day:None}],
+        now_day:10,limit:10}).unwrap();
+    assert_eq!(result.items.len(),1);
+    assert_eq!(result.reasons[0].reason,"You liked this song");
+    assert_eq!(result.ignored_signal_ids,vec![stale]);
+}
+#[test]
+fn repeated_character_query_verifies_the_entire_term_after_posting_intersection() {
+    let mut long=track("long");long.title="a".repeat(1000);
+    let mut short=track("short");short.title="aaa".into();
+    let index=LibraryIndex::build(vec![long,short]).unwrap();
+    let result=index.search(&search(&index,&"a".repeat(1000))).unwrap();
+    assert_eq!(result.total,1);
+    assert_eq!(result.items[0].sources[0].id,"long");
+}

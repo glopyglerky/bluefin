@@ -7,22 +7,25 @@ pub(super) fn run(index: &LibraryIndex, request: &RecommendRequest) -> Result<Re
     }
     let by_id: BTreeMap<_,_> = index.entities.iter().enumerate().map(|(i,e)|(e.id.as_str(),i)).collect();
     let mut seen = BTreeSet::new();
+    let mut ignored_signal_ids=BTreeSet::new();
     let mut artist_affinity: BTreeMap<String,u64> = BTreeMap::new();
     let mut album_affinity: BTreeMap<String,u64> = BTreeMap::new();
     let mut genre_affinity: BTreeMap<String,u64> = BTreeMap::new();
     let mut direct: BTreeMap<usize,(bool,u32,Option<u32>)> = BTreeMap::new();
     for signal in &request.signals {
-        if signal.id.len() > 128 || !seen.insert(signal.id.as_str()) || signal.selected_count > 1_000_000
+        if signal.id.is_empty() || signal.id.len() > 128 || signal.id.chars().any(char::is_control) || !seen.insert(signal.id.as_str()) || signal.selected_count > 1_000_000
             || signal.last_selected_day.is_some_and(|day| day > request.now_day) {
             return Err("Invalid or duplicate local recommendation signal.");
         }
-        let Some(&i) = by_id.get(signal.id.as_str()) else { return Err("A recommendation signal belongs to a stale library."); };
+        let Some(&i) = by_id.get(signal.id.as_str()) else { ignored_signal_ids.insert(signal.id.clone()); continue; };
         if signal.selected_count == 0 && !signal.liked { continue; }
         let entity = &index.entities[i];
         // These are explicit local selections/likes, never an inferred play count.
         let weight = u64::from(signal.selected_count.min(64)) + if signal.liked { 64 } else { 0 };
-        for artist in &entity.artists { *artist_affinity.entry(normalize(artist)).or_default() += weight; }
-        if let Some(album) = &entity.album { *album_affinity.entry(normalize(album)).or_default() += weight; }
+        if entity.kind==Kind::Artist { *artist_affinity.entry(normalize(&entity.title)).or_default() += weight; }
+        else { for artist in &entity.artists { *artist_affinity.entry(normalize(artist)).or_default() += weight; } }
+        if entity.kind==Kind::Album { *album_affinity.entry(normalize(&entity.title)).or_default() += weight; }
+        else if let Some(album) = &entity.album { *album_affinity.entry(normalize(album)).or_default() += weight; }
         for genre in &entity.genres { *genre_affinity.entry(normalize(genre)).or_default() += weight; }
         direct.insert(i,(signal.liked,signal.selected_count,signal.last_selected_day));
     }
@@ -43,7 +46,9 @@ pub(super) fn run(index: &LibraryIndex, request: &RecommendRequest) -> Result<Re
         if score == 0 { continue; }
         let reason = if artist > 0 { "Related to artists you selected or liked" }
             else if album > 0 { "Related to albums you selected or liked" }
-            else { "Related to genres in your local selections and likes" };
+            else if genre > 0 { "Related to genres in your local selections and likes" }
+            else if direct.get(&i).is_some_and(|(liked,_,_)|*liked) { "You liked this song" }
+            else { "From your local selections" };
         candidates.push((i,score,artists,album_key,reason));
     }
     let mut artists_chosen: BTreeMap<String,u64> = BTreeMap::new();
@@ -66,5 +71,5 @@ pub(super) fn run(index: &LibraryIndex, request: &RecommendRequest) -> Result<Re
         reasons.push(RecommendationReason { id: entity.id.clone(), reason: reason.into() });
         items.push(entity);
     }
-    Ok(RecommendResponse { items, reasons })
+    Ok(RecommendResponse { items, reasons, ignored_signal_ids:ignored_signal_ids.into_iter().collect() })
 }

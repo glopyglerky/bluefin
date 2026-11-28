@@ -50,7 +50,7 @@ impl SearchIndex {
                 let Some(list) = self.prefixes.get(term) else { return Vec::new(); };
                 lists.push(list);
             } else {
-                for gram in super::search_unicode::trigrams(term) {
+                for gram in super::search_unicode::trigrams(term).into_iter().collect::<BTreeSet<_>>() {
                     let Some(list) = self.postings.get(&gram) else { return Vec::new(); };
                     lists.push(list);
                 }

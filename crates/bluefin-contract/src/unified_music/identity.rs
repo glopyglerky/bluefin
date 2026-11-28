@@ -3,8 +3,13 @@ use super::*;
 struct Components { parent: Vec<usize> }
 impl Components {
     fn root(&mut self, n: usize) -> usize {
-        if self.parent[n] != n { self.parent[n] = self.root(self.parent[n]); }
-        self.parent[n]
+        let mut root=n;
+        while self.parent[root]!=root { root=self.parent[root]; }
+        let mut cursor=n;
+        while self.parent[cursor]!=cursor {
+            let next=self.parent[cursor]; self.parent[cursor]=root; cursor=next;
+        }
+        root
     }
     fn join(&mut self, a: usize, b: usize) {
         let a = self.root(a); let b = self.root(b);
@@ -152,4 +157,15 @@ fn entity(values: &[&Observation], conflict: bool) -> Result<(Entity, Option<boo
     let variant = first.version.clone();
     Ok((Entity { id, kind: first.kind, title: first.title.clone(), artists, album, year, genres,
         sources, available: values.iter().any(|v|v.available), variant }, explicit))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Components;
+    #[test]
+    fn adversarial_component_chain_is_iterative_and_compressed() {
+        let mut components=Components{parent:(0usize..10_000).map(|n|n.saturating_sub(1)).collect()};
+        assert_eq!(components.root(9_999),0);
+        assert!(components.parent.iter().all(|n|*n==0));
+    }
 }

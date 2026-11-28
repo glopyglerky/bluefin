@@ -159,7 +159,12 @@ pub struct RecommendRequest {
 pub struct RecommendationReason { pub id: String, pub reason: String }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RecommendResponse { pub items: Vec<Entity>, pub reasons: Vec<RecommendationReason> }
+#[serde(rename_all = "camelCase")]
+pub struct RecommendResponse {
+    pub items: Vec<Entity>, pub reasons: Vec<RecommendationReason>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored_signal_ids: Vec<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

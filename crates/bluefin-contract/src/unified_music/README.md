@@ -77,7 +77,7 @@ string containing the request fields. Both return the same JSON response.
 Replace returns revision (SHA-256 string), total, counts (artists/albums/tracks/
 playlists), conflicts (reason and sources), and excludedProviders. Page returns
 items, total and hasMore. Search additionally returns needsInterpretation and
-interpreted booleans. Recommend returns items and reasons (id/reason). Clear
+interpreted booleans. Recommend returns items and reasons (id/reason), plus optional ignoredSignalIds for removed historical entity IDs. Clear
 returns cleared:true.
 
 The synthetic example unified_music_benchmark constructs 10,000 observations,

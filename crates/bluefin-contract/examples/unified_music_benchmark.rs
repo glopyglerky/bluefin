@@ -8,7 +8,7 @@ fn main() {
         let observation=Observation {
             kind:Kind::Track,
             source:Source{provider:"personalLibrary".into(),account:"synthetic".into(),id:format!("track-{i}")},
-            title:format!("{} {}",titles[i%titles.len()],i),
+            title:if i==0 {"a".repeat(1000)}else{format!("{} {}",titles[i%titles.len()],i)},
             artists:vec![format!("Ária {}",i%200)],
             album:Some(format!("Album {}",i%600)),
             identities:vec![Identity{namespace:Namespace::MusicbrainzRecording,id:uuid::Uuid::from_u128(i as u128+1).to_string()}],
@@ -25,7 +25,8 @@ fn main() {
     let index=LibraryIndex::build(observations).expect("bounded synthetic dataset");
     let build_micros=start.elapsed().as_micros();
     let summary=index.summary();
-    let queries=["n","no","northern","echo","東京","Σι","aria 125","genre:jazz year:1990..1999 -live","explicit:false album:\"Album 15\"","unmatched phrase"];
+    let repeated_query="a".repeat(900);
+    let queries=["n","no","northern","echo","東京","Σι","aria 125","genre:jazz year:1990..1999 -live","explicit:false album:\"Album 15\"","unmatched phrase",repeated_query.as_str()];
     let mut samples=Vec::with_capacity(1000);
     let mut checksum=0usize;
     for i in 0..1100 {
