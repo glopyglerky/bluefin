@@ -69,7 +69,11 @@ impl CatalogService {
                 };
                 if video_kind(kind).is_some() {
                     let document = self.video_search_document(kind, term, page).await?;
-                    project_video_page(kind, page, document)
+                    let mut result = project_video_page(kind, page, document)?;
+                    if page == 1 && result.results.is_empty() && result.next_page.is_none() {
+                        self.resolve_video_query(kind, term, &mut result).await;
+                    }
+                    Ok(result)
                 } else {
                     let media_kind = music_kind(kind);
                     if !matches!(
@@ -245,6 +249,103 @@ impl CatalogService {
             }
         }
     }
+
+    async fn resolve_video_query(&self, kind: CatalogKind, query: &str, page: &mut CatalogPage) {
+        let property = match kind {
+            CatalogKind::Movie => "P4947",
+            CatalogKind::Series => "P4983",
+            CatalogKind::Person => "P4985",
+            _ => return,
+        };
+        if !query.chars().any(char::is_alphanumeric) {
+            return;
+        }
+        let hints = match tokio::time::timeout(
+            Duration::from_secs(4),
+            self.direct.metadata_hints(query, property),
+        )
+        .await
+        {
+            Ok(Ok(hints)) => hints,
+            Ok(Err(status)) => {
+                page.sources
+                    .push(source("wikimediaSearch", status, timestamp()));
+                return;
+            }
+            Err(_) => {
+                page.sources.push(source(
+                    "wikimediaSearch",
+                    SourceStatus::Unavailable,
+                    timestamp(),
+                ));
+                return;
+            }
+        };
+        if let Some(term) = hints.spelling {
+            let document = tokio::time::timeout(
+                Duration::from_secs(3),
+                self.video_search_document(kind, &term, 1),
+            )
+            .await;
+            if let Ok(Ok(document)) = document {
+                if let Ok(mut corrected) = project_video_page(kind, 1, document) {
+                    if !corrected.results.is_empty() {
+                        corrected.sources.push(source(
+                            "wikimediaSearch",
+                            SourceStatus::Complete,
+                            timestamp(),
+                        ));
+                        // Only the first page can be returned for a corrected
+                        // query. A later request uses the original query.
+                        corrected.next_page = None;
+                        corrected.total_results = None;
+                        *page = corrected;
+                        return;
+                    }
+                }
+            }
+        }
+
+        let mut status = SourceStatus::NoOffers;
+        for id in hints.specialist_ids.into_iter().take(3) {
+            let Some(identity) = identity(kind, &id.to_string()) else {
+                continue;
+            };
+            let document = tokio::time::timeout(
+                Duration::from_secs(2),
+                self.video_details_document(&identity),
+            )
+            .await;
+            let Ok(Ok(document)) = document else {
+                status = SourceStatus::Partial;
+                continue;
+            };
+            let Some(mut record) = video_record(kind, &document.value) else {
+                status = SourceStatus::Partial;
+                continue;
+            };
+            let expected = match kind {
+                CatalogKind::Movie => CatalogId::TmdbMovie(id),
+                CatalogKind::Series => CatalogId::TmdbSeries(id),
+                _ => CatalogId::TmdbPerson(id),
+            };
+            if record.id != expected {
+                status = SourceStatus::Partial;
+                continue;
+            }
+            record.sources = document.sources;
+            page.results.push(record);
+        }
+        if !page.results.is_empty() {
+            page.total_results = None;
+            status = SourceStatus::Partial;
+        } else if status == SourceStatus::Partial {
+            status = SourceStatus::Unavailable;
+        }
+        page.sources
+            .push(source("wikimediaSearch", status, timestamp()));
+    }
+
     async fn video_details_document(&self, identity: &CatalogIdentity) -> MetadataResult<Document> {
         let direct = self.direct.metadata(identity).await;
         let mut sources = vec![source("tmdb", direct.status, direct.observed_at)];
@@ -321,6 +422,17 @@ fn source(name: &str, status: SourceStatus, observed_at: u64) -> SourceObservati
             name: "MusicBrainz".into(),
             url: "https://musicbrainz.org/".into(),
         }]
+    } else if name == "wikimediaSearch" {
+        vec![
+            Attribution {
+                name: "Wikipedia".into(),
+                url: "https://en.wikipedia.org/".into(),
+            },
+            Attribution {
+                name: "Wikidata".into(),
+                url: "https://www.wikidata.org/".into(),
+            },
+        ]
     } else if name == "catalog" {
         Vec::new()
     } else {

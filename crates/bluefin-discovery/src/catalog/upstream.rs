@@ -15,6 +15,14 @@ const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
 const TMDB_API: &str = "https://api.themoviedb.org/3/";
 const MOTN_DIRECT_API: &str = "https://api.movieofthenight.com/v4/";
 const MOTN_RAPID_API: &str = "https://streaming-availability.p.rapidapi.com/";
+const WIKIPEDIA_API: &str = "https://en.wikipedia.org/w/api.php";
+const WIKIDATA_API: &str = "https://www.wikidata.org/w/api.php";
+const MAX_SEARCH_HINTS: usize = 6;
+
+pub(super) struct MetadataHints {
+    pub spelling: Option<String>,
+    pub specialist_ids: Vec<u64>,
+}
 
 /// Credentials are intentionally neither serializable nor printable.
 #[derive(Clone)]
@@ -104,6 +112,108 @@ fn secret_header(value: &str, source: &'static str) -> Result<HeaderValue, Clien
     Ok(header)
 }
 impl CatalogClient {
+    /// Search Wikimedia for candidates, then resolve its own page IDs to typed
+    /// specialist identities. The caller still verifies the specialist record.
+    pub(super) async fn metadata_hints(
+        &self,
+        query: &str,
+        property: &str,
+    ) -> Result<MetadataHints, SourceStatus> {
+        let text: String = query
+            .chars()
+            .map(|ch| if ch.is_alphanumeric() { ch } else { ' ' })
+            .collect();
+        let hits = self
+            .wikimedia_json(
+                WIKIPEDIA_API,
+                &[
+                    ("action", "query"),
+                    ("list", "search"),
+                    ("srsearch", text.trim()),
+                    ("srnamespace", "0"),
+                    ("srlimit", "6"),
+                    ("srinfo", "suggestion"),
+                    ("srprop", ""),
+                ],
+            )
+            .await?;
+        let result = &hits["query"];
+        let spelling = result["searchinfo"]["suggestion"]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| {
+                (2..=160).contains(&value.chars().count())
+                    && !value.chars().any(char::is_control)
+                    && !value.eq_ignore_ascii_case(query)
+            })
+            .map(str::to_owned);
+        let pages = result["search"]
+            .as_array()
+            .ok_or(SourceStatus::InvalidResponse)?;
+        let page_ids: Vec<_> = pages
+            .iter()
+            .take(MAX_SEARCH_HINTS)
+            .filter_map(|row| row["pageid"].as_u64().filter(|id| *id > 0))
+            .collect();
+        let mut hints = MetadataHints {
+            spelling,
+            specialist_ids: Vec::new(),
+        };
+        if page_ids.is_empty() {
+            return Ok(hints);
+        }
+        let ids = page_ids
+            .iter()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join("|");
+        let properties = self
+            .wikimedia_json(
+                WIKIPEDIA_API,
+                &[
+                    ("action", "query"),
+                    ("prop", "pageprops"),
+                    ("ppprop", "wikibase_item"),
+                    ("pageids", &ids),
+                ],
+            )
+            .await?;
+        let entities = entity_ids(&page_ids, &properties)?;
+        if entities.is_empty() {
+            return Ok(hints);
+        }
+        let claims = self
+            .wikimedia_json(
+                WIKIDATA_API,
+                &[
+                    ("action", "wbgetentities"),
+                    ("props", "claims"),
+                    ("ids", &entities.join("|")),
+                ],
+            )
+            .await?;
+        hints.specialist_ids = specialist_ids(&entities, property, &claims)?;
+        Ok(hints)
+    }
+
+    async fn wikimedia_json(
+        &self,
+        api: &str,
+        fields: &[(&str, &str)],
+    ) -> Result<Value, SourceStatus> {
+        let request = self.client.get(api).query(fields).query(&[
+            ("format", "json"),
+            ("formatversion", "2"),
+            ("maxlag", "5"),
+        ]);
+        let body = fetch_json(request).await?;
+        match body["error"]["code"].as_str() {
+            Some("maxlag" | "ratelimited") => Err(SourceStatus::RateLimited),
+            Some(_) => Err(SourceStatus::InvalidResponse),
+            None => Ok(body),
+        }
+    }
+
     /// Uses fixed API origins, no ambient proxy, no redirects and bounded request deadlines.
     pub fn new(credentials: Credentials) -> Result<Self, ClientError> {
         let tmdb = match credentials.tmdb {
@@ -349,6 +459,76 @@ impl CatalogClient {
             Err(status) => registry_failure(video::MOVIE_OF_THE_NIGHT_SOURCE, status, now),
         }
     }
+}
+
+fn entity_ids(page_ids: &[u64], properties: &Value) -> Result<Vec<String>, SourceStatus> {
+    let pages = properties["query"]["pages"]
+        .as_array()
+        .ok_or(SourceStatus::InvalidResponse)?;
+    Ok(page_ids
+        .iter()
+        .filter_map(|page_id| {
+            let page = pages
+                .iter()
+                .find(|row| row["pageid"].as_u64() == Some(*page_id))?;
+            let entity = page["pageprops"]["wikibase_item"].as_str()?;
+            let digits = entity.strip_prefix('Q')?;
+            if page["ns"].as_u64() != Some(0)
+                || digits.len() > 15
+                || digits
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|value| *value > 0)
+                    .is_none()
+                || !digits.bytes().all(|value| value.is_ascii_digit())
+            {
+                return None;
+            }
+            Some(entity.to_owned())
+        })
+        .collect())
+}
+
+fn specialist_ids(
+    entities: &[String],
+    property: &str,
+    claims: &Value,
+) -> Result<Vec<u64>, SourceStatus> {
+    let values = claims["entities"]
+        .as_object()
+        .ok_or(SourceStatus::InvalidResponse)?;
+    let mut result = Vec::new();
+    for entity in entities {
+        let Some(item) = values
+            .get(entity)
+            .filter(|item| item["id"].as_str() == Some(entity.as_str()))
+        else {
+            continue;
+        };
+        let Some(statements) = item["claims"][property].as_array() else {
+            continue;
+        };
+        let mut ids = statements
+            .iter()
+            .filter(|row| row["rank"] != "deprecated")
+            .map(|row| {
+                let raw = row["mainsnak"]["datavalue"]["value"].as_str()?;
+                if !matches!(row["rank"].as_str(), Some("normal" | "preferred"))
+                    || raw.is_empty()
+                    || !raw.bytes().all(|digit| digit.is_ascii_digit())
+                {
+                    return None;
+                }
+                raw.parse::<u64>().ok().filter(|value| *value > 0)
+            });
+        let Some(id) = ids.next().flatten() else {
+            continue;
+        };
+        if ids.all(|other| other == Some(id)) && !result.contains(&id) {
+            result.push(id);
+        }
+    }
+    Ok(result)
 }
 fn source_observation(source: &str, status: SourceStatus, observed_at: u64) -> SourceObservation {
     let attributions = if source == video::TMDB_SOURCE {
@@ -616,5 +796,48 @@ mod tests {
                 .iter()
                 .all(|source| source.status == SourceStatus::MissingCredentials)
         );
+    }
+
+    #[test]
+    fn encyclopedia_hints_keep_search_order_and_exact_typed_claims() {
+        let properties = serde_json::json!({"query":{"pages":[
+            {"pageid":3,"ns":0,"pageprops":{"wikibase_item":"Q3"}},
+            {"pageid":1,"ns":0,"pageprops":{"wikibase_item":"Q1"}},
+            {"pageid":2,"ns":0,"pageprops":{"wikibase_item":"Q2"}},
+            {"pageid":4,"ns":1,"pageprops":{"wikibase_item":"Q4"}}
+        ]}});
+        let ids = entity_ids(&[2, 4, 1], &properties).unwrap();
+        assert_eq!(ids, ["Q2", "Q1"]);
+        let claim = |value: &str| {
+            serde_json::json!({
+                "rank":"normal","mainsnak":{"datavalue":{"value":value}}
+            })
+        };
+        let entities = serde_json::json!({"entities":{
+            "Q2":{"id":"Q2","claims":{"P4947":[claim("624860")],"P4983":[claim("33")]}},
+            "Q1":{"id":"Q1","claims":{"P4947":[claim("603")]}},
+            "Q3":{"id":"Q3","claims":{"P4947":[claim("999")]}}
+        }});
+        assert_eq!(
+            specialist_ids(&ids, "P4947", &entities).unwrap(),
+            [624860, 603]
+        );
+        assert_eq!(specialist_ids(&ids, "P4983", &entities).unwrap(), [33]);
+    }
+
+    #[test]
+    fn encyclopedia_hints_reject_conflicting_or_invalid_claims() {
+        let claim = |value: &str, rank: &str| {
+            serde_json::json!({
+                "rank":rank,"mainsnak":{"datavalue":{"value":value}}
+            })
+        };
+        let ids = ["Q1".to_owned(), "Q2".to_owned(), "Q3".to_owned()];
+        let entities = serde_json::json!({"entities":{
+            "Q1":{"id":"Q1","claims":{"P4947":[claim("603","normal"),claim("604","preferred")]}},
+            "Q2":{"id":"Q2","claims":{"P4947":[claim("605","normal"),claim("wrong","normal")]}},
+            "Q3":{"id":"Q3","claims":{"P4947":[claim("606","normal"),claim("605","deprecated")]}}
+        }});
+        assert_eq!(specialist_ids(&ids, "P4947", &entities).unwrap(), [606]);
     }
 }
