@@ -174,7 +174,7 @@ class MusicLibraryTest {
         } finally { library.retire() }
     }
 
-    @Test fun accountRetirementRejectsAnAlreadyRunningLocalReply() = runBlocking {
+    @Test fun accountRetirementRejectsAnAlreadyRunningLocalReply() = runBlocking<Unit> {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
         val core = CoreClient(store()) { operation, _, _ ->
