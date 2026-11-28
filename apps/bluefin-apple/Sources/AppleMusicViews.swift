@@ -214,6 +214,9 @@ private struct AppleMusicContent: View {
                 }
             }
         }
+        #if os(iOS)
+        .refreshable { await model.refreshLibrary() }
+        #endif
         .navigationTitle("Apple Music")
         .modifier(AppleMusicNavigation(isRoot: isRoot))
         .toolbar {

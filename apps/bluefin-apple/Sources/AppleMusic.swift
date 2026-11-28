@@ -70,6 +70,106 @@ struct AppleMusicLifetime {
     }
 }
 
+/// A typed page retains the SDK's continuation rather than an application limit.
+/// Request injection keeps consent, browse failures and account retirement testable
+/// without using a subscriber account or asking the system player to emit audio.
+@MainActor struct AppleMusicPage<Item: MusicItem> {
+    let items: MusicItemCollection<Item>
+    let next: ((Int) async throws -> AppleMusicPage<Item>?)?
+    init(_ items: MusicItemCollection<Item>, next: ((Int) async throws -> AppleMusicPage<Item>?)? = nil) {
+        self.items = items; self.next = next
+    }
+    var hasNextBatch: Bool { next != nil }
+    func nextBatch(limit: Int) async throws -> AppleMusicPage<Item>? { try await next?(limit) }
+    static func sdk(_ items: MusicItemCollection<Item>) -> AppleMusicPage<Item> {
+        guard items.hasNextBatch else { return AppleMusicPage(items) }
+        return AppleMusicPage(items) { limit in
+            guard let page = try await items.nextBatch(limit: limit) else { return nil }
+            return .sdk(page)
+        }
+    }
+}
+
+struct AppleMusicAccess: Sendable {
+    let canPlayCatalogContent: Bool
+    let hasCloudLibraryEnabled: Bool
+    init(canPlayCatalogContent: Bool, hasCloudLibraryEnabled: Bool) {
+        self.canPlayCatalogContent = canPlayCatalogContent
+        self.hasCloudLibraryEnabled = hasCloudLibraryEnabled
+    }
+    init(_ value: MusicSubscription) {
+        canPlayCatalogContent = value.canPlayCatalogContent
+        hasCloudLibraryEnabled = value.hasCloudLibraryEnabled
+    }
+}
+
+@MainActor struct AppleMusicServices {
+    var authorizationStatus: () -> MusicAuthorization.Status
+    var requestAuthorization: () async -> MusicAuthorization.Status
+    var subscription: () async throws -> AppleMusicAccess
+    var subscriptionUpdates: () -> AsyncStream<AppleMusicAccess>
+    var songs: (String, Int) async throws -> AppleMusicPage<MusicKit.Song>
+    var albums: (String, Int) async throws -> AppleMusicPage<MusicKit.Album>
+    var artists: (String, Int) async throws -> AppleMusicPage<MusicKit.Artist>
+    var playlists: (String, Int) async throws -> AppleMusicPage<MusicKit.Playlist>
+    var stopPlayer: () -> Void
+
+    static var live: AppleMusicServices {
+        AppleMusicServices(
+            authorizationStatus: { MusicAuthorization.currentStatus },
+            requestAuthorization: { await MusicAuthorization.request() },
+            subscription: { AppleMusicAccess(try await MusicSubscription.current) },
+            subscriptionUpdates: {
+                AsyncStream { continuation in
+                    let task = Task {
+                        for await value in MusicSubscription.subscriptionUpdates {
+                            guard !Task.isCancelled else { break }
+                            continuation.yield(AppleMusicAccess(value))
+                        }
+                        continuation.finish()
+                    }
+                    continuation.onTermination = { _ in task.cancel() }
+                }
+            },
+            songs: { term, limit in
+                guard #available(iOS 16.0, tvOS 16.0, macCatalyst 17.0, *) else {
+                    throw BluefinError.message("Library browsing needs a newer system version.")
+                }
+                return try await libraryPage(MusicKit.Song.self, term: term, limit: limit)
+            },
+            albums: { term, limit in
+                guard #available(iOS 16.0, tvOS 16.0, macCatalyst 17.0, *) else {
+                    throw BluefinError.message("Library browsing needs a newer system version.")
+                }
+                return try await libraryPage(MusicKit.Album.self, term: term, limit: limit)
+            },
+            artists: { term, limit in
+                guard #available(iOS 16.0, tvOS 16.0, macCatalyst 17.0, *) else {
+                    throw BluefinError.message("Library browsing needs a newer system version.")
+                }
+                return try await libraryPage(MusicKit.Artist.self, term: term, limit: limit)
+            },
+            playlists: { term, limit in
+                guard #available(iOS 16.0, tvOS 16.0, macCatalyst 17.0, *) else {
+                    throw BluefinError.message("Library browsing needs a newer system version.")
+                }
+                return try await libraryPage(MusicKit.Playlist.self, term: term, limit: limit)
+            },
+            stopPlayer: {
+                ApplicationMusicPlayer.shared.stop()
+                ApplicationMusicPlayer.shared.queue = ApplicationMusicPlayer.Queue(for: [MusicKit.Song]())
+            })
+    }
+
+    @available(iOS 16.0, tvOS 16.0, macCatalyst 17.0, *)
+    private static func libraryPage<T: MusicLibraryRequestable>(_ type: T.Type, term: String, limit: Int) async throws -> AppleMusicPage<T> {
+        var request = MusicLibraryRequest<T>()
+        request.limit = limit
+        if !term.isEmpty { request.filter(text: term) }
+        return .sdk(try await request.response().items)
+    }
+}
+
 /// Official MusicKit owns authentication tokens, network delivery, DRM and decoding.
 /// No provider media URL or credential enters the server, offline library, DSP or mesh.
 @MainActor final class AppleMusicConnection: ObservableObject {
@@ -121,16 +221,18 @@ struct AppleMusicLifetime {
     let player = ApplicationMusicPlayer.shared
     private(set) var owner: String?
     private weak var store: LibraryStore?
+    private let services: AppleMusicServices
+    private let accountOverride: (() -> UUID?)?
     private var lifetime = AppleMusicLifetime()
     private var searchGeneration = UUID()
     private var requestedSearchKey: String?
     private var paginationFailures = Set<Kind>()
     private var playbackGeneration = UUID()
-    private var nextSongs: MusicItemCollection<MusicKit.Song>?
-    private var nextAlbums: MusicItemCollection<MusicKit.Album>?
-    private var nextArtists: MusicItemCollection<MusicKit.Artist>?
-    private var nextPlaylists: MusicItemCollection<MusicKit.Playlist>?
-    private var queueContinuation: MusicItemCollection<MusicKit.Song>?
+    private var nextSongs: AppleMusicPage<MusicKit.Song>?
+    private var nextAlbums: AppleMusicPage<MusicKit.Album>?
+    private var nextArtists: AppleMusicPage<MusicKit.Artist>?
+    private var nextPlaylists: AppleMusicPage<MusicKit.Playlist>?
+    private var queueContinuation: AppleMusicPage<MusicKit.Song>?
     private var queuedSongIDs = Set<MusicItemID>()
     private var queueLoading: Task<Void, Never>?
     private var queueObserver: AnyCancellable?
@@ -142,7 +244,9 @@ struct AppleMusicLifetime {
     private var externalPlaybackObserver: AnyCancellable?
     private let pageSize = 50
 
-    init() {
+    init(services: AppleMusicServices? = nil, accountContext: (() -> UUID?)? = nil) {
+        self.services = services ?? .live
+        self.accountOverride = accountContext
         externalPlaybackObserver = NotificationCenter.default.publisher(
             for: Notification.Name("bluefin.externalPlaybackWillStart")
         ).sink { [weak self] notification in
@@ -157,6 +261,7 @@ struct AppleMusicLifetime {
 
     private var preference: String? { owner.map { "bluefin.appleMusic.connected." + $0 } }
     private var currentAccount: UUID? {
+        if let accountOverride { return accountOverride() }
         guard let store, !store.preview, !store.signingOut else { return nil }
         return store.accountContext
     }
@@ -170,10 +275,16 @@ struct AppleMusicLifetime {
         let nextOwner = !store.preview && !store.signingOut ? (store.session.map(OfflineLibrary.identity) ?? "device") : nil
         let nextAccount = nextOwner == nil ? nil : store.accountContext
         guard nextOwner != owner || nextAccount != lifetime.account else { return }
-        unbind()
         self.store = store
-        owner = nextOwner
-        lifetime.bind(nextAccount)
+        bind(account: nextAccount, owner: nextOwner)
+    }
+
+    /// Shared account boundary used by the app binding and injected request tests.
+    func bind(account: UUID?, owner: String?) {
+        clearAccess()
+        self.owner = owner
+        lifetime.bind(account)
+        source = .library; query = ""; problem = nil
         if let preference, UserDefaults.standard.bool(forKey: preference) {
             refreshAccess(requestPermission: false)
         }
@@ -218,7 +329,7 @@ struct AppleMusicLifetime {
 
     private func refreshAccess(requestPermission: Bool) {
         guard currentAccount != nil, !checking, !changingPlayback else { return }
-        if loading { cancelSearch() }
+        if loading { cancelSearch(clearResults: false) }
         authorization?.cancel()
         subscription?.cancel(); subscription = nil
         guard let generation = lifetime.begin() else { return }
@@ -227,11 +338,12 @@ struct AppleMusicLifetime {
         authorization = Task { [weak self] in
             guard let self else { return }
             defer { if self.current(generation) { self.checking = false; self.authorization = nil } }
-            let status = requestPermission ? await MusicAuthorization.request() : MusicAuthorization.currentStatus
+            let status = requestPermission ? await self.services.requestAuthorization() : self.services.authorizationStatus()
             guard self.current(generation), !Task.isCancelled else { return }
             self.permissionGranted = status == .authorized
             guard status == .authorized else {
                 self.connected = false
+                self.contentEpoch = UUID()
                 self.canPlay = false
                 self.libraryEnabled = false
                 self.subscriptionChecked = false
@@ -245,7 +357,7 @@ struct AppleMusicLifetime {
                 return
             }
             do {
-                let value = try await MusicSubscription.current
+                let value = try await self.services.subscription()
                 guard self.current(generation), !Task.isCancelled else { return }
                 self.connected = true
                 self.permissionDenied = false
@@ -268,7 +380,7 @@ struct AppleMusicLifetime {
         }
     }
 
-    private func apply(_ value: MusicSubscription) {
+    private func apply(_ value: AppleMusicAccess) {
         subscriptionChecked = true
         canPlay = value.canPlayCatalogContent
         libraryEnabled = value.hasCloudLibraryEnabled
@@ -281,10 +393,11 @@ struct AppleMusicLifetime {
     }
 
     private func observeSubscription(generation: UUID) {
+        let updates = services.subscriptionUpdates()
         subscription = Task { [weak self] in
-            for await value in MusicSubscription.subscriptionUpdates {
+            for await value in updates {
                 guard let self, self.current(generation), !Task.isCancelled else { return }
-                guard MusicAuthorization.currentStatus == .authorized else {
+                guard self.services.authorizationStatus() == .authorized else {
                     self.clearAccess()
                     self.accessProblem = "Apple Music permission changed. Reconnect to continue."
                     return
@@ -299,7 +412,7 @@ struct AppleMusicLifetime {
 
     func contentIsCurrent(_ epoch: UUID) -> Bool {
         epoch == contentEpoch && connected && current(lifetime.generation)
-            && MusicAuthorization.currentStatus == .authorized
+            && services.authorizationStatus() == .authorized
     }
 
     func cancelSearch(clearResults: Bool = true) {
@@ -314,14 +427,15 @@ struct AppleMusicLifetime {
         }
     }
 
-    @available(iOS 16.0, tvOS 16.0, macCatalyst 17.0, *)
-    private func libraryPage<T: MusicLibraryRequestable>(_ type: T.Type, term: String) async -> Result<MusicItemCollection<T>, Error> {
-        do {
-            var request = MusicLibraryRequest<T>()
-            request.limit = pageSize
-            if !term.isEmpty { request.filter(text: term) }
-            return .success(try await request.response().items)
-        } catch { return .failure(error) }
+    private func libraryPage<T: MusicItem>(_ fetch: () async throws -> AppleMusicPage<T>) async -> Result<AppleMusicPage<T>, Error> {
+        do { return .success(try await fetch()) }
+        catch { return .failure(error) }
+    }
+
+    func refreshLibrary() async {
+        reload()
+        let pending = search
+        await pending?.value
     }
 
     func reloadIfNeeded() {
@@ -335,7 +449,7 @@ struct AppleMusicLifetime {
         // Refresh keeps readable results and the current queue while requests run.
         // Changing the search/source intentionally replaces only the browse context.
         cancelSearch(clearResults: requestedSearchKey != key)
-        guard connected, MusicAuthorization.currentStatus == .authorized else { return }
+        guard connected, services.authorizationStatus() == .authorized else { return }
         guard term.utf8.count <= 512 else { problem = "Use a shorter search."; return }
         let generation = lifetime.generation, queryID = searchGeneration, selectedSource = source
         requestedSearchKey = key
@@ -351,10 +465,10 @@ struct AppleMusicLifetime {
             do {
                 if selectedSource == .library {
                     if #available(iOS 16.0, tvOS 16.0, macCatalyst 17.0, *) {
-                        async let songPage = self.libraryPage(MusicKit.Song.self, term: term)
-                        async let albumPage = self.libraryPage(MusicKit.Album.self, term: term)
-                        async let artistPage = self.libraryPage(MusicKit.Artist.self, term: term)
-                        async let playlistPage = self.libraryPage(MusicKit.Playlist.self, term: term)
+                        async let songPage = self.libraryPage { try await self.services.songs(term, self.pageSize) }
+                        async let albumPage = self.libraryPage { try await self.services.albums(term, self.pageSize) }
+                        async let artistPage = self.libraryPage { try await self.services.artists(term, self.pageSize) }
+                        async let playlistPage = self.libraryPage { try await self.services.playlists(term, self.pageSize) }
                         let pages = await (songPage, albumPage, artistPage, playlistPage)
                         guard self.current(generation), self.searchGeneration == queryID, !Task.isCancelled else { return }
                         switch pages.0 { case .success(let page): self.accept(page, append: false); case .failure: self.categoryFailed(.songs) }
@@ -402,7 +516,7 @@ struct AppleMusicLifetime {
     }
 
     func retryCategory(_ kind: Kind) {
-        guard connected, !loading, MusicAuthorization.currentStatus == .authorized else { return }
+        guard connected, !loading, services.authorizationStatus() == .authorized else { return }
         if paginationFailures.contains(kind), hasMore(kind) { loadMore(kind); return }
         guard source == .library else { reload(); return }
         guard #available(iOS 16.0, tvOS 16.0, macCatalyst 17.0, *) else { reload(); return }
@@ -418,19 +532,19 @@ struct AppleMusicLifetime {
             }
             switch kind {
             case .songs:
-                let result = await self.libraryPage(MusicKit.Song.self, term: term)
+                let result = await self.libraryPage { try await self.services.songs(term, self.pageSize) }
                 guard self.current(generation), self.searchGeneration == queryID, !Task.isCancelled else { return }
                 switch result { case .success(let page): self.accept(page, append: false); case .failure: self.categoryFailed(kind) }
             case .albums:
-                let result = await self.libraryPage(MusicKit.Album.self, term: term)
+                let result = await self.libraryPage { try await self.services.albums(term, self.pageSize) }
                 guard self.current(generation), self.searchGeneration == queryID, !Task.isCancelled else { return }
                 switch result { case .success(let page): self.acceptAlbums(page, append: false); case .failure: self.categoryFailed(kind) }
             case .artists:
-                let result = await self.libraryPage(MusicKit.Artist.self, term: term)
+                let result = await self.libraryPage { try await self.services.artists(term, self.pageSize) }
                 guard self.current(generation), self.searchGeneration == queryID, !Task.isCancelled else { return }
                 switch result { case .success(let page): self.acceptArtists(page, append: false); case .failure: self.categoryFailed(kind) }
             case .playlists:
-                let result = await self.libraryPage(MusicKit.Playlist.self, term: term)
+                let result = await self.libraryPage { try await self.services.playlists(term, self.pageSize) }
                 guard self.current(generation), self.searchGeneration == queryID, !Task.isCancelled else { return }
                 switch result { case .success(let page): self.acceptPlaylists(page, append: false); case .failure: self.categoryFailed(kind) }
             }
@@ -451,7 +565,7 @@ struct AppleMusicLifetime {
     }
 
     func loadMore(_ kind: Kind) {
-        guard hasMore(kind), !loading, connected, MusicAuthorization.currentStatus == .authorized else { return }
+        guard hasMore(kind), !loading, connected, services.authorizationStatus() == .authorized else { return }
         let generation = lifetime.generation, queryID = searchGeneration
         loading = true; loadingKinds = [kind]; categoryProblems[kind] = nil
         search = Task { [weak self] in
@@ -489,25 +603,37 @@ struct AppleMusicLifetime {
         return existing + collection.filter { seen.insert($0.id).inserted }
     }
     private func accept(_ collection: MusicItemCollection<MusicKit.Song>, append: Bool) {
+        accept(.sdk(collection), append: append)
+    }
+    private func accept(_ page: AppleMusicPage<MusicKit.Song>, append: Bool) {
         categoryProblems[.songs] = nil; paginationFailures.remove(.songs)
-        songs = merged(collection, with: append ? songs : [])
-        nextSongs = collection.isEmpty ? nil : collection
-        hasMore = collection.hasNextBatch && !collection.isEmpty
+        songs = merged(page.items, with: append ? songs : [])
+        nextSongs = page.items.isEmpty ? nil : page
+        hasMore = page.hasNextBatch && !page.items.isEmpty
     }
     private func acceptAlbums(_ collection: MusicItemCollection<MusicKit.Album>, append: Bool) {
+        acceptAlbums(.sdk(collection), append: append)
+    }
+    private func acceptAlbums(_ page: AppleMusicPage<MusicKit.Album>, append: Bool) {
         categoryProblems[.albums] = nil; paginationFailures.remove(.albums)
-        albums = merged(collection, with: append ? albums : [])
-        nextAlbums = collection.isEmpty ? nil : collection
+        albums = merged(page.items, with: append ? albums : [])
+        nextAlbums = page.items.isEmpty ? nil : page
     }
     private func acceptArtists(_ collection: MusicItemCollection<MusicKit.Artist>, append: Bool) {
+        acceptArtists(.sdk(collection), append: append)
+    }
+    private func acceptArtists(_ page: AppleMusicPage<MusicKit.Artist>, append: Bool) {
         categoryProblems[.artists] = nil; paginationFailures.remove(.artists)
-        artists = merged(collection, with: append ? artists : [])
-        nextArtists = collection.isEmpty ? nil : collection
+        artists = merged(page.items, with: append ? artists : [])
+        nextArtists = page.items.isEmpty ? nil : page
     }
     private func acceptPlaylists(_ collection: MusicItemCollection<MusicKit.Playlist>, append: Bool) {
+        acceptPlaylists(.sdk(collection), append: append)
+    }
+    private func acceptPlaylists(_ page: AppleMusicPage<MusicKit.Playlist>, append: Bool) {
         categoryProblems[.playlists] = nil; paginationFailures.remove(.playlists)
-        playlists = merged(collection, with: append ? playlists : [])
-        nextPlaylists = collection.isEmpty ? nil : collection
+        playlists = merged(page.items, with: append ? playlists : [])
+        nextPlaylists = page.items.isEmpty ? nil : page
     }
 
     func albumDetails(_ album: MusicKit.Album, source: Source, epoch: UUID) async throws -> MusicKit.Album {
@@ -540,10 +666,10 @@ struct AppleMusicLifetime {
     }
 
     private func playbackAccess(_ generation: UUID) async throws {
-        guard current(generation), connected, MusicAuthorization.currentStatus == .authorized else {
+        guard current(generation), connected, services.authorizationStatus() == .authorized else {
             throw CancellationError()
         }
-        let value = try await MusicSubscription.current
+        let value = try await self.services.subscription()
         guard current(generation), !Task.isCancelled else { throw CancellationError() }
         apply(value)
         guard value.canPlayCatalogContent else {
@@ -555,7 +681,7 @@ struct AppleMusicLifetime {
         guard song.playParameters != nil else { return }
         let usesBrowseResults = items == nil && songs.contains(where: { $0.id == song.id })
         let contextSongs = (items ?? (usesBrowseResults ? songs : [song])).filter { $0.playParameters != nil }
-        let continuation = page ?? (usesBrowseResults ? nextSongs : nil)
+        let continuation = page.map { AppleMusicPage.sdk($0) } ?? (usesBrowseResults ? nextSongs : nil)
         startPlayback(continuation: continuation, queued: contextSongs) {
             ApplicationMusicPlayer.Queue(for: contextSongs, startingAt: song)
         }
@@ -621,7 +747,7 @@ struct AppleMusicLifetime {
 
     private func startPlayback(canOpen: @escaping @MainActor () -> Bool = { true },
                                shuffle: Bool = false,
-                               continuation: MusicItemCollection<MusicKit.Song>? = nil,
+                               continuation: AppleMusicPage<MusicKit.Song>? = nil,
                                queued: [MusicKit.Song] = [],
                                queue: @escaping @MainActor () async throws -> ApplicationMusicPlayer.Queue) {
         guard connected, canPlay, !changingPlayback, let store, canOpen() else { return }
@@ -694,11 +820,11 @@ struct AppleMusicLifetime {
                 let next = try await page.nextBatch(limit: self.pageSize)
                 guard self.contentIsCurrent(epoch), self.playbackRevision == revision, !Task.isCancelled else { return }
                 guard let next else { self.queueContinuation = nil; return }
-                let added = next.filter { $0.playParameters != nil && !self.queuedSongIDs.contains($0.id) }
+                let added = next.items.filter { $0.playParameters != nil && !self.queuedSongIDs.contains($0.id) }
                 if !added.isEmpty { try await targetQueue.insert(added, position: .tail) }
                 guard self.contentIsCurrent(epoch), self.playbackRevision == revision, !Task.isCancelled else { return }
                 self.queuedSongIDs.formUnion(added.map(\.id))
-                self.queueContinuation = next.isEmpty ? nil : next
+                self.queueContinuation = next.items.isEmpty ? nil : next
             } catch {
                 guard self.contentIsCurrent(epoch), self.playbackRevision == revision, !Task.isCancelled else { return }
                 self.problem = "More songs could not be added to the queue. Your current music can continue; retry from Now Playing."
@@ -752,7 +878,7 @@ struct AppleMusicLifetime {
 
     func seek(to seconds: TimeInterval) {
         guard connected, canPlay, hasPlayback, !changingPlayback,
-              MusicAuthorization.currentStatus == .authorized, seconds.isFinite else { return }
+              services.authorizationStatus() == .authorized, seconds.isFinite else { return }
         player.playbackTime = max(0, seconds)
     }
 
@@ -793,8 +919,7 @@ struct AppleMusicLifetime {
         pending?.cancel(); pendingQueue?.cancel()
         playbackWork = nil; queueLoading = nil
         queueContinuation = nil; queuedSongIDs = []; loadingQueue = false
-        player.stop()
-        player.queue = ApplicationMusicPlayer.Queue(for: [MusicKit.Song]())
+        services.stopPlayer()
         hasPlayback = false
         changingPlayback = false
         expanded = false
@@ -806,8 +931,7 @@ struct AppleMusicLifetime {
                 await pending?.value
                 await pendingQueue?.value
                 guard let self else { return }
-                self.player.stop()
-                self.player.queue = ApplicationMusicPlayer.Queue(for: [MusicKit.Song]())
+                self.services.stopPlayer()
             }
         }
         return retirement
