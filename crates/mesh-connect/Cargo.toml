@@ -46,3 +46,7 @@ getrandom = { version = "=0.4.3", features = ["sys_rng", "wasm_js"], optional = 
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[[example]]
+name = "device-public-identity"
+required-features = ["native"]

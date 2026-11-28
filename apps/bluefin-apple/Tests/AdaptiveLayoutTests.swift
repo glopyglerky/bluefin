@@ -28,13 +28,18 @@ import SwiftUI
         guard #available(iOS 16, *) else { throw XCTSkip("Hosting size measurement requires iOS 16") }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let oldWindow = scene.windows.first(where: \.isKeyWindow)
+        let viewports: [(CGSize, DynamicTypeSize)] = [
+            (CGSize(width: 320, height: 680), .large),
+            (CGSize(width: 390, height: 844), .large),
+            (CGSize(width: 1024, height: 768), .large),
+            (CGSize(width: 1024, height: 768), .accessibility5),
+        ]
         for scheme in [ColorScheme.light, .dark] {
-            for size in [CGSize(width: 320, height: 680), CGSize(width: 390, height: 844),
-                         CGSize(width: 1024, height: 768)] {
+            for (size, textSize) in viewports {
                 let store = LibraryStore()
                 store.explore()
                 let host = UIHostingController(rootView: LibraryTabs()
-                    .environmentObject(store).preferredColorScheme(scheme))
+                    .environmentObject(store).dynamicTypeSize(textSize).preferredColorScheme(scheme))
                 let window = UIWindow(windowScene: scene)
                 window.frame = CGRect(origin: .zero, size: size)
                 window.rootViewController = host
@@ -51,7 +56,7 @@ import SwiftUI
                     host.view.layer.render(in: context.cgContext)
                 }
                 let attachment = XCTAttachment(image: captured)
-                attachment.name = "Bluefin Home \(scheme == .light ? "light" : "dark") \(Int(size.width))x\(Int(size.height))"
+                attachment.name = "Bluefin Home \(scheme == .light ? "light" : "dark") \(Int(size.width))x\(Int(size.height)) \(textSize)"
                 attachment.lifetime = .keepAlways
                 add(attachment)
                 window.isHidden = true

@@ -467,16 +467,17 @@ struct LibraryTabs: View {
 
     #if os(tvOS)
     private var televisionSidebar: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 6) {
                 BluefinMark().frame(width: 40, height: 40)
-                Text("Bluefin").font(.system(size: 26, weight: .bold, design: .rounded))
+                Text("Bluefin").font(.system(.title3, design: .rounded).bold())
             }.padding(.bottom, 24)
             ForEach(BluefinCategory.allCases) { category in
                 Button { select(category.rawValue) } label: {
                     Label(category.title, systemImage: category.symbol)
-                        .font(.system(size: 20, weight: .semibold))
-                        .frame(width: 178, height: 40, alignment: .leading)
+                        .font(.callout.weight(.semibold))
+                        .frame(width: 178, alignment: .leading).frame(minHeight: 44, alignment: .leading)
                 }
                 .buttonStyle(.bordered)
                 .tint(selectedTab == category.rawValue ? BluefinStyle.primaryFill : BluefinStyle.secondaryBackground)
@@ -488,6 +489,7 @@ struct LibraryTabs: View {
                 .buttonStyle(.bordered).accessibilityIdentifier("openWatchRooms")
             Spacer()
         }
+        }
         .padding(.horizontal, 20).padding(.top, 38).frame(width: 260)
         .frame(maxHeight: .infinity).focusSection()
         .modifier(BluefinGlassSurface(cornerRadius: 26))
@@ -495,10 +497,11 @@ struct LibraryTabs: View {
     #endif
 
     private var categorySidebar: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 BluefinMark().frame(width: 38, height: 38)
-                Text("Bluefin").font(.system(size: 23, weight: .bold, design: .rounded))
+                Text("Bluefin").font(.system(.title2, design: .rounded).bold())
             }.padding(.horizontal, 8).padding(.vertical, 18)
             ForEach(BluefinCategory.allCases) { category in
                 Button { select(category.rawValue) } label: {
@@ -520,7 +523,8 @@ struct LibraryTabs: View {
             }
             Spacer(minLength: 12)
         }
-        .padding(12).frame(width: 210)
+        }
+        .padding(12).frame(width: 210).frame(maxHeight: .infinity, alignment: .top)
         .modifier(BluefinGlassSurface(cornerRadius: 24))
         .padding(.trailing, 8).padding(.vertical, 8)
     }
