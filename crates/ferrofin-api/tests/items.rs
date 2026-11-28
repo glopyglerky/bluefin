@@ -371,6 +371,9 @@ const PHYSICAL_PATH: &str = "/media/movies-real";
 struct OkLibrary {
     item_id: Uuid,
     adopted_tree: bool,
+    /// Models a library whose movie browse policy groups the exact movie into
+    /// a collection unless the controller explicitly requests the title.
+    grouped_movie: bool,
     /// The last query `query_items` received.
     last_query: Arc<std::sync::Mutex<Option<InternalItemsQuery>>>,
     /// Every id a caller names is one they may not open.
@@ -599,6 +602,14 @@ impl LibraryManager for OkLibrary {
         query: &InternalItemsQuery,
     ) -> Result<QueryResult<BaseItemEntity>, ServiceError> {
         *self.last_query.lock().unwrap() = Some(query.clone());
+        if self.grouped_movie {
+            let item = if query.collapse_box_set_items == Some(false) {
+                item_entity(self.item_id, "The Matrix", BaseItemKind::Movie)
+            } else {
+                item_entity(BOX_SET_ID, "The Matrix Collection", BaseItemKind::BoxSet)
+            };
+            return Ok(QueryResult::new(Some(0), Some(1), vec![item]));
+        }
         if !self.rows.is_empty() {
             return Ok(QueryResult::new(
                 query.start_index,
@@ -4033,4 +4044,30 @@ async fn catalog_library_identity_filter_preserves_provider_extensibility() {
         ("Tmdb".to_owned(), "603".to_owned()),
         ("Tmdb".to_owned(), "604".to_owned()),
     ]);
+}
+
+
+/// With grouping enabled, a provider lookup must keep the matching movie instead
+/// of replacing it with the collection container that the native client cannot play.
+#[tokio::test]
+async fn catalog_library_exact_movie_is_not_replaced_by_its_grouped_collection() {
+    for path in ["/Items".to_owned(), format!("/Users/{USER_ID}/Items")] {
+        for collapse in ["", "&CollapseBoxSetItems=true", "&CollapseBoxSetItems=false"] {
+            let movie = Uuid::from_u128(0xCA7A106);
+            let library = OkLibrary { item_id: movie, grouped_movie: true, ..Default::default() };
+            let seen = Arc::clone(&library.last_query);
+            let response = create_router(ok_state_with(library))
+                .oneshot(Request::builder()
+                    .uri(format!("{path}?Recursive=true&IncludeItemTypes=Movie&AnyProviderIdEquals=Tmdb.603{collapse}"))
+                    .header("X-Emby-Token", "valid").body(Body::empty()).unwrap())
+                .await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let value = json_body(response).await;
+            assert_eq!(value["Items"][0]["Id"], movie.simple().to_string());
+            assert_eq!(value["Items"][0]["Type"], "Movie");
+            let query = seen.lock().unwrap().take().expect("the exact query ran");
+            assert_eq!(query.collapse_box_set_items, Some(false));
+            assert_eq!(query.any_provider_id_equals, [("Tmdb".to_owned(), "603".to_owned())]);
+        }
+    }
 }

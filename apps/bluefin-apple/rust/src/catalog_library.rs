@@ -20,6 +20,7 @@ pub(super) fn query(v: &Value, query: &mut Vec<(&'static str, String)>) -> Resul
     query.retain(|(key, _)| !matches!(*key, "Fields" | "IncludeItemTypes"));
     query.push(("Fields", "PrimaryImageAspectRatio,Overview,Genres,DateCreated,ProviderIds".into()));
     query.push(("IncludeItemTypes", identity.item_type().into()));
+    query.push(("CollapseBoxSetItems", "false".into()));
     query.push(("AnyProviderIdEquals", identity.query_filter()));
     Ok(Some(identity))
 }

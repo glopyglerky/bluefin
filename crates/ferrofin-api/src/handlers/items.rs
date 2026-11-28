@@ -739,8 +739,9 @@ async fn get_items(
     // parent really is the user root (an ABSENT `parentId` is, per
     // `LibraryManager.GetParentItem(null, userId)`).
     internal.user_root_children = !internal.recursive && internal.item_ids.is_empty();
-    // Explicit ids and text searches always return the requested titles.
+    // Exact identities and text searches always return the requested titles.
     if !internal.item_ids.is_empty()
+        || !internal.any_provider_id_equals.is_empty()
         || internal
             .search_term
             .as_ref()

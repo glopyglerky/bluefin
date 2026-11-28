@@ -629,6 +629,7 @@ fn catalog_library_lookup_uses_authenticated_provider_filter_before_paging() {
         assert_eq!(url.path(), "/jellyfin/Users/viewer/Items");
         assert_eq!(query.get("AnyProviderIdEquals").map(String::as_str), Some(expected));
         assert_eq!(query.get("IncludeItemTypes").map(String::as_str), Some(item_type));
+        assert_eq!(query.get("CollapseBoxSetItems").map(String::as_str), Some("false"));
         assert_eq!(query.get("StartIndex").map(String::as_str), Some("60"));
         assert_eq!(query.get("Limit").map(String::as_str), Some("60"));
         assert!(query.get("Fields").unwrap().split(',').any(|field| field == "ProviderIds"));
