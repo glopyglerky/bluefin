@@ -581,23 +581,140 @@ struct UnifiedSearchResults: View {
     }
 }
 
-struct PublicTitleSearchView: View {
+/// Public metadata is useful before a library is connected. Starting searches are
+/// labeled as examples; results, artwork and availability still come from the catalogs.
+struct PublicCatalogExploreView: View {
+    let title: String
+    var showsWelcome = false
+    var openMusic: (() -> Void)?
+    @EnvironmentObject private var store: LibraryStore
+    @Environment(\.bluefinConnect) private var connect
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var query = ""
-    @Environment(\.dismiss) private var dismiss
+    @State private var scope: UnifiedSearchScope
+
+    init(title: String = "Search", initialScope: UnifiedSearchScope = .all,
+         showsWelcome: Bool = false, openMusic: (() -> Void)? = nil) {
+        self.title = title
+        self.showsWelcome = showsWelcome
+        self.openMusic = openMusic
+        _scope = State(initialValue: [.movies, .tvShows, .music].contains(initialScope) ? initialScope : .all)
+    }
+
+    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var starterQuery: String {
+        switch scope {
+        case .tvShows: "Planet Earth"
+        case .music: "Miles Davis"
+        default: "Spirited Away"
+        }
+    }
+    private var activeQuery: String { term.isEmpty ? starterQuery : term }
+    private var activeScope: UnifiedSearchScope { term.isEmpty && scope == .all ? .movies : scope }
 
     var body: some View {
-        BluefinNavigation {
-            List {
-                TextField("Movie, show, artist, album or song", text: $query)
-                    .accessibilityIdentifier("publicCatalogQuery")
-                PublicTitleSearchSection(query: query, catalog: .television)
-                PublicTitleSearchSection(query: query, catalog: .film)
-                PublicMusicSearchSection(query: query, kind: "artist")
-                PublicMusicSearchSection(query: query, kind: "releaseGroup")
-                PublicMusicSearchSection(query: query, kind: "recording")
+        List {
+            if showsWelcome {
+                Section {
+                    Text("Movies, shows and music").font(.title.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Find something you love. Browse public catalogs now, or connect a library to bring your own collection to Bluefin.")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 12) { welcomeActions }
+                    } else {
+                        HStack(spacing: 16) { welcomeActions }
+                    }
+                }
             }
-            .navigationTitle("Search media")
-            .toolbar { Button("Done") { dismiss() } }
+            Section {
+                TextField("Movie, show, artist, album or song", text: $query)
+                    .submitLabel(.search)
+                    .accessibilityLabel("Search public catalogs")
+                    .accessibilityIdentifier("publicCatalogQuery")
+                scopePicker
+                if term.isEmpty {
+                    Text("A starting point: “\(starterQuery)”. Search for any title or choose another category.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } else if term.count < 2 {
+                    Text("Enter at least two characters to search.").foregroundStyle(.secondary)
+                }
+            } header: { Text(showsWelcome ? "Start exploring" : "Browse catalogs") }
+            if activeScope == .all || activeScope == .tvShows {
+                PublicTitleSearchSection(query: activeQuery, catalog: .television)
+            }
+            if activeScope == .all || activeScope == .movies {
+                PublicTitleSearchSection(query: activeQuery, catalog: .film)
+            }
+            if activeScope == .all || activeScope == .music {
+                PublicMusicSearchSection(query: activeQuery, kind: "artist")
+                if !term.isEmpty {
+                    PublicMusicSearchSection(query: activeQuery, kind: "releaseGroup")
+                    PublicMusicSearchSection(query: activeQuery, kind: "recording")
+                }
+            }
+            if showsWelcome {
+                Section("Make it yours") {
+                    NavigationLink(destination: AppleMusicView()) {
+                        Label("Your Apple Music library", systemImage: "music.note")
+                    }
+                    #if !os(tvOS)
+                    Button { store.deviceMusicVisible = true } label: {
+                        Label("Music on this device", systemImage: "music.note.house")
+                    }
+                    #endif
+                    NavigationLink(destination: ConnectedAppsView()) {
+                        Label("Streaming apps", systemImage: "arrow.up.forward.app")
+                    }
+                    if let connect {
+                        Button(action: connect) { Label("Connect a library", systemImage: "square.stack") }
+                    }
+                    Button { store.explore() } label: {
+                        Label("Explore the sample library", systemImage: "sparkles")
+                    }
+                }
+            }
+        }
+        .navigationTitle(title)
+        .background(BluefinBackground())
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.large)
+        #endif
+    }
+
+    @ViewBuilder private var welcomeActions: some View {
+        if let connect {
+            Button("Connect", action: connect)
+                .buttonStyle(.borderedProminent).tint(BluefinStyle.primaryFill)
+                .foregroundStyle(BluefinStyle.onPrimary)
+                .accessibilityHint("Choose a QR code, invitation, or server address")
+                .accessibilityIdentifier("welcomeConnect")
+        }
+        if let openMusic {
+            Button(action: openMusic) { Label("Music", systemImage: "music.note") }
+                .buttonStyle(.bordered).accessibilityIdentifier("welcomeMusic")
+        }
+    }
+
+    private var scopePicker: some View {
+        Picker("Catalog", selection: $scope) {
+            Text("All media").tag(UnifiedSearchScope.all)
+            Text("Movies").tag(UnifiedSearchScope.movies)
+            Text("TV Shows").tag(UnifiedSearchScope.tvShows)
+            Text("Music").tag(UnifiedSearchScope.music)
+        }
+        .accessibilityIdentifier("publicCatalogScope")
+    }
+}
+
+struct PublicTitleSearchView: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        BluefinNavigation {
+            PublicCatalogExploreView(title: "Search")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                }
         }
     }
 }

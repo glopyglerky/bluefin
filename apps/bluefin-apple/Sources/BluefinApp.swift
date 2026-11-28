@@ -35,8 +35,7 @@ struct RootView: View {
     var body: some View {
         let accountContext = store.accountContext
         return Group {
-            if store.signedIn { LibraryTabs() }
-            else { TVWelcomeView() }
+            LibraryTabs()
         }
         #if os(iOS) || os(visionOS)
         .background {
@@ -53,14 +52,12 @@ struct RootView: View {
             if let playback = store.playback, playback.item.Type == "Audio" { MusicPlayer(playback: playback).environmentObject(store).id(playback.id) }
         }
         .environmentObject(nearby)
-        .safeAreaInset(edge: .bottom, spacing: 0) { AppleMusicAccessory(model: store.appleMusic) }
         .task(id: store.signingOut ? nil : accountContext) {
             guard !Task.isCancelled, accountContext == store.accountContext else { return }
             store.appleMusic.bind(to: store)
         }
         #if !os(tvOS)
         .sheet(isPresented: $store.deviceMusicVisible) { DeviceMusicView().environmentObject(store) }
-        .safeAreaInset(edge: .bottom) { DeviceMusicAccessory(model: store.deviceMusic).environmentObject(store) }
         #endif
         .task {
             nearby.start()
@@ -206,7 +203,7 @@ enum BluefinCategory: Int, CaseIterable, Identifiable {
 }
 
 private enum BluefinUtility: String, Identifiable {
-    case search, collections, rooms, account
+    case search, collections, rooms, account, connect
     var id: String { rawValue }
 }
 
@@ -215,6 +212,7 @@ struct LibraryTabs: View {
     @State private var selectedTab = BluefinCategory.home.rawValue
     @State private var visitedTabs: Set<Int> = [BluefinCategory.home.rawValue]
     @State private var homeVisit = UUID()
+    @State private var hadLibraryConnection = false
     @State private var utility: BluefinUtility?
     @State private var searchScope = UnifiedSearchScope.all
     #if os(tvOS)
@@ -252,20 +250,28 @@ struct LibraryTabs: View {
     var body: some View {
         navigation
             .environment(\.bluefinShowHome, showHome)
+            .environment(\.bluefinConnect, { utility = .connect })
             .sheet(item: $utility) { destination in
-                BluefinNavigation {
-                    #if os(tvOS)
-                    utilityContent(destination).bluefinBackNavigation { utility = nil }
-                    #else
-                    utilityContent(destination)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Done") { utility = nil }
-                            }
+                Group {
+                    if destination == .connect {
+                        TVWelcomeView()
+                    } else {
+                        BluefinNavigation {
+                            #if os(tvOS)
+                            utilityContent(destination).bluefinBackNavigation { utility = nil }
+                            #else
+                            utilityContent(destination)
+                                .toolbar {
+                                    ToolbarItem(placement: .cancellationAction) {
+                                        Button("Done") { utility = nil }
+                                    }
+                                }
+                            #endif
                         }
-                    #endif
+                    }
                 }
                 .environment(\.bluefinShowHome, showHome)
+                .environment(\.bluefinConnect, { utility = .connect })
                 .tint(BluefinStyle.accent)
                 .foregroundStyle(BluefinStyle.text)
             }
@@ -302,14 +308,23 @@ struct LibraryTabs: View {
                 }
             }
             #endif
+            .onAppear { hadLibraryConnection = store.signedIn }
             .onChange(of: store.accountContext) { _ in
-                visitedTabs = [BluefinCategory.home.rawValue]
-                showHome()
+                if hadLibraryConnection {
+                    // Retire the old account's navigation, including private detail paths.
+                    visitedTabs = [BluefinCategory.home.rawValue]
+                    showHome()
+                }
+                hadLibraryConnection = store.signedIn
+            }
+            .onChange(of: store.signedIn) { connected in
+                if connected && utility == .connect { utility = nil }
+                hadLibraryConnection = connected
             }
             .task {
                 NativeIntegrations.attach(to: store)
                 NativeIntegrations.shared.openLibrary = { utility = .collections }
-                if !store.loading { await store.refresh() }
+                if store.signedIn && !store.loading { await store.refresh() }
             }
     }
 
@@ -365,7 +380,7 @@ struct LibraryTabs: View {
     private func categoryNavigation(_ category: BluefinCategory) -> some View {
         BluefinNavigation {
             #if os(tvOS)
-            if category == .home { categoryContent(category) }
+            if category == .home && store.signedIn { categoryContent(category) }
             else {
                 categoryContent(category)
                     .safeAreaInset(edge: .top, spacing: 0) {
@@ -386,6 +401,27 @@ struct LibraryTabs: View {
     }
 
     @ViewBuilder private func categoryContent(_ category: BluefinCategory) -> some View {
+        if !store.signedIn && category != .music {
+            switch category {
+            case .home:
+                PublicCatalogExploreView(title: "Home", showsWelcome: true,
+                                         openMusic: { select(BluefinCategory.music.rawValue) })
+            case .shows, .movies:
+                PublicCatalogExploreView(title: category.title, initialScope: category.searchScope)
+            case .sports:
+                LibraryConnectionPrompt(title: "Follow the action",
+                    message: "Connect a library with sports listings to see games and the channels you can watch.")
+            case .liveTV:
+                LibraryConnectionPrompt(title: "Your channels, together",
+                    message: "Connect a library with Live TV to browse its channels and program guide.")
+            case .music: EmptyView()
+            }
+        } else {
+            connectedCategoryContent(category)
+        }
+    }
+
+    @ViewBuilder private func connectedCategoryContent(_ category: BluefinCategory) -> some View {
         switch category {
         case .home:
             #if os(tvOS)
@@ -422,16 +458,33 @@ struct LibraryTabs: View {
 
     @ViewBuilder private func utilityContent(_ destination: BluefinUtility) -> some View {
         switch destination {
-        case .search: SearchView(initialScope: searchScope)
-        case .collections: LibrariesView()
-        case .rooms: NativeRoomBrowser()
+        case .search:
+            if store.signedIn { SearchView(initialScope: searchScope) }
+            else { PublicCatalogExploreView(title: "Search", initialScope: searchScope) }
+        case .collections:
+            if store.signedIn { LibrariesView() }
+            else {
+                LibraryConnectionPrompt(title: "Bring your library to Bluefin",
+                    message: "Connect a library to browse your movies, shows, music and saved collections.")
+            }
+        case .rooms:
+            if store.session != nil && !store.preview { NativeRoomBrowser() }
+            else {
+                LibraryConnectionPrompt(title: "Watch together",
+                    message: "Connect a library to join a watch room with people who have access to the same media.")
+            }
         case .account: SettingsView()
+        case .connect: EmptyView()
         }
     }
 
     private var utilityButtons: some View {
         Group {
             #if os(tvOS)
+            if store.session == nil {
+                Button("Connect") { utility = .connect }
+                    .accessibilityIdentifier("connect")
+            }
             Button { openSearch() } label: { Label("Search", systemImage: "magnifyingglass") }
                 .accessibilityIdentifier("openSearch")
             Button { utility = .collections } label: { Label("Collections", systemImage: "square.stack") }
@@ -443,19 +496,32 @@ struct LibraryTabs: View {
             #else
             Button { openSearch() } label: { Image(systemName: "magnifyingglass") }
                 .accessibilityLabel("Search all media").accessibilityIdentifier("openSearch")
-            Button { utility = .collections } label: { Image(systemName: "square.stack") }
-                .accessibilityLabel("Collections and libraries").accessibilityIdentifier("openCollections")
-            Button { utility = .rooms } label: { Image(systemName: "person.2") }
-                .accessibilityLabel("Watch together").accessibilityIdentifier("openWatchRooms")
-            Button { utility = .account } label: { Image(systemName: "person.crop.circle") }
-                .accessibilityLabel("Account and settings").accessibilityIdentifier("openAccount")
+            if store.session == nil {
+                Button("Connect") { utility = .connect }
+                    .font(.body.weight(.semibold)).accessibilityIdentifier("connect")
+            }
+            Menu {
+                Button { utility = .collections } label: { Label("Collections and libraries", systemImage: "square.stack") }
+                    .accessibilityIdentifier("openCollections")
+                Button { utility = .rooms } label: { Label("Watch together", systemImage: "person.2") }
+                    .accessibilityIdentifier("openWatchRooms")
+                Button { utility = .account } label: { Label("Settings", systemImage: "gearshape") }
+                    .accessibilityIdentifier("openAccount")
+            } label: { Image(systemName: "ellipsis.circle") }
+                .accessibilityLabel("More").accessibilityIdentifier("openMore")
             #endif
         }
     }
 
-    @ViewBuilder private var miniPlayer: some View {
-        if let playback = store.playback, playback.item.Type == "Audio" {
-            MusicMiniPlayer(playback: playback)
+    private var miniPlayer: some View {
+        VStack(spacing: 0) {
+            AppleMusicAccessory(model: store.appleMusic)
+            #if !os(tvOS)
+            DeviceMusicAccessory(model: store.deviceMusic).environmentObject(store)
+            #endif
+            if let playback = store.playback, playback.item.Type == "Audio" {
+                MusicMiniPlayer(playback: playback)
+            }
         }
     }
 
@@ -466,7 +532,7 @@ struct LibraryTabs: View {
                     VStack(spacing: 4) {
                         Image(systemName: category.symbol)
                             .font(.system(size: 20, weight: selectedTab == category.rawValue ? .semibold : .regular))
-                        Text(category.title).font(.system(size: 10, weight: .semibold))
+                        Text(category.title).font(.caption2.weight(.semibold))
                             .lineLimit(2).multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, minHeight: 56)
@@ -1087,6 +1153,7 @@ struct DetailView: View {
 }
 
 struct SettingsView: View {
+    @Environment(\.bluefinConnect) private var connect
     @AppStorage("bluefin.appearance") private var appearance = 0
     #if os(tvOS)
     @AppStorage(TopShelfSnapshot.preference) private var showTopShelf = true
@@ -1095,12 +1162,19 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Your library") {
-                LabeledContentCompat("Account", value: store.preview ? "Preview" : store.session?.username ?? "")
-                if let session = store.session { Text(session.server).font(.footnote).foregroundStyle(.secondary) }
-                if !store.preview { NavigationLink(destination: MeshConnectionsView()) { Label("Connections and invitations", systemImage: "qrcode") } }
-                Button(store.preview ? "Leave preview" : "Sign out", role: .destructive) { Task { Artwork.clearCache(); await store.signOut() } }
+                if let session = store.session {
+                    LabeledContentCompat("Account", value: session.username)
+                    Text(session.server).font(.footnote).foregroundStyle(.secondary)
+                    NavigationLink(destination: MeshConnectionsView()) { Label("Connections and invitations", systemImage: "qrcode") }
+                } else {
+                    Text(store.preview ? "Sample library" : "No library connected").foregroundStyle(.secondary)
+                    if let connect { Button("Connect", action: connect) }
+                }
+                if store.signedIn {
+                    Button(store.preview ? "Leave preview" : "Sign out", role: .destructive) { Task { Artwork.clearCache(); await store.signOut() } }
+                }
             }
-            if !store.preview { HomeHistorySettings() }
+            if store.session != nil && !store.preview { HomeHistorySettings() }
             Section("Appearance") {
                 Picker("Appearance", selection: $appearance) {
                     Text("System").tag(0)
@@ -1120,7 +1194,7 @@ struct SettingsView: View {
             }
             Section("Playback") {
                 NavigationLink(destination: AudioSettingsView(preferences: store.audio)) { Label("Audio and equalizer", systemImage: "slider.horizontal.3") }
-                if !store.preview { NavigationLink(destination: IrohSettingsView()) { Label("Direct Iroh transport", systemImage: "network") } }
+                if store.session != nil && !store.preview { NavigationLink(destination: IrohSettingsView()) { Label("Direct Iroh transport", systemImage: "network") } }
                 Label("Apple native player", systemImage: "play.rectangle")
                 Text("AirPlay, audio and subtitle menus, accessibility controls, and supported Picture in Picture use the system player. Available formats depend on your device and server.").font(.footnote).foregroundStyle(.secondary)
             }
@@ -1132,7 +1206,7 @@ struct SettingsView: View {
                 #endif
                 if store.sports.available { NavigationLink(destination: SportsSettingsView(sports: store.sports)) { Label("Sports preferences", systemImage: "sportscourt") } }
                 NavigationLink(destination: HomeAssistantView()) { Label("Home Assistant", systemImage: "house") }
-                if !store.preview { NavigationLink(destination: MusicAssistantView()) { Label("Music Assistant", systemImage: "music.note.list") } }
+                if store.session != nil && !store.preview { NavigationLink(destination: MusicAssistantView()) { Label("Music Assistant", systemImage: "music.note.list") } }
             }
             Section("Bluefin") {
                 NavigationLink(destination: AuthorizedUseView()) { Label("Libraries and rights", systemImage: "checkmark.shield") }
@@ -1142,6 +1216,46 @@ struct SettingsView: View {
                 Link("Project source", destination: URL(string: "https://github.com/glopyglerky/bluefin")!)
             }
         }.navigationTitle("Settings")
+    }
+}
+
+/// Account-required destinations stay visible and explain their next useful action.
+struct LibraryConnectionPrompt: View {
+    let title: String
+    let message: String
+    @EnvironmentObject private var store: LibraryStore
+    @Environment(\.bluefinConnect) private var connect
+    var body: some View {
+        List {
+            Section {
+                Image(systemName: "square.stack.3d.up").font(.largeTitle)
+                    .foregroundStyle(BluefinStyle.accent).accessibilityHidden(true)
+                Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(message).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let connect {
+                    Button("Connect", action: connect)
+                        .buttonStyle(.borderedProminent).tint(BluefinStyle.primaryFill)
+                        .foregroundStyle(BluefinStyle.onPrimary)
+                        .accessibilityIdentifier("connectLibrary")
+                }
+            }
+            Section("Keep exploring") {
+                NavigationLink(destination: PublicCatalogExploreView(title: "Search")) {
+                    Label("Search movies, shows and music", systemImage: "magnifyingglass")
+                }
+                NavigationLink(destination: AppleMusicView()) {
+                    Label("Apple Music", systemImage: "music.note")
+                }
+                #if !os(tvOS)
+                Button { store.deviceMusicVisible = true } label: {
+                    Label("Music on this device", systemImage: "music.note.house")
+                }
+                #endif
+            }
+        }
+        .navigationTitle(title)
+        .background(BluefinBackground())
     }
 }
 

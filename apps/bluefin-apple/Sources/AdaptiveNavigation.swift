@@ -4,8 +4,15 @@ import CoreImage
 private struct BluefinShowHomeKey: EnvironmentKey {
     static let defaultValue: (() -> Void)? = nil
 }
+private struct BluefinConnectKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
 
 extension EnvironmentValues {
+    var bluefinConnect: (() -> Void)? {
+        get { self[BluefinConnectKey.self] }
+        set { self[BluefinConnectKey.self] = newValue }
+    }
     var bluefinShowHome: (() -> Void)? {
         get { self[BluefinShowHomeKey.self] }
         set { self[BluefinShowHomeKey.self] = newValue }
@@ -263,6 +270,7 @@ extension View {
 
 struct TVWelcomeView: View {
     @EnvironmentObject private var store: LibraryStore
+    @Environment(\.dismiss) private var dismiss
     @State private var server = ""
     @State private var username = ""
     @State private var password = ""
@@ -353,7 +361,16 @@ struct TVWelcomeView: View {
             }
             .background(BluefinBackground())
             .accountFocusScope(signInFocus)
+            .navigationTitle("Connect")
+            #if os(tvOS)
+            .bluefinBackNavigation { dismiss() }
+            #else
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            }
+            #endif
         }
+        .onChange(of: store.signedIn) { connected in if connected { dismiss() } }
         .sheet(isPresented: $meshPairing) { MeshPairingView().environmentObject(store) }
         .sheet(isPresented: $publicSearch) { PublicTitleSearchView() }
         .sheet(isPresented: $quickConnect) {
