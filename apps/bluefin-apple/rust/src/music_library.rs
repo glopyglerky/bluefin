@@ -32,4 +32,21 @@ mod tests {
         assert_eq!(result["revision"].as_str().unwrap().len(),64);
         call(&json!({"operation":"musicLibraryClear","context":"test-library"}),"musicLibraryClear").unwrap();
     }
+    #[test]
+    fn cached_library_calls_do_not_wait_for_network_admission() {
+        use std::sync::atomic::Ordering;
+        let _serial=crate::tests::FFI_TEST_LOCK.lock().unwrap();
+        struct Restore(usize);
+        impl Drop for Restore { fn drop(&mut self) { crate::ACTIVE.store(self.0,Ordering::SeqCst); } }
+        let _restore=Restore(crate::ACTIVE.swap(4,Ordering::SeqCst));
+        let input=serde_json::to_vec(&json!({"operation":"musicLibraryReplace",
+            "context":"local-admission-test","observations":[]})).unwrap();
+        assert_eq!(crate::envelope(&input)["ok"],true);
+        let input=serde_json::to_vec(&json!({"operation":"musicLibraryClear",
+            "context":"local-admission-test"})).unwrap();
+        assert_eq!(crate::envelope(&input)["ok"],true);
+        let ordinary=serde_json::to_vec(&json!({"operation":"info"})).unwrap();
+        assert_eq!(crate::envelope(&ordinary)["error"],"Client busy");
+    }
+
 }

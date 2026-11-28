@@ -990,6 +990,11 @@ fn envelope(input: &[u8]) -> Value {
             _ => INPUT_MAX,
         };
         if input.len() > input_limit { return Err(err("Input too large")); }
+        // Local indexing/search owns its own bounded cache and does not wait for
+        // provider HTTP admission. It never touches an account or runtime.
+        if matches!(v["operation"].as_str(), Some("musicLibraryReplace" | "musicLibraryPage" | "musicLibrarySearch" | "musicLibraryRecommend" | "musicLibraryClear")) {
+            return call(&v);
+        }
         // Local cancellation is bounded by the two existing proxy slots and never
         // waits for ordinary network-call admission.
         if matches!(
