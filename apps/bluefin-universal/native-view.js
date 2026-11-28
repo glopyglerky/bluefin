@@ -16,6 +16,39 @@ let modalWasOpen=false,focusReturn=null,pageRetired=false,authTask=false,playbac
 let meshBeginStarted=false,watchRoom=null,roomList=null,videoRoomActions=null;
 let localLibrary=null,routeController=null,lyricsView=null,lyricsFrame=null;
 let youtubePlayback=null,youtubeApiPromise=null,youtubeGeneration=0;
+// Each provider registers asynchronous retirement before another output starts.
+async function beginExternalPlayback(provider){
+ const pending=[];
+ window.dispatchEvent(new CustomEvent('bluefin-external-playback',{detail:{
+  provider,waitUntil:promise=>pending.push(Promise.resolve(promise))
+ }}));
+ await Promise.all(pending);
+}
+const appleMusic=window.BluefinAppleMusic?.create({
+ context:()=>({key:String(state.epoch)+':'+state.mode+':'+(state.session?.user||''),
+  available:!pageRetired&&!!state.session&&state.mode==='https'&&location.protocol==='https:',
+  reason:!state.session?'Sign in to Bluefin to connect Apple Music.':
+   'Apple Music on the web needs this server’s HTTPS Bluefin sign-in. The native Bluefin app can connect on this device.'}),
+ token:()=>http('Bluefin/AppleMusic/Token','POST',{}),
+ changed:()=>{if(!pageRetired)render();},
+ beforePlay:async()=>{if(watchRoom)await leaveWatchRoom();await stopPlayback();},
+ broadcast:beginExternalPlayback,
+ open:()=>{state.sheet='appleMusic';state.expanded=false;render();}
+});
+window.addEventListener('bluefin-external-playback',event=>{
+ if(event.detail?.provider==='appleMusic'||!appleMusic)return;
+ const retirement=appleMusic.stop();
+ if(typeof event.detail?.waitUntil==='function')event.detail.waitUntil(retirement);
+ else retirement.catch(()=>{});
+});
+async function openAppleMusic(raw=null,canOpen=()=>true){
+ if(!appleMusic)throw Error('Reload Bluefin to load Apple Music controls.');
+ appleMusic.bind();
+ if(raw&&appleMusic.connected&&appleMusic.ready){await appleMusic.playURL(raw,canOpen);return;}
+ if(raw&&!appleMusic.selection(raw,canOpen))throw Error('Choose an Apple Music song, album or playlist.');
+ state.sheet='appleMusic';state.expanded=false;render();
+ await appleMusic.prepare().catch(()=>{});
+}
 const categories=[['Home','home'],['Sports','sports'],['TV Shows','shows'],['Movies','movies'],['Live TV','live'],['Music','music']];
 const searchScopes=[['all','All',null],['library','Library only',null],['movies','Movies','Movie'],['tvShows','TV Shows','Series,Season,Episode'],['music','Music','Audio,MusicAlbum,MusicArtist,MusicVideo,Playlist'],['people','People',null],['sports','Sports',null],['liveTv','Live TV','TvChannel,LiveTvProgram'],['publicTv','Public TV catalog (TVmaze)',null],['publicMovies','Public film catalog','Movie']];
 function aborted(){return Object.assign(Error('The search or library view changed.'),{name:'AbortError'});}
@@ -113,7 +146,7 @@ function syncLocalQueue(){
 async function playLocal(item,queue=[item],index=0,original=null){
  const epoch=state.epoch;assertLive(epoch);const owner=localOwner(),preserve=queue===state.queue&&state.player?.mode==='local',presentation={expanded:state.expanded,panel:state.nowPanel};
  if(!isLocalItem(item)||!queue.length||queue.length>512||!queue.every(isLocalItem)||!Number.isInteger(index)||index<0||index>=queue.length)throw Error('Choose a track from this tab’s local music.');
- await stopPlayback();assertLive(epoch);const generation=playbackGeneration;
+ await beginExternalPlayback('bluefin');await stopPlayback();assertLive(epoch);const generation=playbackGeneration;
  const current=()=>{assertLive(epoch);if(generation!==playbackGeneration)throw Error('Playback was canceled.');};
  const source=owner.acquireSource(item.Id);
  try{
@@ -252,6 +285,7 @@ function account(value){const token=value?.AccessToken,user=value?.User?.Id;if(!
 async function accept(value,mode='https',epoch=state.epoch){
  assertLive(epoch);state.epoch++;const accepted=state.epoch;
  state.featured=null;state.homeHistory=null;clearSearchFacets();state.search=null;state.session=value;state.mode=mode;state.phase='library';state.sheet=null;state.capability=null;state.device=null;
+ appleMusic?.bind();
  state.pairing=null;state.invitation=null;state.code='';state.tab='Home';state.back=[];state.route={kind:'home'};
  const capabilities=await api('Bluefin/Capabilities').catch(()=>null);assertLive(accepted,value);
  state.capabilities=capabilities;
@@ -2015,6 +2049,12 @@ function offerRow(row){
   if(destination)break;
  }
  if(destination){
+  if(/^apple\s+music$/i.test(provider)&&!['buy','rent','download'].includes(row.accessType)&&
+     window.BluefinAppleMusic?.catalogReference(destination.url)){
+   const canOpen=()=>{const now=Date.now()/1000;return !(Number.isFinite(evidence.expiresAt)&&evidence.expiresAt>0&&evidence.expiresAt<=now)&&!(Number.isFinite(evidence.availableSince)&&evidence.availableSince>now);};
+   const listen=action('Play in Bluefin',()=>openAppleMusic(destination.url,canOpen),'primary','play');
+   listen.dataset.focusKey='apple-music-play|'+row.id;entry.append(listen);
+  }
   const embedded=destination.kind!=='download'&&!['buy','rent','download'].includes(row.accessType)&&youtubeVideoDestination(destination.url);
   if(embedded&&youtubePageOrigin()){
    const playHere=action('Play in Bluefin',()=>openYouTubePlayer(destination.url,state.route.title||state.route.item?.Name,'youtube-play|'+row.id),'primary','play');
@@ -2761,6 +2801,7 @@ function musicLibraryView(main){
   ['Favorites','star',()=>openCollection('Favorites','MusicAlbum,Audio',null,null,{favorite:true})],
   ['Music Videos','shows',()=>openCollection('Music Videos','MusicVideo')],
   ['Genres','genres',async()=>{state.back.push({...state.route});state.route={kind:'genres',title:'Genres'};await loadRoute();}],
+  ['Apple Music','music',()=>openAppleMusic()],
   ['On This Device','download',openLocalMusic]
  ];
  for(const [name,symbol,task]of entries){
@@ -2860,7 +2901,7 @@ function tabbar(){
  }
  return nav;
 }
-function sheet(){if(state.expanded)return nowPlaying();const outer=node('section',undefined,'sheet');outer.setAttribute('role','dialog');outer.setAttribute('aria-modal','true');outer.id='bluefin-dialog';outer.tabIndex=-1;outer.setAttribute('aria-label',state.sheet==='invite'?'Connect Bluefin':state.sheet==='connections'?'Connections':state.sheet==='watchRoom'?'Watch together':'Account and settings');const inner=node('div',undefined,'sheet-inner'),bar=node('div',undefined,'toolbar');bar.append(node('h2',state.sheet==='invite'?'Connect Bluefin':state.sheet==='connections'?'Connections':state.sheet==='watchRoom'?'Watch together':'Account and settings'),button('Done',closeSheet,'plain'));inner.append(bar);
+function sheet(){if(state.expanded)return nowPlaying();const outer=node('section',undefined,'sheet');outer.setAttribute('role','dialog');outer.setAttribute('aria-modal','true');outer.id='bluefin-dialog';outer.tabIndex=-1;outer.setAttribute('aria-label',state.sheet==='invite'?'Connect Bluefin':state.sheet==='connections'?'Connections':state.sheet==='watchRoom'?'Watch together':state.sheet==='appleMusic'?'Apple Music':'Account and settings');const inner=node('div',undefined,'sheet-inner'),bar=node('div',undefined,'toolbar');bar.append(node('h2',state.sheet==='invite'?'Connect Bluefin':state.sheet==='connections'?'Connections':state.sheet==='watchRoom'?'Watch together':state.sheet==='appleMusic'?'Apple Music':'Account and settings'),button('Done',closeSheet,'plain'));inner.append(bar);
  if(state.sheet==='invite'){const g=group(state.pairing?'Saved connection':'Connect with an invitation');if(state.pairing){g.append(node('p',state.remember?'This request is saved on this device.':'This request stays in this tab. Keep it open until your connection is complete.'));if(state.pairing.awaitingApproval)g.append(node('p','Your request is waiting for administrator approval.'));if(state.pairing.externalUrl){const u=new URL(state.pairing.externalUrl);if(u.protocol==='https:'&&!u.username&&!u.password){const a=node('a','Open passkey page');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';g.append(a,node('p','After verifying, return here to finish.','secondary'));}}g.append(action(state.pairing.awaitingApproval?'Check approval':state.pairing.needsBeginRetry?'Resume connection':'Verify and finish',continueMesh,'primary'));}
  else {
   g.append(node('p','Scan a Bluefin QR code, open an invitation image, or paste the full connection code. You will use a passkey to connect.'));
@@ -2902,9 +2943,10 @@ function sheet(){if(state.expanded)return nowPlaying();const outer=node('section
  if(!state.pairing)g.append(installationLink());
  g.append(action('Resume request in this tab',()=>resumeMesh(false)),action('Restore a remembered device',()=>resumeMesh(true)));inner.append(g,node('p','The QR verifies a device connection. Your browser still uses its normal trusted HTTPS certificate.','secondary'));
  }else if(state.sheet==='account'){const g=group(state.session?.name||'Music on this device');g.append(node('p',!state.session?'Temporary local music · no account connected':state.mode==='mesh'?'Connected through the encrypted Bluefin mesh':'Signed in through the server address'));if(state.session)g.append(button('Connections',()=>{state.sheet='connections';render();},'','qr'),action('Watch together',openWatchRoom));else g.append(action('Connect account',openAccountConnection,'','qr'));g.append(action(state.session?'Sign out':'Close local library',signOut,'danger'));inner.append(g);}
+ else if(state.sheet==='appleMusic'){if(appleMusic)inner.append(appleMusic.renderPanel());}
  else if(state.sheet==='watchRoom'){inner.append(watchRoomSheet());}
  else if(state.sheet==='connections'){const device=group('This device');device.append(node('p',state.mode==='mesh'?'Connected through the encrypted Bluefin mesh':'Signed in through the server address'));if(state.mode==='mesh')device.append(node('p',state.remember?'Your connection key is saved in protected storage on this browser.':'Your connection key exists only in this tab.','secondary'));inner.append(device);const g=group('Connect another device to your account');g.append(node('p','Use this invitation on a device you own. Your account passkey is still required.'),action('Create one-use invitation',issueInvite));if(state.invitation){const invite=state.invitation,image=node('img',undefined,'qr');image.src=invite.image;image.alt='One-use Bluefin device invitation';g.append(image,node('p','Every copy is the same invitation. Once claimed, no copy can connect another device.','secondary'));g.append(button('Copy invitation',()=>copy(invite.webLink)),button('Copy connection code',()=>copy(invite.code)));const save=node('a','Save QR image');save.href=invite.image;save.download='bluefin-invitation.png';g.append(save);const d=node('details'),summary=node('summary','Manual connection code');d.append(summary,node('p',invite.code,'code'));g.append(d);}g.append(node('p','Sharing a library with another person requires a separate grant to that person’s own account. A device invitation does not authorize shared storage or onward sharing.','secondary'));inner.append(g);}
- if(state.sheet==='account'&&state.session){const home=group('Home personalization');home.append(node('p','Your viewing progress and favorites shape Home on your account’s server.','secondary'));if(state.homeHistory)home.append(node('p','Submitted searches and selected results also help. History stays with this account for up to 90 days, with at most 64 recent events.','secondary'),action('Clear search history',clearHomeSearchHistory,'danger'));inner.append(home);}if(state.sheet==='account')inner.append(sourceFooter());if(state.busy)inner.append(node('p','Connecting…','loading'));inner.append(status());outer.append(inner);return outer;}
+ if(state.sheet==='account'&&state.session){const service=group('Music services');service.append(action('Apple Music',()=>openAppleMusic(),'','music'));inner.append(service);const home=group('Home personalization');home.append(node('p','Your viewing progress and favorites shape Home on your account’s server.','secondary'));if(state.homeHistory)home.append(node('p','Submitted searches and selected results also help. History stays with this account for up to 90 days, with at most 64 recent events.','secondary'),action('Clear search history',clearHomeSearchHistory,'danger'));inner.append(home);}if(state.sheet==='account')inner.append(sourceFooter());if(state.busy)inner.append(node('p','Connecting…','loading'));inner.append(status());outer.append(inner);return outer;}
 async function copy(value){try{await navigator.clipboard.writeText(value);state.notice='Copied.';}catch(_){state.error='Copy was not available. Open the manual code and select it.';}render();}
 async function issueInvite(){
  const epoch=state.epoch,session=state.session,mode=state.mode;
@@ -3029,7 +3071,7 @@ async function play(item,queue=[item],index=0,original=null,room=null){
  if(!session)throw Error('Sign in to play your library.');
  if(mode!=='mesh'&&item.Type==='TvChannel')throw Error('Live TV playback is not yet available on this server’s web connection.');
  if(!['Audio','Movie','Episode','MusicVideo','TvChannel'].includes(item.Type))return openItem(item);
- await stopPlayback();assertLive(epoch,session);
+ await beginExternalPlayback('bluefin');await stopPlayback();assertLive(epoch,session);
  const generation=playbackGeneration;
  const current=()=>{assertLive(epoch,session);if(generation!==playbackGeneration)throw Error('Playback was canceled.');};
  installQueue(queue,index,original,preserve);
@@ -3622,6 +3664,7 @@ function updatePlayback(){
  updateLyrics();syncLyricsAnimation();
 }
 async function signOut(){
+ appleMusic?.disconnect().catch(()=>{});
  const session=state.session,mode=state.mode,base=state.base;retireWatchRoom();state.epoch++;state.pairingView++;
  clearTimeout(state.inviteTimer);state.sheet=null;state.phase='connect';state.session=null;clearPrivateView();clearImages();
  let cleanup;
@@ -3638,6 +3681,7 @@ async function signOut(){
 function clearImages(){state.imageEpoch++;clearTimeout(artworkScrollTimer);clearTimeout(artworkRetryTimer);for(const controller of imageControllers)controller.abort();imageControllers.clear();artworkPending.clear();artworkMissing.clear();artworkRetries.clear();for(const url of state.images.values())URL.revokeObjectURL(url);state.images.clear();imageSizes.clear();}
 function render(){
  if(pageRetired)return;
+ appleMusic?.bind();
  if(youtubePlayback&&(youtubePlayback.route!==state.route||youtubePlayback.epoch!==state.epoch||state.capability||state.sheet||state.expanded))closeYouTubePlayer(false);
  updateWatchRoomControls();
  disposeVirtualViews();
@@ -3648,10 +3692,12 @@ function render(){
  const modal=!!state.capability||!!state.sheet||state.expanded||videoModal||!!youtubePlayback;
  if(modal&&!modalWasOpen)focusReturn={id:activeId,key:activeKey};
  document.body.classList.toggle('signed-in',!!state.session||state.local);
+ document.body.classList.toggle('with-apple-music',!!appleMusic?.hasPlayback);
  const fragment=document.createDocumentFragment();
  const main=state.session||state.local?libraryView():state.phase==='public-search'?publicSearchView():welcome();
  if(modal){main.inert=true;main.setAttribute('aria-hidden','true');}fragment.append(main);
  if(state.session||state.local){const nav=tabbar(),mini=miniPlayer();if(modal){nav.inert=true;mini.inert=true;nav.setAttribute('aria-hidden','true');mini.setAttribute('aria-hidden','true');}fragment.append(nav,mini);}
+ const appleMini=appleMusic?.renderMini();if(appleMini){if(modal){appleMini.inert=true;appleMini.setAttribute('aria-hidden','true');}fragment.append(appleMini);}
  if(state.sheet||state.expanded){
   const sheetRoot=sheet();
   if(state.capability){sheetRoot.inert=true;sheetRoot.setAttribute('aria-hidden','true');}
@@ -3729,6 +3775,7 @@ media.addEventListener('encrypted',()=>{if(state.player?.mode!=='local'||pageRet
 media.addEventListener('ended',()=>{if(pageRetired||!state.player||state.player.sing?.active||!media.ended)return;perform(async()=>{await reportProgress('stopped').catch(()=>{});await skip(true,true);});});
 media.addEventListener('error',()=>{if(pageRetired||state.player?.sing?.active||!media.getAttribute('src'))return;if(state.player?.mode==='local'){stopPlayback(false).catch(()=>{});state.error='This local file could not play. Its format may be unsupported or protected. Choose another file.';}else state.error='This media could not play. Try another title or refresh your library.';render();});
 window.addEventListener('pagehide',()=>{
+ appleMusic?.destroy().catch(()=>{});
  if(pageRetired)return;
  closeYouTubePlayer(false);
  const p=state.player,session=state.session,mode=state.mode,base=state.base;

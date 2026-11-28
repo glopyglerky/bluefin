@@ -106,7 +106,7 @@ function packageWeb(engineInput,output,sourceRoot){
  if(/<base(?:\s|>)/i.test(index))throw Error('The document base must remain at its deployment root.');
  write(output,cssName,css);
  index=replace(index,'./bluefin.css','./'+cssName,'stylesheet');
- const scripts=['bootstrap.js','native-view.js'];
+ const scripts=['bootstrap.js','native-view.js','apple-music.js'];
  if(fs.existsSync(path.join(app,'local-music.js')))scripts.push('local-music.js');
  if(fs.existsSync(path.join(app,'browse-window.js')))scripts.push('browse-window.js');
  for(const name of scripts){

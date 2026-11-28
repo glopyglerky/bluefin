@@ -49,3 +49,44 @@ No provider credentials, developer signing keys, tokens, or signed-in account me
 - [Apple Developer Program License Agreement](https://developer.apple.com/support/terms/apple-developer-program-license-agreement/)
 
 This implementation uses the official playback path. Distribution remains subject to the applicable Apple agreements and review; technical integration does not grant a separate content-redistribution license.
+
+## Web and browser clients
+
+The browser loads Apple's hosted MusicKit v3 SDK only when the user opens Apple Music. Apple sign-in starts only from the explicit Connect button after setup completes. Music and account settings expose the same connection screen; exact Apple Music offers expose Play in Bluefin. Catalog/library results, standard transport controls and a separate mini-player use official MusicKit APIs. User tokens stay with the SDK and are not sent to the Bluefin server.
+
+The browser adapter currently requires an authenticated HTTPS session on the server's own Bluefin origin. A separately hosted page or mesh-only browser connection does not reuse or export credentials to obtain a web token. Native Apple clients keep their independent on-device MusicKit route.
+
+Apple's JavaScript SDK decides full-play versus preview eligibility. Bluefin reports authorization, not a fabricated subscription status, explains that full songs require an eligible subscription, and stops on SDK DRM/playback errors. Supported browser/CDM behavior and real subscriber playback still need physical-client qualification.
+
+### Server configuration
+
+Configure the service process with:
+
+| Variable | Value |
+| --- | --- |
+| BLUEFIN_APPLE_MUSIC_TEAM_ID | The Apple Developer team's 10-character identifier |
+| BLUEFIN_APPLE_MUSIC_KEY_ID | The MusicKit key's 10-character identifier |
+| BLUEFIN_APPLE_MUSIC_PRIVATE_KEY_FILE | Absolute path to the private Apple .p8 PKCS#8 key, readable only by the service |
+| BLUEFIN_APPLE_MUSIC_ORIGINS | Up to eight comma-separated exact HTTPS origins, such as https://bluefin.example; no paths or trailing slash |
+
+The private key stays outside the repository, app bundle, web root and logs. Mount it through the existing service-secret mechanism and restart the service after key/configuration rotation. No key has been created, read or deployed by this change.
+
+POST /Bluefin/AppleMusic/Token requires the current authenticated user session and an exact configured browser Origin. API keys and anonymous requests cannot mint tokens. Sec-Fetch-Site, when present, must be same-origin. The response contains a developer JWT with ES256, a 10-minute lifetime and a single exact origin claim, with Cache-Control: private, no-store. Issuance is limited to eight requests per user per minute, with a bounded 2,048-user rate table. The endpoint returns an explicit unavailable configuration state when setup is missing or invalid; it never returns key paths or cryptographic error details.
+
+The signer uses ring 0.17.14, already present in the workspace lockfile, and the existing Base64 crate. No external signing process or additional crypto package is introduced. This is a developer token broker, not an Apple account token store or media relay.
+
+The client renews the short developer token through the same authenticated endpoint. Account changes, disconnect and page exit cancel private work and immediately stop provider output; any late authorization/play completion is drained and cleared before another account/player is admitted. The browser bluefin-external-playback event accepts waitUntil(promise) so Bluefin, MusicKit and visible YouTube await asynchronous retirement.
+
+### Browser qualification
+
+The Apple Music Node tests use an injected SDK double. They verify explicit consent, late authorization, discarded private results, expiry during exact-title resolution, late-play retirement and exact URL/pagination boundaries. They do not prove provider authentication or actual protected audio playback. Server unit tests verify ES256 signatures, bounded claims, authenticated user requirements, exact origins, rate limits and missing configuration.
+
+The asset packager includes a content-hashed apple-music.js reference. The official remote SDK is loaded from https://js-cdn.music.apple.com/musickit/v3/musickit.js; do not bundle a copied SDK or guessed stream decoder. If the host adds a Content Security Policy, qualify the official SDK, sign-in, image and protected-media requirements on actual browsers instead of bypassing failed browser restrictions.
+
+Additional official references:
+
+- [MusicKit on the Web setup](https://js-cdn.music.apple.com/musickit/v3/docs/iframe.html?id=get-started--page)
+- [MusicKit web authorization and unauthorization](https://js-cdn.music.apple.com/musickit/v3/docs/iframe.html?id=user-authorization--page)
+- [Apple Music developer tokens and origin claims](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens)
+- [User-token management](https://developer.apple.com/documentation/applemusicapi/user-authentication-for-musickit)
+- [MusicKit v3 reference](https://js-cdn.music.apple.com/musickit/v3/docs/index.html)

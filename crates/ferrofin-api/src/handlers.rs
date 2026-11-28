@@ -145,6 +145,7 @@ pub mod artists;
 pub mod audio;
 pub mod backup;
 pub mod bluefin;
+pub mod bluefin_apple_music;
 pub(crate) mod bluefin_home;
 pub(crate) mod bluefin_accounts;
 pub(crate) mod bluefin_passkeys;
@@ -3942,6 +3943,7 @@ pub fn register(router: Router<AppState>) -> Router<AppState> {
     let router = localization::register(router);
     let router = display_preferences::register(router);
     let router = sports::register(bluefin_home::register(bluefin::register(router)));
+    let router = bluefin_apple_music::register(router);
     let router = activity_log::register(router);
     let router = dashboard::register(router);
     let router = environment::register(router);

@@ -710,3 +710,21 @@ svg{stroke-width:1.9}
 .youtube-dialog .toolbar{margin-bottom:16px}
 .youtube-player-slot iframe{display:block;box-sizing:border-box;width:100%;height:auto;min-width:200px;min-height:200px;aspect-ratio:16/9;border:0}
 @media (forced-colors:active){.youtube-dialog{background:Canvas;color:CanvasText}}
+
+/* The official Apple Music player has a separate queue and standard controls. */
+.apple-music-panel { display: grid; gap: 20px; }
+.apple-music-search { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
+.apple-music-search label { display: grid; gap: 6px; }
+.apple-music-search input { flex: 1; min-width: 160px; }
+.apple-music-search select, .apple-music-search input { min-height: 44px; padding: 10px 12px; border-radius: 10px; border: 1px solid currentColor; background: transparent; color: inherit; }
+.apple-music-results { display: grid; gap: 10px; }
+.apple-music-row { display: flex; align-items: center; gap: 14px; min-height: 66px; }
+.apple-music-row img { border-radius: 8px; flex-shrink: 0; }
+.apple-music-row .grow { flex: 1; display: grid; gap: 4px; min-width: 0; }
+.apple-music-selection, .apple-music-player { display: grid; gap: 12px; }
+.apple-music-player input[type="range"] { width: 100%; }
+.apple-music-mini { position: fixed; z-index: 20; left: max(18px, env(safe-area-inset-left)); right: max(18px, env(safe-area-inset-right)); bottom: calc(84px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 18px; background: var(--secondary); color: var(--text); box-shadow: 0 6px 28px #0004; }
+.apple-music-mini .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+@media (max-width: 500px) { .apple-music-mini > .secondary { display: none; } }
+.with-apple-music .app-main { padding-bottom: calc(190px + env(safe-area-inset-bottom)); }
+@media (min-width: 760px) { .apple-music-mini { left: 236px; bottom: 24px; } }

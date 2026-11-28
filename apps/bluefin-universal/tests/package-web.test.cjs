@@ -10,12 +10,13 @@ function fixture(t){
  fs.copyFileSync(path.join(__dirname,'../manifest.webmanifest'),path.join(app,'manifest.webmanifest'));
  fs.copyFileSync(path.join(__dirname,'../assets/bluefin-app-512.png'),path.join(app,'assets/bluefin-app-512.png'));
  fs.mkdirSync(path.join(app,'vendor'),{recursive:true});fs.mkdirSync(path.join(engine,'snippets/bridge'),{recursive:true});
- fs.writeFileSync(path.join(app,'index.html'),installMetadata+'<link href="./bluefin.css"><script src="./bootstrap.js"></script><script src="./native-view.js"></script>');
+ fs.writeFileSync(path.join(app,'index.html'),installMetadata+'<link href="./bluefin.css"><script src="./bootstrap.js"></script><script src="./apple-music.js"></script><script src="./native-view.js"></script>');
  fs.writeFileSync(path.join(app,'install.html'),installMetadata+'<meta name="referrer" content="no-referrer"><link href="./bluefin.css"><!-- Bluefin installation channels --><a href="./">Continue in the browser</a>');
  fs.writeFileSync(path.join(app,'install-channels.json'),'{}');
  fs.writeFileSync(path.join(app,'bluefin.css'),'body{color:#006e91}');
  fs.writeFileSync(path.join(app,'bootstrap.js'),"import('./bluefin_universal.js');new URL('./media-worker.js',document.baseURI);");
  fs.writeFileSync(path.join(app,'native-view.js'),"new URL('./vendor/hls.light.min.js',document.baseURI);");
+ fs.writeFileSync(path.join(app,'apple-music.js'),"globalThis.BluefinAppleMusic={};");
  fs.writeFileSync(path.join(app,'media-worker.js'),'self.addEventListener("fetch",()=>{});');
  fs.writeFileSync(path.join(app,'mesh-policy.json'),'{"version":1,"enabled":false,"relays":[]}');
  fs.writeFileSync(path.join(app,'vendor/hls.light.min.js'),'globalThis.Hls={};');
@@ -30,6 +31,7 @@ function fixture(t){
 test('packaging pins the complete engine and every worker consumer while retaining document scope',t=>{
  const f=fixture(t),manifest=packageWeb(f.engine,f.output,f.source);
  const index=fs.readFileSync(path.join(f.output,'index.html'),'utf8');
+ assert.match(index,/apple-music-[a-f0-9]{64}\.js/);
  assert(!index.includes('<base'));assert(!index.includes('./native-view.js'));assert.match(index,/native-view-[a-f0-9]{64}\.js/);
  const bootstrap=manifest.assets.find(file=>/^bootstrap-/.test(file.path));
  const boot=fs.readFileSync(path.join(f.output,bootstrap.path),'utf8');
