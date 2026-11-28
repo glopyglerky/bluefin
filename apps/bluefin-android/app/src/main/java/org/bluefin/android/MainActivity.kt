@@ -197,6 +197,9 @@ class MainActivity : ComponentActivity() {
     var term by rememberSaveable { mutableStateOf(model.query) }
     val search = remember { FocusRequester() }
     val filters = model.searchFilters
+    val openCatalogCopy: (LibraryItem) -> Unit = { item ->
+        if (item.playable) play(item) else model.select(item)
+    }
     val publicSearch = filters.studio == null && filters.tag == null && filters.collection == null && model.query.length >= 2
     LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "search-controls") {
@@ -209,17 +212,17 @@ class MainActivity : ComponentActivity() {
         }
         if (publicSearch && filters.scope in listOf(MediaSearchScope.ALL, MediaSearchScope.SHOWS)) {
             item(key = "public-tv") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PublicTvResults(model.core, model.query)
+                PublicTvResults(model.core, model.query, openCatalogCopy)
             } }
         }
         if (publicSearch && filters.scope in listOf(MediaSearchScope.ALL, MediaSearchScope.MOVIES)) {
             item(key = "public-films") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PublicFilmResults(model.core, model.query, if (model.demo) emptyList() else model.rows, play)
+                PublicFilmResults(model.core, model.query, openCatalogCopy)
             } }
         }
         if (publicSearch && filters.scope in listOf(MediaSearchScope.ALL, MediaSearchScope.MUSIC)) {
             item(key = "public-music") { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PublicMusicResults(model.core, model.query)
+                PublicMusicResults(model.core, model.query, openCatalogCopy)
             } }
         }
         item(key = "library-label") { Text("Your library", style = MaterialTheme.typography.titleLarge) }
@@ -228,7 +231,7 @@ class MainActivity : ComponentActivity() {
         if (model.hasMore) item { Action("Load more", !model.busy) { model.more() } }
     }
 }
-@Composable private fun PublicTvResults(core: CoreClient, query: String) {
+@Composable private fun PublicTvResults(core: CoreClient, query: String, openCopy: (LibraryItem) -> Unit) {
     var selected by remember(query) { mutableStateOf<PublicTvTitle?>(null) }
     var titles by remember(query) { mutableStateOf<List<PublicTvTitle>?>(null) }
     var failed by remember(query) { mutableStateOf(false) }
@@ -262,10 +265,10 @@ class MainActivity : ComponentActivity() {
     }
     selected?.let { title ->
         PublicMediaDetails(core, title.id.toString(), "series", title.name, title.imdbId, title.artwork,
-            null, title.details, emptyList(), {}, { selected = null })
+            null, title.details, openCopy, { selected = null })
     }
 }
-@Composable private fun PublicFilmResults(core: CoreClient, query: String, library: List<LibraryItem>, play: (LibraryItem) -> Unit) {
+@Composable private fun PublicFilmResults(core: CoreClient, query: String, openCopy: (LibraryItem) -> Unit) {
     var titles by remember(query) { mutableStateOf<List<PublicFilmTitle>?>(null) }
     var failed by remember(query) { mutableStateOf(false) }
     var selected by remember(query) { mutableStateOf<PublicFilmTitle?>(null) }
@@ -291,13 +294,13 @@ class MainActivity : ComponentActivity() {
     }
     selected?.let { title ->
         PublicMediaDetails(core, title.id, "movie", title.name, null, title.artwork,
-            title.artworkCredit, title.details, library, play, { selected = null })
+            title.artworkCredit, title.details, openCopy, { selected = null })
     }
 }
 @Composable private fun PublicMediaDetails(
     core: CoreClient, id: String, kind: String, name: String, imdbId: String?,
     artwork: String?, credit: PublicArtworkCredit?, initial: PublicTitleSources?,
-    library: List<LibraryItem>, play: (LibraryItem) -> Unit, dismiss: () -> Unit
+    openCopy: (LibraryItem) -> Unit, dismiss: () -> Unit
 ) {
     val context = LocalContext.current
     var sources by remember(id, kind) { mutableStateOf<PublicTitleSources?>(null) }
@@ -308,10 +311,7 @@ class MainActivity : ComponentActivity() {
         catch (_: Exception) { failure = "Provider lookup is temporarily unavailable." }
     }
     val destinations = (sources?.links.orEmpty() + initial?.links.orEmpty()).distinctBy { it.url }
-    val exactIds = sources?.imdbIds.orEmpty() + initial?.imdbIds.orEmpty()
-    val local = if (kind == "movie") {
-        library.filter { it.type == "Movie" && it.imdbId?.let(exactIds::contains) == true }
-    } else emptyList()
+    val libraryIdentity = videoCatalogLibraryIdentity(kind, initial, imdbId, sources)
     val credits = sources?.credits.orEmpty()
     val open: (String) -> Unit = { url ->
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -329,19 +329,18 @@ class MainActivity : ComponentActivity() {
                     it.licenseUrl?.let { license -> TextButton(onClick = { open(license) }) { Text(it.license) } }
                 }
                 (sources?.description ?: initial?.description)?.let { Text(it) }
-                local.forEach { item ->
-                    Action(if (item.ticks > 0) "Resume in Bluefin" else "Play in Bluefin") { dismiss(); play(item) }
+                CatalogLibrarySection(core, libraryIdentity) { item ->
+                    dismiss()
+                    openCopy(item)
                 }
-                val catalogIdentity = sources?.catalogIdentity ?: initial?.catalogIdentity
-                if (catalogIdentity != null) CatalogOffersSection(core, catalogIdentity)
+                if (libraryIdentity != null) CatalogOffersSection(core, libraryIdentity)
                 else if (sources != null) Text("Regional availability needs a verified catalog match for this title.")
-                Text("Catalog links", style = MaterialTheme.typography.titleLarge)
-                destinations.forEach { link ->
-                    Action((if (link.player) "Watch on " else "Open on ") + link.provider) { open(link.url) }
+                if (destinations.isNotEmpty()) {
+                    Text("Title links", style = MaterialTheme.typography.titleLarge)
+                    destinations.forEach { link -> Action("Open on " + link.provider) { open(link.url) } }
                 }
                 failure?.let { Text(it) }
-                if (sources == null && failure == null) Text("Looking up providers…")
-                if (sources != null && destinations.isEmpty() && local.isEmpty()) Text("No direct provider destinations found.")
+                if (sources == null && failure == null) Text("Loading title details…")
                 if (credits.isNotEmpty()) {
                     Text("Credits", style = MaterialTheme.typography.titleLarge)
                     credits.forEach { Text(it.name + " · " + it.role) }

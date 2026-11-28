@@ -66,6 +66,9 @@ class CoreClient private constructor(private val context: Context?, store: Clean
         check(account == owner) { "Account changed. Retry from the current library." }
         withContext(Dispatchers.IO) { cleanup.call(operation, fields, owner) }
     }
+    internal suspend fun catalogLibraryPage(owner: Account, identity: CatalogIdentity, start: Int): CatalogLibraryPage =
+        CatalogLibraryPage.parse(callOwned(owner, "items", JSONObject()
+            .put("catalogIdentity", identity.json()).put("startIndex", start).put("limit", catalogLibraryPageSize)), start)
     private suspend fun publicCatalogCall(operation: String, fields: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         exchange?.invoke(operation, fields, null) ?: run {
             check(NativeCore.available) { "Public catalog is unavailable." }
