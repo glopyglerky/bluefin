@@ -1516,6 +1516,7 @@ async function loadPublicDetail(route,signal,current){
     const details=specialistRecord(response);
     if(!details||details.id!==item.id)throw Error('Invalid catalog identity');
     for(const [key,value] of Object.entries(details))if(value!==null&&value!=='')item[key]=value;
+    route.owned=(route.owned||[]).filter(media=>catalogLibraryMatch(item,media));render();
     route.credits=(Array.isArray(response.credits)?response.credits:[]).slice(0,36).flatMap(credit=>{
      const related=specialistRecord({id:credit.id,title:credit.name});
      return related?[{...related,role:catalogText(credit.role,120)}]:[];
@@ -2096,10 +2097,12 @@ function catalogLibraryIdentity(item){
  const ref=item.catalogRef||item.offerRef,kind=ref?.kind||item.kind;
  const type={movie:'Movie',series:'Series',artist:'MusicArtist',album:'MusicAlbum',releaseGroup:'MusicAlbum',release:'MusicAlbum',recording:'Audio'}[kind];
  if(!type)return null;
- const ids=[];
+ const ids=[];let ambiguous=false;
  const add=(key,raw)=>{
-  const value=normalizeLibraryProviderId(key,raw);
-  if(value&&!ids.some(([name,id])=>name===key&&id===value))ids.push([key,value]);
+  const value=normalizeLibraryProviderId(key,raw);if(!value)return;
+  const previous=ids.find(([name])=>name===key);
+  if(previous&&previous[1]!==value)ambiguous=true;
+  else if(!previous)ids.push([key,value]);
  };
  if(type==='Movie'||type==='Series'){
   if(item.catalogRef&&item.catalogRef.kind===kind)add('Tmdb',item.catalogRef.value);
@@ -2113,7 +2116,7 @@ function catalogLibraryIdentity(item){
   if(item.catalogRef)add(provider,item.catalogRef.value);
   else if(ref?.source==='musicbrainz')add(provider,ref.id);
  }
- return ids.length?{type,ids:ids.slice(0,8)}:null;
+ return !ambiguous&&ids.length?{type,ids:ids.slice(0,8)}:null;
 }
 function normalizeLibraryProviderId(key,raw){
  if(typeof raw!=='string'||raw!==raw.trim())return null;
@@ -2161,9 +2164,13 @@ function publicTitleActions(item,library=[],catalogLinks=true,showStatus=false){
  const actions=node('div',undefined,'provider-actions'),status=item.sources;
  const owned=library.filter(value=>catalogLibraryMatch(item,value));
  for(const media of owned){
-  const playable=media.Type==='Movie'||media.Type==='Audio',epoch=state.epoch,session=state.session;
+  const playable=media.Type==='Movie'||media.Type==='Audio',epoch=state.epoch,session=state.session,route=state.route;
   const caption=playable?(resumeTicks(media)>0?'Resume in Bluefin':'Play in Bluefin'):'Open in Bluefin';
-  const start=action(caption,()=>{assertLive(epoch,session);return playable?play(media):openItem(media,false);},'primary',playable?'play':'library');
+  const start=action(caption,()=>{
+   assertLive(epoch,session);if(state.route!==route)throw aborted();
+   if(!catalogLibraryMatch(item,media))throw Error('This library copy no longer matches the selected title.');
+   return playable?play(media):openItem(media,false);
+  },'primary',playable?'play':'library');
   start.dataset.focusKey=(media.Type==='Movie'?'film-play|':'library-open|')+id(media.Id);
   actions.append(start);
  }
