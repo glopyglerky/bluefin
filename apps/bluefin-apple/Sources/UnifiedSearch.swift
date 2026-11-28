@@ -1078,7 +1078,7 @@ struct CatalogOfferPanel: View {
                 }
             }
             if responseFor == lookupRequest && !observations.isEmpty {
-                DisclosureGroup("Sources and coverage") {
+                CatalogCoverageDisclosure {
                     ForEach(observations) { observation in
                         if let country = observation.country { Text(name(country)).font(.caption.bold()) }
                         PublicCatalogCoverage(sources: [observation.value])
@@ -1602,6 +1602,28 @@ enum PublicCatalogCountryScan {
     }
 }
 
+private struct CatalogCoverageDisclosure<Content: View>: View {
+    let content: Content
+    @State private var expanded = false
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        #if os(tvOS)
+        Button {
+            expanded.toggle()
+        } label: {
+            Label("Sources and coverage", systemImage: expanded ? "chevron.down" : "chevron.right")
+        }
+        if expanded { content }
+        #else
+        DisclosureGroup("Sources and coverage", isExpanded: $expanded) { content }
+        #endif
+    }
+}
+
 struct PublicCatalogCoverage: View {
     let sources: [PublicCatalogSource]
     var body: some View {
@@ -1689,7 +1711,7 @@ struct PublicCatalogAccessSection: View {
                     .foregroundStyle(.secondary)
             }
             if !loading { Button("Refresh availability") { attempt += 1 } }
-            DisclosureGroup("Sources and coverage") {
+            CatalogCoverageDisclosure {
                 ForEach(observations) { observation in
                     if let code = observation.country { Text(PublicCatalogRegion.name(code)).font(.caption.bold()) }
                     PublicCatalogCoverage(sources: [observation.value])
@@ -1868,50 +1890,14 @@ struct PublicMusicDetailView: View {
     @StateObject private var libraryMatches = CatalogLibraryModel()
     var body: some View {
         List {
-            Section {
-                HStack(alignment: .top, spacing: 16) {
-                    AsyncImage(url: item.artwork) { image in image.resizable().scaledToFit() }
-                        placeholder: { Image(systemName: item.identity.kind == "artist" ? "person.crop.square" : "music.note") }
-                        .frame(width: 120, height: 120).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 6) { Text(item.title).font(.title2); Text(item.subtitle).foregroundStyle(.secondary) }
-                }
-                if let credit = item.artworkCredit {
-                    Link(credit.author, destination: credit.url)
-                    if let license = credit.licenseUrl { Link(credit.license, destination: license) }
-                } else if item.artwork != nil {
-                    Link("Cover Art Archive", destination: URL(string: "https://coverartarchive.org/")!)
-                }
-                if let description = detail?.description, !description.isEmpty { Text(description) }
-                ForEach(detail?.facts ?? []) { fact in LabeledContent(fact.label, value: fact.value) }
-                if detail == nil && !failed { ProgressView("Loading music details") }
-                if failed { Button("Retry music details") { attempt += 1 } }
-            }
-            CatalogLibrarySection(identity: item.identity, model: libraryMatches)
-            PublicCatalogAccessSection(identity: item.identity)
-            if let tracks = detail?.tracks, !tracks.isEmpty {
-                Section("Tracks") {
-                    if let edition = detail?.trackEdition { Text("Edition: " + edition.title + " · " + edition.subtitle).font(.caption).foregroundStyle(.secondary) }
-                    ForEach(tracks.indices, id: \.self) { index in
-                        let track = tracks[index]
-                        NavigationLink { PublicMusicDetailView(initial: track) } label: {
-                            Text([track.number, track.title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                        }
-                    }
-                }
-            }
-            if let related = detail?.related, !related.isEmpty {
-                Section("Related music") {
-                    ForEach(related) { relatedItem in
-                        NavigationLink { PublicMusicDetailView(initial: relatedItem) } label: {
-                            VStack(alignment: .leading) { Text(relatedItem.title); Text(relatedItem.subtitle).font(.caption).foregroundStyle(.secondary) }
-                        }
-                    }
-                }
-            }
-            Section("Catalog source") {
-                Link("View on MusicBrainz", destination: item.sourceUrl)
-                if let detail { PublicCatalogCoverage(sources: detail.sources) }
-            }
+            TupleView((
+                metadataSection,
+                CatalogLibrarySection(identity: item.identity, model: libraryMatches),
+                PublicCatalogAccessSection(identity: item.identity),
+                tracks,
+                relatedMusic,
+                sourceSection
+            ))
         }
         .navigationTitle(item.title)
         .task(id: initial.id + ":" + String(attempt)) {
@@ -1925,6 +1911,98 @@ struct PublicMusicDetailView: View {
             } catch is CancellationError {} catch {
                 guard !Task.isCancelled else { return }
                 failed = true
+            }
+        }
+    }
+
+    private var metadataSection: some View {
+        Section {
+            TupleView((
+                musicHeading,
+                artworkCredit,
+                musicDescription,
+                ForEach(detail?.facts ?? []) { fact in
+                    HStack {
+                        Text(fact.label)
+                        Spacer()
+                        Text(fact.value).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                },
+                loadingStatus
+            ))
+        }
+    }
+
+    private var musicHeading: some View {
+        HStack(alignment: .top, spacing: 16) {
+            AsyncImage(url: item.artwork) { image in image.resizable().scaledToFit() }
+                placeholder: { Image(systemName: item.identity.kind == "artist" ? "person.crop.square" : "music.note") }
+                .frame(width: 120, height: 120).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.title).font(.title2)
+                Text(item.subtitle).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var artworkCredit: some View {
+        if let credit = item.artworkCredit {
+            Link(credit.author, destination: credit.url)
+            if let license = credit.licenseUrl { Link(credit.license, destination: license) }
+        } else if item.artwork != nil {
+            Link("Cover Art Archive", destination: URL(string: "https://coverartarchive.org/")!)
+        }
+    }
+
+    @ViewBuilder private var loadingStatus: some View {
+        if failed { Button("Retry music details") { attempt += 1 } }
+        else if detail == nil { ProgressView("Loading music details") }
+    }
+
+    @ViewBuilder private var musicDescription: some View {
+        if let description = detail?.description, !description.isEmpty { Text(description) }
+    }
+
+    @ViewBuilder private var tracks: some View {
+        if let tracks = detail?.tracks, !tracks.isEmpty { trackSection(tracks) }
+    }
+
+    @ViewBuilder private var relatedMusic: some View {
+        if let related = detail?.related, !related.isEmpty {
+            Section("Related music") {
+                ForEach(related) { relatedItem in
+                    NavigationLink { PublicMusicDetailView(initial: relatedItem) } label: {
+                        VStack(alignment: .leading) {
+                            Text(relatedItem.title)
+                            Text(relatedItem.subtitle).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var sourceSection: some View {
+        Section("Catalog source") {
+            Link("View on MusicBrainz", destination: item.sourceUrl)
+            if let detail { PublicCatalogCoverage(sources: detail.sources) }
+        }
+    }
+
+    private func trackSection(_ tracks: [PublicMusicItem]) -> some View {
+        Section("Tracks") {
+            if let edition = detail?.trackEdition {
+                Text("Edition: " + edition.title + " · " + edition.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(tracks.indices, id: \.self) { index in
+                let track = tracks[index]
+                let prefix = track.number.flatMap { $0.isEmpty ? nil : $0 + " · " } ?? ""
+                NavigationLink { PublicMusicDetailView(initial: track) } label: {
+                    Text(prefix + track.title)
+                }
             }
         }
     }
