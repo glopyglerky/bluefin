@@ -13,11 +13,14 @@ import UniformTypeIdentifiers
     var openLibrary: (() -> Void)?
     private var subscriptions: Set<AnyCancellable> = []
     private var accountKey: String?
+    private var accountContext: UUID?
+    let sharingGate = NativeSharingGate()
+    lazy var rooms = NativeRoomSession(gate: sharingGate)
     #if os(iOS)
     private var indexWork: Task<Void, Never>?
     #endif
     #if BLUEFIN_SHAREPLAY
-    let sharing = NativeSharePlay()
+    lazy var sharing = NativeSharePlay(gate: sharingGate)
     #endif
 
     static func attach(to store: LibraryStore) { shared.attach(store) }
@@ -25,6 +28,7 @@ import UniformTypeIdentifiers
         guard self.store !== store else { return }
         detach()
         self.store = store
+        rooms.connect(to: store)
         #if os(iOS) && !targetEnvironment(macCatalyst)
         WatchCompanion.shared.start()
         #endif
@@ -35,6 +39,7 @@ import UniformTypeIdentifiers
     }
 
     func detach() {
+        rooms.disconnect()
         subscriptions.removeAll()
         #if os(iOS)
         enqueueIndexDeletion()
@@ -43,7 +48,7 @@ import UniformTypeIdentifiers
         sharing.detach()
         #endif
         store = nil
-        accountKey = nil
+        accountKey = nil; accountContext = nil
     }
 
     static func digest(_ value: String) -> String { SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined() }
@@ -54,8 +59,9 @@ import UniformTypeIdentifiers
         Task { @MainActor in WatchCompanion.shared.publish() }
         #endif
         let next = session.map(Self.identity)
-        guard next != accountKey else { return }
-        accountKey = next
+        let context = store?.accountContext
+        guard next != accountKey || context != accountContext else { return }
+        accountKey = next; accountContext = context
         #if os(iOS)
         // Serialized native index operations: deletion precedes subsequent donations.
         enqueueIndexDeletion()

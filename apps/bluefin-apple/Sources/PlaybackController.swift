@@ -3,7 +3,7 @@ import Combine
 import MediaPlayer
 import SwiftUI
 
-@MainActor final class PlaybackController: ObservableObject, Identifiable {
+@MainActor final class PlaybackController: ObservableObject, Identifiable, NativeRoomPlayer {
     let id = UUID()
     @Published private(set) var item: MediaItem
     let player: AVPlayer
@@ -18,6 +18,76 @@ import SwiftUI
     }
     @Published var isPlaying = false
     @Published var isBuffering = false
+    @Published private(set) var roomControlID: UUID?
+    private var roomCommand: ((NativeRoomControl) -> Void)?
+    private var roomSeeking = false
+    private var roomInterrupted = false
+    var roomItemID: UUID? { NativeRoomID.parse(item.Id) }
+    var roomObservation: NativeRoomObservation {
+        let native = player.currentItem
+        return NativeRoomObservation(positionTicks: UInt64(max(0, ticks)),
+            ready: !stopped && initialSeekDone && !roomSeeking && !roomInterrupted && !isBuffering &&
+                native?.status == .readyToPlay && (native?.isPlaybackLikelyToKeepUp == true || native?.isPlaybackBufferFull == true),
+            playing: player.rate > 0, stopped: stopped, failure: failure)
+    }
+    func claimRoom(_ token: UUID, command: @escaping (NativeRoomControl) -> Void) throws {
+        guard !stopped, NativeRoomID.playable(item), roomControlID == nil || roomControlID == token else {
+            throw BluefinError.message("This player cannot join the watch room.")
+        }
+        roomControlID = token; roomCommand = command
+        presentationRate = 1; player.pause()
+        #if !os(visionOS)
+        player.allowsExternalPlayback = false
+        #endif
+    }
+    func releaseRoom(_ token: UUID) {
+        guard roomControlID == token else { return }
+        player.pause(); player.cancelPendingPrerolls()
+        roomCommand = nil; roomControlID = nil
+    }
+    func stopRoomPlayer() { stop() }
+    func applyRoom(_ target: NativeRoomTarget, token: UUID) async throws {
+        guard roomControlID == token, !stopped else { throw CancellationError() }
+        guard let native = player.currentItem, native === currentNativeItem,
+              native.status == .readyToPlay, player.status == .readyToPlay,
+              initialSeekDone, !roomInterrupted else { player.pause(); return }
+        guard target.positionTicks <= UInt64(Int64.max), target.positionTicks >= UInt64(max(0, timelineOffsetTicks)) else {
+            throw BluefinError.message("The room position is outside this playable stream.")
+        }
+        if target.paused || target.seek { player.pause() }
+        if target.seek {
+            roomSeeking = true
+            defer { roomSeeking = false }
+            let position = CMTime(value: Int64(target.positionTicks) - timelineOffsetTicks, timescale: 10_000_000)
+            let finished = await player.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero)
+            guard roomControlID == token, !stopped, player.currentItem === native else { throw CancellationError() }
+            guard finished else { throw BluefinError.message("The player could not synchronize with the room.") }
+            positionSeconds = lyricPositionSeconds
+        }
+        guard roomControlID == token, !stopped else { throw CancellationError() }
+        if !native.isPlaybackLikelyToKeepUp && !native.isPlaybackBufferFull {
+            player.pause() // AVPlayer requires zero rate before preroll.
+            roomSeeking = true
+            defer { roomSeeking = false }
+            let prepared = await withCheckedContinuation { continuation in
+                player.preroll(atRate: 1) { continuation.resume(returning: $0) }
+            }
+            guard roomControlID == token, !stopped, player.currentItem === native else { throw CancellationError() }
+            guard prepared else { throw BluefinError.message("The room's stream could not be prepared.") }
+        }
+        // The caller reprojects after this asynchronous preparation before resuming.
+    }
+    func setRoomPlaying(_ playing: Bool, token: UUID) throws {
+        guard roomControlID == token, !stopped else { throw CancellationError() }
+        if playing && roomObservation.ready { player.play(); player.rate = 1 }
+        else { player.pause() }
+    }
+    func allowRoomResume(_ token: UUID) throws {
+        guard roomControlID == token, !stopped else { throw CancellationError() }
+        try AVAudioSession.sharedInstance().setActive(true)
+        roomInterrupted = false
+    }
+
     @Published var isFavorite = false
     var onNext: (() -> Void)? { didSet { MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = onNext != nil } }
     var onPrevious: (() -> Void)? { didSet { MPRemoteCommandCenter.shared().previousTrackCommand.isEnabled = onPrevious != nil } }
@@ -96,6 +166,7 @@ import SwiftUI
     private var lastReport: TimeInterval = 0
 
     init(item: MediaItem, url: URL, plan: PlaybackPlan?, session: AccountSession?) throws {
+        try NativeRoomLoadScope.claim?.validate(item)
         self.item = item
         accountSession = session
         isFavorite = item.UserData?.IsFavorite == true
@@ -124,6 +195,7 @@ import SwiftUI
         }
         else { reporter = nil }
         try AVAudioSession.sharedInstance().setCategory(.playback, mode: item.Type == "Audio" ? .default : .moviePlayback, options: [])
+        try NativeRoomLoadScope.claim?.capture(self)
         observeCurrentStatus()
         currentItemObserver = player.observe(\.currentItem, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in self?.adoptPreparedItem() }
@@ -213,7 +285,7 @@ import SwiftUI
                     }
                     guard !self.stopped, self.currentNativeItem === playerItem, self.player.currentItem === playerItem else { return }
                     self.initialSeekDone = true
-                    self.resume()
+                    if self.roomControlID == nil { self.resume() }
                     self.updateSkipSegment()
                 }
             }
@@ -464,12 +536,17 @@ import SwiftUI
         #endif
     }
 
+    func pause() {
+        if roomControlID != nil { roomCommand?(.pause); return }
+        stopKaraokeMicrophones(); player.pause()
+    }
     func toggle() {
+        if roomControlID != nil { roomCommand?(player.rate > 0 ? .pause : .resume); return }
         if stopped { onReplay?(); return }
-        if player.rate > 0 { stopKaraokeMicrophones(); player.pause() } else { resume() }
+        if player.rate > 0 { pause() } else { resume() }
     }
     var supportedPresentationRates: [Float] {
-        if karaoke != nil { return [1] }
+        if roomControlID != nil || karaoke != nil { return [1] }
         guard let current = player.currentItem, current.status == .readyToPlay else { return [1] }
         return (current.canPlaySlowForward ? [0.5] : []) + [1] + (current.canPlayFastForward ? [1.25, 1.5, 2] : [])
     }
@@ -479,6 +556,7 @@ import SwiftUI
         if player.rate > 0 { player.rate = rate }
     }
     func resume() {
+        if roomControlID != nil { roomCommand?(.resume); return }
         if stopped { onReplay?() }
         else if initialSeekDone || initialTicks == 0 && !seekingInitialPosition {
             player.play()
@@ -487,6 +565,10 @@ import SwiftUI
     }
     func seek(seconds: Double) {
         guard seconds.isFinite, seconds >= 0 else { return }
+        if roomControlID != nil {
+            guard seconds < Double(Int64.max) / 10_000_000 else { return }
+            roomCommand?(.seek(UInt64(seconds * 10_000_000))); return
+        }
         let offset = Double(timelineOffsetTicks) / 10_000_000
         if seconds < offset {
             guard seconds <= Double(Int64.max / 10_000_000) else { return }
@@ -535,6 +617,7 @@ import SwiftUI
         if let teardownTask { return teardownTask }
         adoptPreparedItem()
         stopped = true
+        player.cancelPendingPrerolls()
         karaokeGeneration += 1
         stopKaraokeMicrophones()
         karaoke = nil; karaokeOriginal = nil
@@ -611,10 +694,16 @@ import SwiftUI
                 guard let self, !self.stopped else { return }
                 if type == .began {
                     self.stopKaraokeMicrophones()
+                    self.roomInterrupted = true
                     self.resumeAfterInterruption = self.player.rate > 0
                     self.player.pause()
                 } else if type == .ended {
-                    if self.resumeAfterInterruption && options.contains(.shouldResume) {
+                    if self.roomControlID != nil {
+                        if options.contains(.shouldResume) {
+                            do { try AVAudioSession.sharedInstance().setActive(true); self.roomInterrupted = false }
+                            catch { self.failure = "The audio output could not resume." }
+                        }
+                    } else if self.resumeAfterInterruption && options.contains(.shouldResume) {
                         do { try AVAudioSession.sharedInstance().setActive(true); self.resume() }
                         catch { self.failure = "The audio output could not resume." }
                     }
@@ -626,7 +715,13 @@ import SwiftUI
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
             Task { @MainActor [weak self] in
                 guard let self, !self.stopped else { return }
-                if reason == .oldDeviceUnavailable { self.player.pause() }
+                if reason == .oldDeviceUnavailable {
+                    self.player.pause()
+                    if self.roomControlID != nil {
+                        self.roomInterrupted = true
+                        self.roomCommand?(.pause)
+                    }
+                }
             }
         })
         audioObservers.append(notifications.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] _ in
@@ -641,7 +736,7 @@ import SwiftUI
     private func installRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
         let play = center.playCommand.addTarget { [weak self] _ in Task { @MainActor in self?.resume() }; return .success }
-        let pause = center.pauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.player.pause() }; return .success }
+        let pause = center.pauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.pause() }; return .success }
         let position = center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             Task { @MainActor in self?.seek(seconds: event.positionTime) }
@@ -682,6 +777,8 @@ struct NativeVideoPresentation: UIViewControllerRepresentable {
         private var pictureInPicture = false
         private var failureObservation: AnyCancellable?
         private var skipObservation: AnyCancellable?
+        private var roomObservation: AnyCancellable?
+        private var roomOverlay: NativeRoomControlOverlay?
         #if os(iOS)
         private var skipButton: UIButton?
         #endif
@@ -735,8 +832,13 @@ struct NativeVideoPresentation: UIViewControllerRepresentable {
             failureObservation = playback.$failure.compactMap { $0 }.sink { [weak self] text in
                 self?.showFailure(text)
             }
+            roomObservation = playback.$roomControlID.sink { [weak self, weak playback] token in
+                guard let self, let playback else { return }
+                self.installRoomControls(playback, owned: token != nil)
+            }
             skipObservation = playback.$activeSkipSegment.sink { [weak self, weak playback] segment in
                 guard let self, let playback, let native = self.native else { return }
+                let segment = playback.roomControlID == nil ? segment : nil
                 #if os(visionOS)
                 native.contextualActions = segment.flatMap { value in
                     value.kind.map { kind in UIAction(title: kind.title) { [weak playback] _ in playback?.skip(value) } }
@@ -762,6 +864,35 @@ struct NativeVideoPresentation: UIViewControllerRepresentable {
             }
         }
 
+        private func installRoomControls(_ playback: PlaybackController, owned: Bool) {
+            guard let native else { return }
+            native.showsPlaybackControls = !owned
+            #if os(iOS)
+            native.allowsPictureInPicturePlayback = !owned
+            #endif
+            roomOverlay?.willMove(toParent: nil)
+            roomOverlay?.view.removeFromSuperview()
+            roomOverlay?.removeFromParent()
+            roomOverlay = nil
+            guard owned else { return }
+            let overlay = NativeRoomControlOverlay(rootView: NativeRoomPlayerControls(playback: playback))
+            if #available(iOS 16.0, *) { overlay.sizingOptions = .intrinsicContentSize }
+            else { overlay.useLegacySizing(width: native.view.bounds.width) }
+            overlay.view.backgroundColor = .clear
+            overlay.view.translatesAutoresizingMaskIntoConstraints = false
+            native.addChild(overlay)
+            let container = native.view!
+            overlay.view.isUserInteractionEnabled = true
+            container.addSubview(overlay.view)
+            NSLayoutConstraint.activate([
+                overlay.view.leadingAnchor.constraint(equalTo: container.safeAreaLayoutGuide.leadingAnchor),
+                overlay.view.trailingAnchor.constraint(equalTo: container.safeAreaLayoutGuide.trailingAnchor),
+                overlay.view.bottomAnchor.constraint(equalTo: container.safeAreaLayoutGuide.bottomAnchor)
+            ])
+            overlay.didMove(toParent: native)
+            roomOverlay = overlay
+        }
+
         private func showFailure(_ text: String) {
             guard !transitioning, let native, native.viewIfLoaded?.window != nil,
                   native.presentedViewController == nil else { return }
@@ -780,6 +911,9 @@ struct NativeVideoPresentation: UIViewControllerRepresentable {
             self.shown = nil
             failureObservation = nil
             skipObservation = nil
+            roomObservation = nil
+            roomOverlay?.willMove(toParent: nil)
+            roomOverlay?.view.removeFromSuperview(); roomOverlay?.removeFromParent(); roomOverlay = nil
             #if os(iOS)
             skipButton?.removeFromSuperview()
             skipButton = nil
@@ -842,7 +976,7 @@ struct NativePlayer: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = playback.player
-        controller.showsPlaybackControls = true
+        controller.showsPlaybackControls = playback.roomControlID == nil
         #if os(tvOS)
         controller.appliesPreferredDisplayCriteriaAutomatically = true
         if let onOptions {
@@ -857,8 +991,9 @@ struct NativePlayer: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         if controller.player !== playback.player { controller.player = playback.player }
+        controller.showsPlaybackControls = playback.roomControlID == nil
         #if os(tvOS)
-        let segment = playback.activeSkipSegment
+        let segment = playback.roomControlID == nil ? playback.activeSkipSegment : nil
         guard context.coordinator.segment != segment || context.coordinator.playback !== playback else { return }
         context.coordinator.segment = segment
         context.coordinator.playback = playback
@@ -881,6 +1016,9 @@ struct PlaybackScreen: View {
     var body: some View {
         ZStack {
             NativePlayer(playback: playback, onOptions: { optionsVisible = true }).ignoresSafeArea()
+            if playback.roomControlID != nil {
+                VStack { Spacer(); NativeRoomPlayerControls(playback: playback) }
+            }
             if let failure = playback.failure {
                 VStack(spacing: 20) {
                     Text("Playback interrupted").font(.title2.bold())

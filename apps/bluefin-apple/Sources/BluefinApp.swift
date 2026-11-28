@@ -81,6 +81,9 @@ struct RootView: View {
             else if phase == .background { nearby.stop() }
             Task { await store.handleMeshScene(phase) }
         }
+        .task(id: store.signingOut ? nil : store.accountContext) {
+            NativeIntegrations.shared.rooms.connect(to: store)
+        }
         .task(id: nearby.revision.uuidString + (store.session?.meshSessionId ?? "")) {
             await nearby.refresh(store.session)
         }
@@ -194,7 +197,7 @@ enum BluefinCategory: Int, CaseIterable, Identifiable {
 }
 
 private enum BluefinUtility: String, Identifiable {
-    case search, collections, account
+    case search, collections, rooms, account
     var id: String { rawValue }
 }
 
@@ -412,6 +415,7 @@ struct LibraryTabs: View {
         switch destination {
         case .search: SearchView(initialScope: searchScope)
         case .collections: LibrariesView()
+        case .rooms: NativeRoomBrowser()
         case .account: SettingsView()
         }
     }
@@ -423,6 +427,8 @@ struct LibraryTabs: View {
                 .accessibilityIdentifier("openSearch")
             Button { utility = .collections } label: { Label("Collections", systemImage: "square.stack") }
                 .accessibilityIdentifier("openCollections")
+            Button { utility = .rooms } label: { Label("Watch together", systemImage: "person.2") }
+                .accessibilityIdentifier("openWatchRooms")
             Button { utility = .account } label: { Label("Account", systemImage: "person.crop.circle") }
                 .accessibilityIdentifier("openAccount")
             #else
@@ -430,6 +436,8 @@ struct LibraryTabs: View {
                 .accessibilityLabel("Search all media").accessibilityIdentifier("openSearch")
             Button { utility = .collections } label: { Image(systemName: "square.stack") }
                 .accessibilityLabel("Collections and libraries").accessibilityIdentifier("openCollections")
+            Button { utility = .rooms } label: { Image(systemName: "person.2") }
+                .accessibilityLabel("Watch together").accessibilityIdentifier("openWatchRooms")
             Button { utility = .account } label: { Image(systemName: "person.crop.circle") }
                 .accessibilityLabel("Account and settings").accessibilityIdentifier("openAccount")
             #endif
@@ -491,6 +499,8 @@ struct LibraryTabs: View {
                 .accessibilityAddTraits(selectedTab == category.rawValue ? .isSelected : [])
                 .accessibilityIdentifier("category-\(category.rawValue)")
             }
+            Button { utility = .rooms } label: { Label("Watch together", systemImage: "person.2") }
+                .buttonStyle(.bordered).accessibilityIdentifier("openWatchRooms")
             Spacer()
         }
         .padding(.horizontal, 20).padding(.top, 38).frame(width: 260)
