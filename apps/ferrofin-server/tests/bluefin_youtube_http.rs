@@ -79,6 +79,12 @@ async fn binary_youtube_entry_authenticates_and_returns_external_fallback_withou
         .args(["--bind", "127.0.0.1", "--port", &port.to_string()])
         .stdout(log.try_clone().unwrap())
         .stderr(log);
+    // The managed test runtime supplies its verified trust store explicitly.
+    // Keep that path while excluding provider credentials and the rest of the
+    // parent environment. System trust remains the default outside that runtime.
+    if let Some(certificates) = std::env::var_os("SSL_CERT_FILE") {
+        command.env("SSL_CERT_FILE", certificates);
+    }
     let mut process = Fixture {
         process: command.spawn().expect("start the built fixture binary"),
         log: log_path,
