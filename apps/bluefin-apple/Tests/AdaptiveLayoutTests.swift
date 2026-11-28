@@ -158,10 +158,6 @@ import SwiftUI
                 BottomChromeFixture(frames: frames, playback: playback,
                                     player: player, nativeAccessory: nativeAccessory)
                     .environmentObject(store).dynamicTypeSize(textSize)
-                    .environment(\.accessibilityReduceMotion, true)
-                    .environment(\.accessibilityReduceTransparency, true)
-                    .environment(\.accessibilityDifferentiateWithoutColor, true)
-                    .environment(\.colorSchemeContrast, .increased)
                     .preferredColorScheme(scheme))
             let window = UIWindow(windowScene: scene)
             window.frame = CGRect(origin: .zero, size: size)
