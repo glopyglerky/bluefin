@@ -96,12 +96,17 @@ import CryptoKit
     }
 
     func acceptLogin(_ result: LoginResult, server: String, allowHttp: Bool) async throws {
+        let generation = accountGeneration
+        try Task.checkCancellation()
+        guard !signingOut else { throw CancellationError() }
         let newSession = AccountSession(server: server, token: result.AccessToken, userId: result.User.Id, username: result.User.Name ?? "Your account", deviceId: deviceId, allowHttp: allowHttp)
         #if os(iOS) && !targetEnvironment(macCatalyst)
         try await WatchCompanion.shared.beginAccountChange()
         defer { WatchCompanion.shared.endAccountChange() }
         #endif
-        try SessionVault.save(newSession)
+        try Task.checkCancellation()
+        guard !signingOut, accountGeneration == generation else { throw CancellationError() }
+        try MeshRevocationQueue.shared.saveLogin(newSession)
         #if os(tvOS)
         TopShelfSnapshot.clear()
         home = .init(resume: [], latest: [], nextUp: [])

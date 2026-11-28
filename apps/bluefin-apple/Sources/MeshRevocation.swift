@@ -173,6 +173,22 @@ enum MeshRevocationVault {
         try api.saveSession(replacement)
     }
 
+    /// The pending check and active-session write share this actor turn. A login
+    /// cannot reactivate a credential while its remote retirement is suspended.
+    func saveLogin(_ session: AccountSession) throws {
+        guard MeshRevocation(serverSession: session).valid else {
+            throw BluefinError.message("This sign-in did not include a server credential.")
+        }
+        let requests = try api.load()
+        count = requests.count
+        guard !requests.contains(where: { request in
+            request.serverSession.map { MeshRevocation.sameServerCredential($0, session) } == true
+        }) else {
+            throw BluefinError.message("This session is awaiting remote sign-out. Sign in again to get a new session.")
+        }
+        try api.saveSession(session)
+    }
+
     private func preserveServerSession(_ session: AccountSession) throws {
         let request = MeshRevocation(serverSession: session)
         guard request.valid, let active = try api.activeSession(),

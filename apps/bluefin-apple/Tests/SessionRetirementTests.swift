@@ -130,6 +130,52 @@ import XCTest
         XCTAssertFalse(queue.busy)
     }
 
+    func testInFlightRetirementRejectsReactivationButAllowsFreshCredentials() async throws {
+        let state = RetirementState(active: serverSession())
+        let queue = MeshRevocationQueue(api: state.api)
+        let previous = try XCTUnwrap(state.active)
+        let replacement = meshSession()
+        try queue.saveReplacement(replacement, replacing: previous, verifiedBy: connection())
+        let started = expectation(description: "The previous credential is being retired")
+        var pending: CheckedContinuation<Void, Error>?
+        state.remote = { _ in
+            try await withCheckedThrowingContinuation { pending = $0; started.fulfill() }
+        }
+        let retirement = Task { await queue.retry() }
+        await fulfillment(of: [started], timeout: 2)
+        guard let pending else { retirement.cancel(); XCTFail("Retirement never suspended"); return }
+        var acknowledged = false
+        defer { if !acknowledged { pending.resume(throwing: CancellationError()) } }
+
+        var replayed = previous
+        replayed.server = "https://LIBRARY.EXAMPLE:443/"
+        replayed.companionGeneration = UUID()
+        XCTAssertThrowsError(try queue.saveLogin(replayed))
+        XCTAssertEqual(state.sessionWrites, 1)
+        XCTAssertEqual(state.active?.meshSessionId, replacement.meshSessionId)
+
+        var fresh = previous
+        fresh.token = "genuinely-fresh-token"
+        fresh.companionGeneration = UUID()
+        try queue.saveLogin(fresh)
+        XCTAssertEqual(state.active?.token, fresh.token)
+        var otherAccount = fresh
+        otherAccount.userId = String(repeating: "2", count: 32)
+        otherAccount.token = "other-account-token"
+        otherAccount.companionGeneration = UUID()
+        try queue.saveLogin(otherAccount)
+        XCTAssertEqual(state.sessionWrites, 3)
+
+        pending.resume(returning: ())
+        acknowledged = true
+        await retirement.value
+        XCTAssertEqual(state.active?.token, otherAccount.token)
+        XCTAssertEqual(state.active?.userId, otherAccount.userId)
+        XCTAssertEqual(state.sessionWrites, 3)
+        XCTAssertEqual(state.retired.map(\.token), [previous.token])
+        XCTAssertTrue(try state.records().isEmpty)
+    }
+
     func testAcknowledgementIsBoundToIntentGenerationEvenForSameCredential() async throws {
         let state = RetirementState(active: serverSession())
         let queue = MeshRevocationQueue(api: state.api)
