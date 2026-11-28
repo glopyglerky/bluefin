@@ -6,8 +6,17 @@ struct AppleMusicView: View {
     @EnvironmentObject private var store: LibraryStore
     var requestedURL: URL? = nil
     var canOpen: () -> Bool = { true }
+    var isRoot = false
     var body: some View {
-        AppleMusicContent(model: store.appleMusic, requestedURL: requestedURL, canOpen: canOpen).environmentObject(store)
+        AppleMusicContent(model: store.appleMusic, requestedURL: requestedURL, canOpen: canOpen, isRoot: isRoot).environmentObject(store)
+    }
+}
+
+private struct AppleMusicNavigation: ViewModifier {
+    let isRoot: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if isRoot { content }
+        else { content.bluefinBackNavigation() }
     }
 }
 
@@ -42,125 +51,596 @@ private struct AppleMusicContent: View {
     @ObservedObject var model: AppleMusicConnection
     let requestedURL: URL?
     let canOpen: () -> Bool
+    let isRoot: Bool
     @EnvironmentObject private var store: LibraryStore
     @Environment(\.scenePhase) private var scenePhase
-    @State private var disconnecting = false
+    @State private var showingAccount = false
 
     var body: some View {
         List {
-            Section {
-                Label("Apple Music", systemImage: "music.note")
-                    .font(.title2.bold())
-                Text("Listen in Bluefin with the Apple Music account signed in on this device.")
-                    .foregroundStyle(.secondary)
-                if store.session == nil || store.preview {
-                    Text("Sign in to Bluefin to connect Apple Music to your account.")
-                } else if model.connected {
-                    Label(model.canPlay ? "Connected · Subscription playback available" : "Connected · Subscription required",
-                          systemImage: model.canPlay ? "checkmark.circle.fill" : "person.crop.circle.badge.exclamationmark")
-                    Button("Check access again") { model.refreshIfConnected() }.disabled(model.checking)
-                    Button("Disconnect Apple Music", role: .destructive) { disconnecting = true }
-                } else {
-                    Button("Connect Apple Music") { model.connect() }
-                        .disabled(model.checking || store.signingOut)
-                        .accessibilityIdentifier("appleMusicConnect")
-                    if model.permissionDenied {
-                        #if os(iOS)
-                        Button("Open system settings") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                        }
-                        #endif
-                    }
-                }
-                if model.checking { ProgressView("Checking Apple Music access") }
-                Text("Apple manages your sign-in and streaming. Your music library is displayed only for this Bluefin account on this device.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if let requestedURL, AppleMusicCatalogReference(url: requestedURL) != nil {
-                Section("Selected Apple Music title") {
-                    Button("Play in Bluefin") {
-                        guard canOpen() else { return }
-                        model.playCatalogURL(requestedURL, canOpen: canOpen)
-                    }.disabled(!model.connected || !model.canPlay || model.changingPlayback || store.startingPlayback || !canOpen())
-                    if !model.connected { Text("Connect Apple Music above, then play this title.").foregroundStyle(.secondary) }
-                    Link("Open in Apple Music", destination: requestedURL)
-                }
-            }
-            if let problem = model.problem {
-                Section {
-                    Text(problem).foregroundStyle(.secondary)
-                    if model.connected { Button("Retry") { model.reload() }.disabled(model.loading) }
-                }
-            }
             if model.connected {
                 Section {
-                    Picker("Source", selection: $model.source) {
+                    Picker("Music source", selection: $model.source) {
                         ForEach(AppleMusicConnection.Source.allCases) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented)
+                    HStack {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField(model.source == .library ? "Search your library" : "Search songs, albums, artists and playlists", text: $model.query)
+                            .submitLabel(.search)
+                            .onSubmit { model.reload() }
+                            .accessibilityIdentifier("appleMusicSearch")
+                        if !model.query.isEmpty {
+                            Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                                .accessibilityLabel("Clear music search")
+                        }
                     }
-                    TextField(model.source == .catalog ? "Search Apple Music" : "Search your Apple Music library", text: $model.query)
-                        .submitLabel(.search)
-                        .onSubmit { model.reload() }
-                        .accessibilityIdentifier("appleMusicSearch")
-                    Button("Search") { model.reload() }.disabled(model.loading)
                 }
-                Section(model.source == .catalog ? "Songs on Apple Music" : "Your songs") {
-                    ForEach(model.songs, id: \.id) { song in
-                        HStack(spacing: 12) {
-                            Button { model.play(song) } label: {
-                                HStack(spacing: 12) {
-                                    AppleMusicArtwork(artwork: song.artwork, size: 54)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(song.title).font(.headline).lineLimit(2)
-                                        Text(song.artistName).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                                        if let album = song.albumTitle { Text(album).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                                        if song.playParameters == nil { Text("Unavailable for playback").font(.caption) }
-                                    }
-                                    Spacer()
-                                    Image(systemName: "play.fill")
-                                }.contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!model.canPlay || song.playParameters == nil || model.changingPlayback || store.startingPlayback)
-                            if model.hasPlayback {
-                                Button { model.add(song) } label: { Image(systemName: "text.badge.plus").frame(minWidth: 44, minHeight: 44) }
-                                    .accessibilityLabel("Add \(song.title) to the Apple Music queue")
-                                    .disabled(!model.canPlay || song.playParameters == nil || model.changingPlayback)
-                            }
-                        }.onAppear { model.loadMore(after: song) }
+                if let accessProblem = model.accessProblem {
+                    Section("Apple Music access") {
+                        Text(accessProblem)
+                        Button("Check access again") { model.refreshIfConnected() }.disabled(model.checking)
                     }
-                    if model.loading { ProgressView("Loading songs") }
-                    else if model.songs.isEmpty {
-                        Text(model.source == .catalog && model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                             ? "Search for a song or artist to start listening."
-                             : "No songs found. Try another search or check your Apple Music library.")
+                }
+                if model.source == .library && model.subscriptionChecked && !model.libraryEnabled {
+                    Section {
+                        Label("Sync Library is off", systemImage: "icloud.slash")
+                        Text("Music stored on this device may still appear. To see your cloud library, turn on Sync Library for this Apple Music account in the Music app's settings.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                if let requestedURL, AppleMusicCatalogReference(url: requestedURL) != nil {
+                    Section("Selected title") {
+                        Button { if canOpen() { model.playCatalogURL(requestedURL, canOpen: canOpen) } } label: {
+                            Label("Play in Bluefin", systemImage: "play.fill")
+                        }.disabled(!model.canPlay || model.changingPlayback || store.startingPlayback || !canOpen())
+                        Link("Open in Apple Music", destination: requestedURL)
+                    }
+                }
+                if let problem = model.problem {
+                    Section {
+                        Label(problem, systemImage: "exclamationmark.circle")
                             .foregroundStyle(.secondary)
-                    } else if model.hasMore, let last = model.songs.last {
-                        Button("Load more songs") { model.loadMore(after: last) }
+                        Button("Retry loading music") { model.reload() }.disabled(model.loading)
                     }
+                }
+                Section(model.source == .library ? "Your Library" : model.query.isEmpty ? "Browse Apple Music" : "Search Results") {
+                    ForEach(AppleMusicConnection.Kind.allCases) { kind in
+                        NavigationLink {
+                            AppleMusicCategoryView(model: model, kind: kind, epoch: model.contentEpoch)
+                        } label: {
+                            HStack {
+                                Label(kind.rawValue, systemImage: kind.symbol).font(.headline)
+                                Spacer()
+                                if model.loadingKinds.contains(kind) { ProgressView().accessibilityLabel("Loading " + kind.rawValue.lowercased()) }
+                                else if model.categoryProblems[kind] != nil {
+                                    Image(systemName: "exclamationmark.circle")
+                                        .accessibilityLabel(kind.rawValue + " need attention")
+                                }
+                            }.padding(.vertical, 5)
+                        }
+                    }
+                }
+                if model.loading && model.isEmpty {
+                    Section { ProgressView(model.source == .library ? "Loading your music library…" : "Loading Apple Music…") }
+                } else if model.loaded && model.isEmpty && model.problem == nil && model.categoryProblems.isEmpty {
+                    Section {
+                        Label(model.source == .library ? "No music to show yet" : "No results", systemImage: "music.note")
+                            .font(.headline)
+                        Text(emptyMessage).foregroundStyle(.secondary)
+                        if model.source == .library {
+                            Button("Browse Apple Music") { model.source = .catalog; model.query = "" }
+                        }
+                        Button("Refresh") { model.reload() }
+                    }
+                }
+                if !model.albums.isEmpty {
+                    Section(model.source == .library ? "Your Albums" : "Albums") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(alignment: .top, spacing: 16) {
+                                ForEach(Array(model.albums.prefix(12)), id: \.id) { album in
+                                    NavigationLink {
+                                        AppleMusicAlbumView(model: model, album: album, source: model.source, epoch: model.contentEpoch)
+                                    } label: {
+                                        AppleMusicCoverCard(artwork: album.artwork, title: album.title, subtitle: album.artistName)
+                                    }.buttonStyle(.plain)
+                                }
+                            }.padding(.vertical, 8)
+                        }
+                    }
+                }
+                if !model.playlists.isEmpty {
+                    Section(model.source == .library ? "Your Playlists" : "Playlists") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(alignment: .top, spacing: 16) {
+                                ForEach(Array(model.playlists.prefix(12)), id: \.id) { playlist in
+                                    NavigationLink {
+                                        AppleMusicPlaylistDestination(model: model, playlist: playlist, source: model.source, epoch: model.contentEpoch)
+                                    } label: {
+                                        AppleMusicCoverCard(artwork: playlist.artwork, title: playlist.name, subtitle: playlist.curatorName ?? "Playlist")
+                                    }.buttonStyle(.plain)
+                                }
+                            }.padding(.vertical, 8)
+                        }
+                    }
+                }
+                if !model.songs.isEmpty {
+                    Section(model.source == .library ? "Your Songs" : model.query.isEmpty ? "Popular Songs" : "Songs") {
+                        ForEach(Array(model.songs.prefix(8)), id: \.id) { song in
+                            AppleMusicSongRow(model: model, song: song)
+                        }
+                        NavigationLink("Show all songs") {
+                            AppleMusicCategoryView(model: model, kind: .songs, epoch: model.contentEpoch)
+                        }
+                    }
+                }
+                if model.hasPlayback {
+                    Section("Now Playing") {
+                        Button { model.expanded = true } label: {
+                            Label("Open player and queue", systemImage: "play.circle.fill")
+                        }
+                    }
+                }
+            } else {
+                Section {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Image(systemName: "music.note.list").font(.system(size: 44)).foregroundStyle(.tint)
+                        Text("Your music, in Bluefin").font(.largeTitle.bold())
+                        Text("Connect Apple Music to browse your songs, albums, artists and playlists, then listen here.")
+                            .font(.title3).foregroundStyle(.secondary)
+                        Text("Use the Apple Music account on this device. A Bluefin server connection isn't required.")
+                            .foregroundStyle(.secondary)
+                        Button { model.connect() } label: {
+                            Label(model.checking ? "Checking Apple Music…" : "Connect Apple Music", systemImage: "person.crop.circle.badge.checkmark")
+                                .frame(maxWidth: .infinity).padding(.vertical, 6)
+                        }.buttonStyle(.borderedProminent)
+                            .disabled(model.checking || store.preview || store.signingOut)
+                            .accessibilityIdentifier("appleMusicConnect")
+                        if model.checking { ProgressView("Checking permission and subscription") }
+                        if model.permissionGranted { Label("Media & Apple Music permission approved", systemImage: "checkmark.circle") }
+                        if let problem = model.accessProblem { Text(problem).foregroundStyle(.secondary) }
+                        if model.permissionDenied {
+                            #if os(iOS)
+                            Button("Open system settings") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                            }
+                            #endif
+                        }
+                        Text("An eligible Apple Music subscription is required for catalog streaming. Apple handles authorization and playback.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }.padding(.vertical, 12)
+                }
+                if let requestedURL {
+                    Section("Selected title") { Link("Open in Apple Music", destination: requestedURL) }
                 }
             }
-            Section("Playback and privacy") {
-                Text("Apple Music plays through Apple's player. Downloads, karaoke processing, shared stream forwarding and Bluefin audio effects are not applied to Apple Music.")
-                Text("Disconnect stops playback and clears Apple Music results from Bluefin. To revoke Bluefin's system permission, use Media & Apple Music in this device's settings.")
-                Link("Apple Music", destination: URL(string: "https://music.apple.com/")!)
-            }.font(.footnote).foregroundStyle(.secondary)
         }
         .navigationTitle("Apple Music")
-        .bluefinBackNavigation()
-        .task(id: store.accountContext) { model.bind(to: store) }
-        .onChange(of: model.source) { _ in model.reload() }
+        .modifier(AppleMusicNavigation(isRoot: isRoot))
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if model.connected {
+                    Button { model.reload() } label: { Image(systemName: "arrow.clockwise") }
+                        .disabled(model.loading)
+                        .accessibilityLabel("Refresh Apple Music library and catalog")
+                }
+                Button { showingAccount = true } label: { Image(systemName: "person.crop.circle") }
+                    .accessibilityLabel("Apple Music account and access")
+            }
+        }
+        .sheet(isPresented: $showingAccount) {
+            NavigationView { AppleMusicAccountView(model: model) }.environmentObject(store)
+        }
+        .task(id: store.accountContext) {
+            model.bind(to: store)
+            if model.connected && !model.loaded && !model.loading { model.reload() }
+        }
+        .onChange(of: model.source) { _ in model.query = ""; model.reload() }
         .task(id: model.query) {
+            guard model.connected else { return }
             do {
                 try await Task.sleep(nanoseconds: 350_000_000)
                 try Task.checkCancellation()
-                model.reload()
+                model.reloadIfNeeded()
             } catch {}
         }
         .onChange(of: scenePhase) { if $0 == .active { model.refreshIfConnected() } }
+    }
+
+    private var emptyMessage: String {
+        if !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Try another song, album, artist or playlist name."
+        }
+        if model.source == .library {
+            return "Add music in the Music app or check that the correct Apple Music account and Sync Library are enabled. You can also browse the catalog now."
+        }
+        return "Search for a song, album, artist or playlist to start listening."
+    }
+}
+
+private struct AppleMusicAccountView: View {
+    @ObservedObject var model: AppleMusicConnection
+    @Environment(\.dismiss) private var dismiss
+    @State private var disconnecting = false
+    var body: some View {
+        List {
+            Section("Access on this device") {
+                Label(model.permissionGranted ? "Music permission approved" : "Music permission needed",
+                      systemImage: model.permissionGranted ? "checkmark.circle" : "person.crop.circle")
+                Label(model.subscriptionChecked ? (model.canPlay ? "Subscription playback available" : "Subscription playback unavailable") : "Subscription playback not verified",
+                      systemImage: model.canPlay ? "play.circle" : "exclamationmark.circle")
+                Label(model.subscriptionChecked ? (model.libraryEnabled ? "Cloud library enabled" : "Cloud library not enabled") : "Cloud library status not verified",
+                      systemImage: model.libraryEnabled ? "icloud" : "icloud.slash")
+                if let problem = model.accessProblem { Text(problem).foregroundStyle(.secondary) }
+                Button("Check access again") { model.connected ? model.refreshIfConnected() : model.connect() }
+                    .disabled(model.checking)
+                if model.checking { ProgressView("Checking Apple Music") }
+                if model.connected {
+                    Button("Disconnect Apple Music", role: .destructive) { disconnecting = true }
+                }
+            }
+            Section("Playback and privacy") {
+                Text("Apple manages your sign-in and streaming. Library information stays on this device and is cleared when you disconnect or switch Bluefin accounts.")
+                Text("Apple Music uses Apple's player. Bluefin downloads, karaoke processing, room forwarding and audio effects do not apply to these streams.")
+                Text("Disconnect stops playback in Bluefin. To revoke system permission, use Media & Apple Music in this device's settings.")
+                Link("Open Apple Music", destination: URL(string: "https://music.apple.com/")!)
+            }.font(.footnote).foregroundStyle(.secondary)
+        }
+        .navigationTitle("Apple Music Account")
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         .confirmationDialog("Disconnect Apple Music?", isPresented: $disconnecting, titleVisibility: .visible) {
-            Button("Disconnect", role: .destructive) { model.disconnect() }
+            Button("Disconnect", role: .destructive) { model.disconnect(); dismiss() }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Playback stops and Apple Music results are cleared. Your Apple account and subscription are unchanged.") }
+    }
+}
+
+private struct AppleMusicCoverCard: View {
+    let artwork: MusicKit.Artwork?
+    let title: String
+    let subtitle: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            AppleMusicArtwork(artwork: artwork, size: 148)
+            Text(title).font(.headline).lineLimit(2)
+            Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }.frame(width: 148, alignment: .leading).contentShape(Rectangle())
+    }
+}
+
+private struct AppleMusicSongRow: View {
+    @ObservedObject var model: AppleMusicConnection
+    let song: MusicKit.Song
+    var action: (() -> Void)? = nil
+    @EnvironmentObject private var store: LibraryStore
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { if let action { action() } else { model.play(song) } } label: {
+                AppleMusicItemRow(artwork: song.artwork, title: song.title, subtitle: song.artistName,
+                                  unavailable: song.playParameters == nil, symbol: "play.fill")
+            }.buttonStyle(.plain)
+                .disabled(!model.canPlay || song.playParameters == nil || model.changingPlayback || store.startingPlayback)
+            if model.hasPlayback {
+                Button { model.add(song) } label: { Image(systemName: "text.badge.plus").frame(minWidth: 44, minHeight: 44) }
+                    .accessibilityLabel("Add \(song.title) to the queue")
+                    .disabled(!model.canPlay || song.playParameters == nil || model.changingPlayback)
+            }
+        }
+    }
+}
+
+private struct AppleMusicItemRow: View {
+    let artwork: MusicKit.Artwork?
+    let title: String
+    let subtitle: String
+    var unavailable = false
+    var symbol: String? = nil
+    var body: some View {
+        HStack(spacing: 12) {
+            AppleMusicArtwork(artwork: artwork, size: 52)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline).lineLimit(2)
+                Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                if unavailable { Text("Unavailable for playback").font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            if let symbol { Image(systemName: symbol) }
+        }.contentShape(Rectangle()).padding(.vertical, 3)
+    }
+}
+
+private struct AppleMusicCategoryView: View {
+    @ObservedObject var model: AppleMusicConnection
+    let kind: AppleMusicConnection.Kind
+    let epoch: UUID
+    var body: some View {
+        List {
+            if model.contentIsCurrent(epoch) {
+                switch kind {
+                case .songs:
+                    ForEach(model.songs, id: \.id) { song in
+                        AppleMusicSongRow(model: model, song: song).onAppear { model.loadMore(after: song) }
+                    }
+                case .albums:
+                    ForEach(model.albums, id: \.id) { album in
+                        NavigationLink {
+                            AppleMusicAlbumView(model: model, album: album, source: model.source, epoch: epoch)
+                        } label: { AppleMusicItemRow(artwork: album.artwork, title: album.title, subtitle: album.artistName) }
+                        .onAppear { if album.id == model.albums.last?.id { model.loadMore(.albums) } }
+                    }
+                case .artists:
+                    ForEach(model.artists, id: \.id) { artist in
+                        NavigationLink {
+                            AppleMusicArtistView(model: model, artist: artist, source: model.source, epoch: epoch)
+                        } label: { AppleMusicItemRow(artwork: artist.artwork, title: artist.name, subtitle: "Artist") }
+                        .onAppear { if artist.id == model.artists.last?.id { model.loadMore(.artists) } }
+                    }
+                case .playlists:
+                    ForEach(model.playlists, id: \.id) { playlist in
+                        NavigationLink {
+                            AppleMusicPlaylistDestination(model: model, playlist: playlist, source: model.source, epoch: epoch)
+                        } label: { AppleMusicItemRow(artwork: playlist.artwork, title: playlist.name, subtitle: playlist.curatorName ?? "Playlist") }
+                        .onAppear { if playlist.id == model.playlists.last?.id { model.loadMore(.playlists) } }
+                    }
+                }
+                if model.loadingKinds.contains(kind) { ProgressView("Loading \(kind.rawValue.lowercased())…") }
+                if let problem = model.categoryProblems[kind] ?? model.problem {
+                    Text(problem).foregroundStyle(.secondary)
+                    Button("Retry " + kind.rawValue.lowercased()) { model.retryCategory(kind) }.disabled(model.loading)
+                } else if empty && !model.loadingKinds.contains(kind) {
+                    Text("No \(kind.rawValue.lowercased()) to show. Try searching or check your library in the Music app.")
+                        .foregroundStyle(.secondary)
+                }
+                if model.hasMore(kind) {
+                    Button("Load more \(kind.rawValue.lowercased())") { model.loadMore(kind) }.disabled(model.loading)
+                }
+            } else { AppleMusicContextEnded() }
+        }.navigationTitle(kind.rawValue).bluefinBackNavigation()
+    }
+    private var empty: Bool {
+        switch kind {
+        case .songs: return model.songs.isEmpty
+        case .albums: return model.albums.isEmpty
+        case .artists: return model.artists.isEmpty
+        case .playlists: return model.playlists.isEmpty
+        }
+    }
+}
+
+private struct AppleMusicContextEnded: View {
+    var body: some View {
+        Text("This Apple Music connection changed. Go back to your music library to continue.")
+            .foregroundStyle(.secondary)
+    }
+}
+
+private struct AppleMusicCollectionHeader: View {
+    let artwork: MusicKit.Artwork?
+    let title: String
+    let subtitle: String
+    let enabled: Bool
+    let play: () -> Void
+    let shuffle: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack { Spacer(); AppleMusicArtwork(artwork: artwork, size: 220); Spacer() }
+            Text(title).font(.title.bold())
+            Text(subtitle).font(.title3).foregroundStyle(.secondary)
+            HStack(spacing: 16) {
+                Button(action: play) { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity) }
+                Button(action: shuffle) { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
+            }.buttonStyle(.bordered).disabled(!enabled)
+        }.padding(.vertical, 12)
+    }
+}
+
+private struct AppleMusicAlbumView: View {
+    @ObservedObject var model: AppleMusicConnection
+    let album: MusicKit.Album
+    let source: AppleMusicConnection.Source
+    let epoch: UUID
+    @State private var detail: MusicKit.Album?
+    @State private var tracks: [MusicKit.Track] = []
+    @State private var next: MusicItemCollection<MusicKit.Track>?
+    @State private var loading = false
+    @State private var problem: String?
+    var body: some View {
+        List {
+            if model.contentIsCurrent(epoch) {
+                Section {
+                    AppleMusicCollectionHeader(artwork: album.artwork, title: album.title, subtitle: album.artistName,
+                        enabled: model.canPlay && album.playParameters != nil && !model.changingPlayback,
+                        play: { model.play(detail ?? album) }, shuffle: { model.play(detail ?? album, shuffle: true) })
+                }
+                Section("Tracks") {
+                    ForEach(tracks, id: \.id) { track in
+                        Button { model.play(detail ?? album, startingAt: track) } label: {
+                            AppleMusicItemRow(artwork: track.artwork, title: track.title, subtitle: track.artistName,
+                                              unavailable: track.playParameters == nil, symbol: "play.fill")
+                        }.buttonStyle(.plain)
+                            .disabled(!model.canPlay || track.playParameters == nil || model.changingPlayback)
+                            .onAppear { if track.id == tracks.last?.id { Task { await more() } } }
+                    }
+                    if loading { ProgressView("Loading tracks…") }
+                    if let problem { Text(problem); Button("Retry") { Task { if detail == nil { await load() } else { await more() } } } }
+                    else if !loading && detail != nil && tracks.isEmpty { Text("No tracks are available for this album.") }
+                    if next?.hasNextBatch == true { Button("Load more tracks") { Task { await more() } }.disabled(loading) }
+                }
+                if let url = album.url { Link("Open album in Apple Music", destination: url) }
+            } else { AppleMusicContextEnded() }
+        }.navigationTitle(model.contentIsCurrent(epoch) ? album.title : "Apple Music")
+            .bluefinBackNavigation().task { await load() }
+    }
+    private func load() async {
+        guard model.contentIsCurrent(epoch), !loading, detail == nil else { return }
+        loading = true; problem = nil
+        defer { loading = false }
+        do {
+            let value = try await model.albumDetails(album, source: source, epoch: epoch)
+            guard model.contentIsCurrent(epoch), !Task.isCancelled else { return }
+            detail = value; tracks = value.tracks.map { Array($0) } ?? []; next = value.tracks
+        } catch is CancellationError {} catch { if model.contentIsCurrent(epoch) { problem = "The album's tracks could not load. Try again." } }
+    }
+    private func more() async {
+        guard model.contentIsCurrent(epoch), !loading, let page = next, page.hasNextBatch else { return }
+        loading = true; problem = nil
+        defer { loading = false }
+        do {
+            let value = try await page.nextBatch(limit: 50)
+            guard model.contentIsCurrent(epoch), !Task.isCancelled else { return }
+            if let value {
+                var ids = Set(tracks.map(\.id)); tracks += value.filter { ids.insert($0.id).inserted }; next = value.isEmpty ? nil : value
+            } else { next = nil }
+        } catch { if model.contentIsCurrent(epoch) { problem = "More album tracks could not load. Try again." } }
+    }
+}
+
+private struct AppleMusicPlaylistDestination: View {
+    @ObservedObject var model: AppleMusicConnection
+    let playlist: MusicKit.Playlist
+    let source: AppleMusicConnection.Source
+    let epoch: UUID
+    var body: some View {
+        if #available(iOS 16.0, tvOS 16.0, macCatalyst 17.0, *) {
+            AppleMusicPlaylistView(model: model, playlist: playlist, source: source, epoch: epoch)
+        } else {
+            List {
+                if model.contentIsCurrent(epoch) {
+                    AppleMusicCollectionHeader(artwork: playlist.artwork, title: playlist.name, subtitle: playlist.curatorName ?? "Playlist",
+                        enabled: model.canPlay && playlist.playParameters != nil && !model.changingPlayback,
+                        play: { model.play(playlist) }, shuffle: { model.play(playlist, shuffle: true) })
+                    Text("Playlist track browsing needs a newer system version. You can play or shuffle the complete playlist here.")
+                    if let url = playlist.url { Link("Open playlist in Apple Music", destination: url) }
+                } else { AppleMusicContextEnded() }
+            }.navigationTitle("Playlist").bluefinBackNavigation()
+        }
+    }
+}
+
+@available(iOS 16.0, tvOS 16.0, macCatalyst 17.0, *)
+private struct AppleMusicPlaylistView: View {
+    @ObservedObject var model: AppleMusicConnection
+    let playlist: MusicKit.Playlist
+    let source: AppleMusicConnection.Source
+    let epoch: UUID
+    @State private var detail: MusicKit.Playlist?
+    @State private var entries: [MusicKit.Playlist.Entry] = []
+    @State private var next: MusicItemCollection<MusicKit.Playlist.Entry>?
+    @State private var loading = false
+    @State private var problem: String?
+    var body: some View {
+        List {
+            if model.contentIsCurrent(epoch) {
+                Section {
+                    AppleMusicCollectionHeader(artwork: playlist.artwork, title: playlist.name, subtitle: playlist.curatorName ?? "Playlist",
+                        enabled: model.canPlay && playlist.playParameters != nil && !model.changingPlayback,
+                        play: { model.play(detail ?? playlist) }, shuffle: { model.play(detail ?? playlist, shuffle: true) })
+                    if let description = playlist.standardDescription { Text(description).foregroundStyle(.secondary) }
+                }
+                Section("Songs") {
+                    ForEach(entries, id: \.id) { entry in
+                        Button { model.play(detail ?? playlist, startingAt: entry) } label: {
+                            AppleMusicItemRow(artwork: entry.artwork, title: entry.title, subtitle: entry.artistName,
+                                              unavailable: entry.playParameters == nil, symbol: "play.fill")
+                        }.buttonStyle(.plain)
+                            .disabled(!model.canPlay || entry.playParameters == nil || model.changingPlayback)
+                            .onAppear { if entry.id == entries.last?.id { Task { await more() } } }
+                    }
+                    if loading { ProgressView("Loading playlist…") }
+                    if let problem { Text(problem); Button("Retry") { Task { if detail == nil { await load() } else { await more() } } } }
+                    else if !loading && detail != nil && entries.isEmpty { Text("This playlist has no available entries.") }
+                    if next?.hasNextBatch == true { Button("Load more songs") { Task { await more() } }.disabled(loading) }
+                }
+                if let url = playlist.url { Link("Open playlist in Apple Music", destination: url) }
+            } else { AppleMusicContextEnded() }
+        }.navigationTitle(model.contentIsCurrent(epoch) ? playlist.name : "Apple Music")
+            .bluefinBackNavigation().task { await load() }
+    }
+    private func load() async {
+        guard model.contentIsCurrent(epoch), !loading, detail == nil else { return }
+        loading = true; problem = nil
+        defer { loading = false }
+        do {
+            let value = try await model.playlistDetails(playlist, source: source, epoch: epoch)
+            guard model.contentIsCurrent(epoch), !Task.isCancelled else { return }
+            detail = value; entries = value.entries.map { Array($0) } ?? []; next = value.entries
+        } catch is CancellationError {} catch { if model.contentIsCurrent(epoch) { problem = "This playlist could not load. Try again." } }
+    }
+    private func more() async {
+        guard model.contentIsCurrent(epoch), !loading, let page = next, page.hasNextBatch else { return }
+        loading = true; problem = nil
+        defer { loading = false }
+        do {
+            let value = try await page.nextBatch(limit: 50)
+            guard model.contentIsCurrent(epoch), !Task.isCancelled else { return }
+            if let value {
+                var ids = Set(entries.map(\.id)); entries += value.filter { ids.insert($0.id).inserted }; next = value.isEmpty ? nil : value
+            } else { next = nil }
+        } catch { if model.contentIsCurrent(epoch) { problem = "More playlist songs could not load. Try again." } }
+    }
+}
+
+private struct AppleMusicArtistView: View {
+    @ObservedObject var model: AppleMusicConnection
+    let artist: MusicKit.Artist
+    let source: AppleMusicConnection.Source
+    let epoch: UUID
+    @State private var detail: MusicKit.Artist?
+    @State private var albums: [MusicKit.Album] = []
+    @State private var next: MusicItemCollection<MusicKit.Album>?
+    @State private var loading = false
+    @State private var problem: String?
+    var body: some View {
+        List {
+            if model.contentIsCurrent(epoch) {
+                Section {
+                    HStack { Spacer(); AppleMusicArtwork(artwork: artist.artwork, size: 180); Spacer() }
+                    Text(artist.name).font(.largeTitle.bold())
+                }
+                if let songs = detail?.topSongs, !songs.isEmpty {
+                    Section("Top Songs") {
+                        ForEach(songs, id: \.id) { song in
+                            AppleMusicSongRow(model: model, song: song, action: { model.play(song, among: Array(songs), continuing: songs) })
+                        }
+                    }
+                }
+                Section(source == .library ? "Albums in Your Library" : "Albums") {
+                    ForEach(albums, id: \.id) { album in
+                        NavigationLink {
+                            AppleMusicAlbumView(model: model, album: album, source: source, epoch: epoch)
+                        } label: { AppleMusicItemRow(artwork: album.artwork, title: album.title, subtitle: album.artistName) }
+                            .onAppear { if album.id == albums.last?.id { Task { await more() } } }
+                    }
+                    if loading { ProgressView("Loading artist…") }
+                    if let problem { Text(problem); Button("Retry") { Task { if detail == nil { await load() } else { await more() } } } }
+                    else if !loading && detail != nil && albums.isEmpty { Text("No albums to show for this artist.") }
+                    if next?.hasNextBatch == true { Button("Load more albums") { Task { await more() } }.disabled(loading) }
+                }
+                if let url = artist.url { Link("Open artist in Apple Music", destination: url) }
+            } else { AppleMusicContextEnded() }
+        }.navigationTitle(model.contentIsCurrent(epoch) ? artist.name : "Apple Music")
+            .bluefinBackNavigation().task { await load() }
+    }
+    private func load() async {
+        guard model.contentIsCurrent(epoch), !loading, detail == nil else { return }
+        loading = true; problem = nil
+        defer { loading = false }
+        do {
+            let value = try await model.artistDetails(artist, source: source, epoch: epoch)
+            guard model.contentIsCurrent(epoch), !Task.isCancelled else { return }
+            detail = value; albums = value.albums.map { Array($0) } ?? []; next = value.albums
+        } catch is CancellationError {} catch { if model.contentIsCurrent(epoch) { problem = "This artist could not load. Try again." } }
+    }
+    private func more() async {
+        guard model.contentIsCurrent(epoch), !loading, let page = next, page.hasNextBatch else { return }
+        loading = true; problem = nil
+        defer { loading = false }
+        do {
+            let value = try await page.nextBatch(limit: 50)
+            guard model.contentIsCurrent(epoch), !Task.isCancelled else { return }
+            if let value {
+                var ids = Set(albums.map(\.id)); albums += value.filter { ids.insert($0.id).inserted }; next = value.isEmpty ? nil : value
+            } else { next = nil }
+        } catch { if model.contentIsCurrent(epoch) { problem = "More artist albums could not load. Try again." } }
     }
 }
 
@@ -230,6 +710,7 @@ private struct AppleMusicPlayerContent: View {
     @ObservedObject var queue: ApplicationMusicPlayer.Queue
     @ObservedObject var state: MusicKit.MusicPlayer.State
     @Environment(\.dismiss) private var dismiss
+    @State private var visibleQueueEntries = 100
 
     private var currentSong: MusicKit.Song? {
         if case let .song(song)? = queue.currentEntry?.item { return song }
@@ -278,21 +759,39 @@ private struct AppleMusicPlayerContent: View {
                         .accessibilityLabel("Next song")
                     Spacer()
                 }.disabled(model.changingPlayback)
+                HStack {
+                    Button { model.toggleShuffle() } label: { Label("Shuffle", systemImage: "shuffle") }
+                        .tint(state.shuffleMode == .songs ? .accentColor : .secondary)
+                        .accessibilityValue(state.shuffleMode == .songs ? "On" : "Off")
+                    Spacer()
+                    Button { model.cycleRepeat() } label: {
+                        Label(state.repeatMode == .one ? "Repeat One" : "Repeat", systemImage: state.repeatMode == .one ? "repeat.1" : "repeat")
+                    }.tint(state.repeatMode == .all || state.repeatMode == .one ? .accentColor : .secondary)
+                        .accessibilityValue(state.repeatMode == .one ? "One song" : state.repeatMode == .all ? "All" : "Off")
+                }.disabled(model.changingPlayback)
                 if let problem = model.problem { Text(problem).foregroundStyle(.secondary) }
+                if model.loadingQueue { ProgressView("Adding more songs to the queue…") }
+                else if model.canLoadMoreQueue { Button("Load more songs into the queue") { model.extendQueueIfNeeded(force: true) } }
                 #if os(iOS)
                 HStack { MusicRoutePicker().frame(width: 44, height: 44); MusicVolumeControl().frame(height: 40) }
                 #endif
                 if let song = currentSong, let url = song.url { Link("Open this song in Apple Music", destination: url) }
                 if !queue.entries.isEmpty {
                     Text("Apple Music queue").font(.headline)
-                    ForEach(Array(queue.entries.prefix(100))) { entry in
-                        HStack {
-                            if entry.id == queue.currentEntry?.id { Image(systemName: "speaker.wave.2.fill") }
-                            VStack(alignment: .leading) {
-                                Text(entry.title)
-                                if let subtitle = entry.subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
-                            }
-                        }
+                    ForEach(Array(queue.entries.prefix(visibleQueueEntries))) { entry in
+                        Button { model.playQueued(entry) } label: {
+                            HStack {
+                                if entry.id == queue.currentEntry?.id { Image(systemName: "speaker.wave.2.fill") }
+                                VStack(alignment: .leading) {
+                                    Text(entry.title)
+                                    if let subtitle = entry.subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+                                }
+                                Spacer()
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).disabled(model.changingPlayback)
+                    }
+                    if queue.entries.count > visibleQueueEntries {
+                        Button("Show more of the queue") { visibleQueueEntries += 100 }
                     }
                 }
             }.padding(24).frame(maxWidth: 760).frame(maxWidth: .infinity)

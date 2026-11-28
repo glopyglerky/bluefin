@@ -887,7 +887,7 @@ import CryptoKit
     /// Apple Music remains inside the official player and never receives a
     /// Bluefin media plan, offline URL, effects graph or room forwarding route.
     func withAppleMusicPlayback(_ operation: @MainActor () async throws -> Void) async throws {
-        guard !startingPlayback, !signingOut, !preview, session != nil else {
+        guard !startingPlayback, !signingOut, !preview else {
             throw BluefinError.message("Wait for playback to finish changing.")
         }
         startingPlayback = true
