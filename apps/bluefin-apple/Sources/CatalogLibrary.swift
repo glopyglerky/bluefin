@@ -7,6 +7,58 @@ struct CatalogLibraryPage: Decodable, Sendable {
     let NextStartIndex: Int?
 }
 
+/// The public-title producer omits catalogIdentity for unavailable enrichment,
+/// but sends explicit null when available claims cannot establish one identity.
+/// Keep those cases distinct before deciding whether an initial IMDb is usable.
+struct CatalogLibraryTitleEvidence: Decodable, Sendable {
+    let catalogIdentity: PublicCatalogIdentity?
+    let imdbIds: [String]
+    let identityWasSupplied: Bool
+    private enum CodingKeys: String, CodingKey { case catalogIdentity, imdbIds }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        identityWasSupplied = values.contains(.catalogIdentity)
+        catalogIdentity = try values.decodeIfPresent(PublicCatalogIdentity.self, forKey: .catalogIdentity)
+        imdbIds = try values.decode([String].self, forKey: .imdbIds)
+    }
+
+    static func initial(kind: String, imdbID: String?) -> PublicCatalogIdentity? {
+        guard ["movie", "series"].contains(kind), let imdbID else { return nil }
+        let identity = PublicCatalogIdentity(kind: kind, ids: [.init(source: "imdb", id: imdbID)])
+        guard let id = identity.uniqueID(source: "imdb") else { return nil }
+        return .init(kind: kind, ids: [.init(source: "imdb", id: id)])
+    }
+
+    func libraryIdentity(kind: String, initialImdbID: String?) -> PublicCatalogIdentity? {
+        guard ["movie", "series"].contains(kind) else { return nil }
+        let initial = Self.initial(kind: kind, imdbID: initialImdbID)
+        guard initialImdbID == nil || initial != nil else { return nil }
+        if !identityWasSupplied {
+            // This is the exact partial-source response shape. Unexpected
+            // identity evidence must not be silently discarded as unavailable.
+            return imdbIds.isEmpty ? initial : nil
+        }
+        guard let identity = catalogIdentity, identity.kind == kind,
+              !identity.ids.isEmpty, identity.ids.count <= 12, imdbIds.count <= 12,
+              identity.ids.contains(where: { ["tmdb", "imdb"].contains($0.source.lowercased()) }) else { return nil }
+        let entries = identity.ids + (initial?.ids ?? []) + imdbIds.map { PublicCatalogIdentity.Entry(source: "imdb", id: $0) }
+        var known: [String: String] = [:]
+        for entry in entries {
+            let source = entry.source.lowercased()
+            guard ["tmdb", "imdb"].contains(source) else { continue }
+            let candidate = PublicCatalogIdentity(kind: kind, ids: [entry])
+            guard let value = candidate.uniqueID(source: source),
+                  known[source] == nil || known[source] == value else { return nil }
+            known[source] = value
+        }
+        guard !known.isEmpty else { return nil }
+        return .init(kind: kind, ids: ["tmdb", "imdb"].compactMap { source in
+            known[source].map { .init(source: source, id: $0) }
+        })
+    }
+}
+
 struct CatalogLibraryRequest: Hashable, Sendable {
     let identity: PublicCatalogIdentity
     let account: UUID

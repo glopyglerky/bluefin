@@ -699,10 +699,18 @@ private struct PublicTitleSearchSection: View {
 private struct PublicTitleProviderChoices: View {
     struct Result: Decodable, Sendable {
         let links: [Destination]
-        let imdbIds: [String]
         let description: String?
         let credits: [Credit]?
-        let catalogIdentity: PublicCatalogIdentity?
+        let libraryEvidence: CatalogLibraryTitleEvidence
+        var catalogIdentity: PublicCatalogIdentity? { libraryEvidence.catalogIdentity }
+        private enum CodingKeys: String, CodingKey { case links, description, credits }
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            links = try values.decode([Destination].self, forKey: .links)
+            description = try values.decodeIfPresent(String.self, forKey: .description)
+            credits = try values.decodeIfPresent([Credit].self, forKey: .credits)
+            libraryEvidence = try CatalogLibraryTitleEvidence(from: decoder)
+        }
     }
     struct Credit: Decodable, Sendable, Hashable { let name: String; let role: String }
     struct ArtworkCredit: Decodable, Sendable { let author: String; let url: URL; let license: String; let licenseUrl: URL? }
@@ -738,11 +746,10 @@ private struct PublicTitleProviderChoices: View {
 
     @StateObject private var libraryMatches = CatalogLibraryModel()
     private var initialLibraryIdentity: PublicCatalogIdentity? {
-        guard let imdbId else { return nil }
-        return .init(kind: kind, ids: [.init(source: "imdb", id: imdbId)])
+        CatalogLibraryTitleEvidence.initial(kind: kind, imdbID: imdbId)
     }
     private var libraryIdentity: PublicCatalogIdentity? {
-        if let result { return result.catalogIdentity }
+        if let result { return result.libraryEvidence.libraryIdentity(kind: kind, initialImdbID: imdbId) }
         return initialLibraryIdentity
     }
 
@@ -811,7 +818,8 @@ private struct PublicTitleProviderChoices: View {
             do {
                 let response: Result = try await RustBridge.call("publicTitleSources", fields: fields)
                 try Task.checkCancellation()
-                if libraryIdentity != response.catalogIdentity { libraryMatches.cancel() }
+                let nextIdentity = response.libraryEvidence.libraryIdentity(kind: kind, initialImdbID: imdbId)
+                if libraryIdentity != nextIdentity { libraryMatches.cancel() }
                 loadedResult = response
                 resultKey = selectionKey
                 completed = request
