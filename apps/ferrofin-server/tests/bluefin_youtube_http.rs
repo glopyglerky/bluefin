@@ -3,15 +3,34 @@
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use std::{
-    process::{Child, Command, Stdio},
+    io::{Read, Seek, SeekFrom},
+    path::PathBuf,
+    process::{Child, Command},
     time::{Duration, Instant},
 };
 
-struct Fixture(Child);
+struct Fixture {
+    process: Child,
+    log: PathBuf,
+}
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        if std::thread::panicking() {
+            // The fixture has no real credentials. Keep only a bounded tail in
+            // the test receipt before its disposable directory is removed.
+            if let Ok(mut file) = std::fs::File::open(&self.log) {
+                let length = file.metadata().map(|value| value.len()).unwrap_or(0);
+                let _ = file.seek(SeekFrom::Start(length.saturating_sub(16 * 1024)));
+                let mut bytes = Vec::new();
+                let _ = file.take(16 * 1024).read_to_end(&mut bytes);
+                eprintln!(
+                    "fixture server log tail:\n{}",
+                    String::from_utf8_lossy(&bytes)
+                );
+            }
+        }
     }
 }
 
@@ -22,6 +41,12 @@ async fn binary_youtube_entry_authenticates_and_returns_external_fallback_withou
     let port = listener.local_addr().unwrap().port();
     drop(listener);
     let name = format!("youtube-fixture-{}", uuid::Uuid::new_v4().simple());
+    let log_path = root.path().join("server.log");
+    let log = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&log_path)
+        .unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_ferrofin-server"));
     command
         .env_clear()
@@ -34,13 +59,28 @@ async fn binary_youtube_entry_authenticates_and_returns_external_fallback_withou
         .env("FERROFIN_SERVER_NAME", &name)
         .env("FERROFIN_DISABLE_EXTENSIONS", "true")
         .env("FERROFIN_DETECT_NETWORK_CHANGE", "false")
-        .env("FERROFIN_LOG", "error")
+        .env("FERROFIN_LOG", "info")
+        .env("TMPDIR", root.path())
+        .env("FERROFIN_CONFIG_DIR", root.path().join("config"))
+        .env("FERROFIN_CACHE_DIR", root.path().join("cache"))
+        .env("FERROFIN_WEB_DIR", root.path().join("web"))
+        .env(
+            "FERROFIN_STUDIOS_REPO_URL",
+            ferrofin_server::config::OFFLINE_PROVIDER_URL,
+        )
+        .env(
+            "FERROFIN_MUSICBRAINZ_URL",
+            ferrofin_server::config::OFFLINE_PROVIDER_URL,
+        )
         .arg("--data-dir")
-        .arg(root.path())
+        .arg(root.path().join("data"))
         .args(["--bind", "127.0.0.1", "--port", &port.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let mut process = Fixture(command.spawn().expect("start the built fixture binary"));
+        .stdout(log.try_clone().unwrap())
+        .stderr(log);
+    let mut process = Fixture {
+        process: command.spawn().expect("start the built fixture binary"),
+        log: log_path,
+    };
     let client = Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(10))
@@ -58,10 +98,9 @@ async fn binary_youtube_entry_authenticates_and_returns_external_fallback_withou
         {
             break;
         }
-        assert!(
-            process.0.try_wait().unwrap().is_none(),
-            "fixture exited during startup"
-        );
+        if let Some(status) = process.process.try_wait().unwrap() {
+            panic!("fixture exited during startup: {status}");
+        }
         assert!(Instant::now() < deadline, "fixture did not become ready");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -69,8 +108,13 @@ async fn binary_youtube_entry_authenticates_and_returns_external_fallback_withou
     let body = json!({"videoId":"dQw4w9WgXcQ"});
     let apple_path = format!("{base}/Bluefin/AppleMusic/Token");
     assert_eq!(
-        client.post(&apple_path).header("Origin", "https://bluefin.example")
-            .send().await.unwrap().status(),
+        client
+            .post(&apple_path)
+            .header("Origin", "https://bluefin.example")
+            .send()
+            .await
+            .unwrap()
+            .status(),
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
@@ -94,16 +138,21 @@ async fn binary_youtube_entry_authenticates_and_returns_external_fallback_withou
         r#"MediaBrowser Client="Bluefin YouTube test", Device="Fixture", DeviceId="youtube-fixture", Version="1", Token="{token}""#
     );
     assert_eq!(login["User"]["Policy"]["EnableMediaPlayback"], true);
-    let response = client.post(&apple_path)
+    let response = client
+        .post(&apple_path)
         .header("Authorization", &authorization)
         .header("Origin", "https://bluefin.example")
-        .send().await.unwrap();
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()["cache-control"], "private, no-store");
     let text = response.text().await.unwrap();
     assert!(!text.contains(token));
-    assert_eq!(serde_json::from_str::<Value>(&text).unwrap(),
-        json!({"code":"apple_music_web_not_configured"}));
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap(),
+        json!({"code":"apple_music_web_not_configured"})
+    );
     let response = client
         .post(&path)
         .header("Authorization", &authorization)
@@ -135,19 +184,29 @@ async fn binary_youtube_entry_authenticates_and_returns_external_fallback_withou
     let mut policy = login["User"]["Policy"].clone();
     policy["EnableMediaPlayback"] = json!(false);
     assert_eq!(
-        client.post(format!("{base}/Users/{user_id}/Policy"))
-            .header("Authorization", &authorization).json(&policy)
-            .send().await.unwrap().status(),
+        client
+            .post(format!("{base}/Users/{user_id}/Policy"))
+            .header("Authorization", &authorization)
+            .json(&policy)
+            .send()
+            .await
+            .unwrap()
+            .status(),
         StatusCode::NO_CONTENT
     );
-    let denied = client.post(&apple_path)
+    let denied = client
+        .post(&apple_path)
         .header("Authorization", &authorization)
         .header("Origin", "https://bluefin.example")
-        .send().await.unwrap();
+        .send()
+        .await
+        .unwrap();
     assert_eq!(denied.status(), StatusCode::FORBIDDEN);
     assert_eq!(denied.headers()["cache-control"], "private, no-store");
-    assert_eq!(denied.json::<Value>().await.unwrap(),
-        json!({"code":"media_playback_not_permitted"}));
+    assert_eq!(
+        denied.json::<Value>().await.unwrap(),
+        json!({"code":"media_playback_not_permitted"})
+    );
     assert_eq!(
         client
             .post(format!("{base}/Sessions/Logout"))
@@ -170,10 +229,14 @@ async fn binary_youtube_entry_authenticates_and_returns_external_fallback_withou
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        client.post(&apple_path)
+        client
+            .post(&apple_path)
             .header("Authorization", &authorization)
             .header("Origin", "https://bluefin.example")
-            .send().await.unwrap().status(),
+            .send()
+            .await
+            .unwrap()
+            .status(),
         StatusCode::UNAUTHORIZED
     );
 }
