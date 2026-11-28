@@ -2376,7 +2376,9 @@ test('public title details find an authorized library movie outside the loaded s
     assert(options.headers.Authorization||options.headers['X-Emby-Authorization']);
     return jsonReply({Items:[copy,{...copy,Id:'77777777777747778777777777777777',ProviderIds:{Tmdb:'597',Imdb:'tt9999999'}}],TotalRecordCount:2});
    }
-   if(url.searchParams.has('SearchTerm'))return jsonReply({Items:[],TotalRecordCount:120});
+   if(url.searchParams.has('SearchTerm'))return jsonReply({Items:Array.from({length:60},(_,index)=>({
+    Id:'11111111-1111-4111-8111-'+(index+1).toString(16).padStart(12,'0'),Name:movie.title,Type:'Movie',
+    ProviderIds:{Tmdb:String(1000+index)}})),TotalRecordCount:120});
   }
  }});
  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
@@ -2473,4 +2475,58 @@ test('catalog detail identity enrichment finds an IMDb-only library copy without
  assert(findElement(t.root,e=>e.dataset.focusKey==='film-play|66666666666646668666666666666666'));
  const lookups=t.requests.map(row=>new URL(row.url).searchParams.get('AnyProviderIdEquals')).filter(Boolean);
  assert.equal(lookups.length,2);assert(lookups[1].includes('Imdb.tt0120338'));
+});
+
+
+test('public library matching refuses conflicting identities and retains duplicate-equal evidence',async()=>{
+ for(const [claims,allowed] of [[['tt0120338','tt9999999'],false],[['tt9999999'],false],[['tt0120338','tt0120338'],true]]){
+  const show={id:44933,name:'Identity agreement fixture',externals:{imdb:'tt0120338'}};
+  const copy={Id:'66666666666646668666666666666666',Name:show.name,Type:'Series',ProviderIds:{Imdb:'tt0120338'}};
+  const t=setup({language:'en',apiResponse:url=>{
+   if(url.hostname==='api.tvmaze.com')return jsonReply(url.pathname==='/search/shows'?[{show}]:{...show,_embedded:{cast:[]}});
+   if(url.hostname==='www.wikidata.org')return jsonReply(url.searchParams.get('action')==='query'?{query:{search:[{title:'Q1'}]}}:
+    {entities:{Q1:{claims:{P345:claims.map(claim)}}}});
+   if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+   if(url.pathname==='/Bluefin/Catalog/Offers')return jsonReply({schemaVersion:1,
+    identity:{kind:'series',ids:[{source:'imdb',id:'tt0120338'}]},country:null,offers:[],sources:[]});
+   if(url.pathname.startsWith('/Users/')&&url.pathname.endsWith('/Items')&&url.searchParams.has('AnyProviderIdEquals')){
+    assert.equal(url.searchParams.get('AnyProviderIdEquals'),'Imdb.tt0120338');
+    return jsonReply({Items:[copy],TotalRecordCount:1});
+   }
+  }});
+  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+  await t.ui.startSearch(show.name,{scope:'publicTv'});
+  await findElement(t.root,e=>e.dataset.focusKey==='public-title|series|44933').listeners.click();
+  const lookups=t.requests.filter(row=>new URL(row.url).searchParams.has('AnyProviderIdEquals'));
+  assert.equal(lookups.length,allowed?1:0);
+  assert.equal(!!findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Open in Bluefin'),allowed);
+ }
+});
+
+test('late conflicting detail identity removes a library action and retires its captured click',async()=>{
+ const movie={id:{kind:'tmdbMovie',value:597},title:'Delayed identity conflict fixture'};
+ const copy={Id:'66666666666646668666666666666666',Name:movie.title,Type:'Movie',ProviderIds:{Tmdb:'597',Imdb:'tt0120338'}};
+ let finishDetails,finishLookup;
+ const t=setup({language:'en',apiResponse:url=>{
+  if(url.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:[movie]});
+  if(url.pathname==='/Bluefin/Catalog/Details/movie/597')return new Promise(resolve=>finishDetails=()=>resolve(jsonReply({...movie,imdbId:'tt9999999'})));
+  if(url.pathname==='/Bluefin/Catalog/Providers')return jsonReply({schemaVersion:1,countries:[],sources:[]});
+  if(url.pathname.startsWith('/Users/')&&url.pathname.endsWith('/Items')){
+   const ids=url.searchParams.get('AnyProviderIdEquals');
+   if(ids==='Tmdb.597')return jsonReply({Items:[copy],TotalRecordCount:1});
+   if(ids)return new Promise(resolve=>finishLookup=()=>resolve(jsonReply({Items:[copy],TotalRecordCount:1})));
+   if(url.searchParams.has('SearchTerm'))return jsonReply({Items:[],TotalRecordCount:0});
+  }
+ }});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ await t.ui.startSearch(movie.title,{scope:'movies'});
+ const opening=findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
+ const ready=()=>findElement(t.root,e=>e.dataset.focusKey==='film-play|66666666666646668666666666666666');
+ await until(()=>finishDetails&&ready());const previousButton=ready();
+ finishDetails();await until(()=>finishLookup);
+ assert(!ready(),'The conflicting copy must disappear while the refreshed lookup is still pending');
+ await previousButton.listeners.click();
+ assert.equal(t.video.playCalls||0,0);
+ assert(!t.requests.some(row=>row.options.method==='POST'&&new URL(row.url).pathname==='/Bluefin/Web/v1/leases'));
+ finishLookup();await opening;assert(!ready());
 });
