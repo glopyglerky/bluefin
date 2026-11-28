@@ -702,7 +702,6 @@ private struct PublicTitleProviderChoices: View {
         let description: String?
         let credits: [Credit]?
         let libraryEvidence: CatalogLibraryTitleEvidence
-        var catalogIdentity: PublicCatalogIdentity? { libraryEvidence.catalogIdentity }
         private enum CodingKeys: String, CodingKey { case links, description, credits }
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -748,7 +747,7 @@ private struct PublicTitleProviderChoices: View {
     private var initialLibraryIdentity: PublicCatalogIdentity? {
         CatalogLibraryTitleEvidence.initial(kind: kind, imdbID: imdbId)
     }
-    private var libraryIdentity: PublicCatalogIdentity? {
+    private var selectedIdentity: PublicCatalogIdentity? {
         if let result { return result.libraryEvidence.libraryIdentity(kind: kind, initialImdbID: imdbId) }
         return initialLibraryIdentity
     }
@@ -774,10 +773,12 @@ private struct PublicTitleProviderChoices: View {
                     if let license = artworkCredit.licenseUrl { Link(artworkCredit.license, destination: license) }
                 }
             }
-            if let identity = libraryIdentity {
+            if let identity = selectedIdentity {
                 CatalogLibrarySection(identity: identity, model: libraryMatches)
             }
-            if let identity = result?.catalogIdentity,
+            // Keep optional enrichment failures and contradictory claims consistent
+            // across library matches and provider availability.
+            if let identity = selectedIdentity,
                let reference = CatalogOfferReference(identity: identity) {
                 if store.session != nil && !store.preview {
                     Section("Availability") { CatalogOfferPanel(reference: reference) }
@@ -819,13 +820,13 @@ private struct PublicTitleProviderChoices: View {
                 let response: Result = try await RustBridge.call("publicTitleSources", fields: fields)
                 try Task.checkCancellation()
                 let nextIdentity = response.libraryEvidence.libraryIdentity(kind: kind, initialImdbID: imdbId)
-                if libraryIdentity != nextIdentity { libraryMatches.cancel() }
+                if selectedIdentity != nextIdentity { libraryMatches.cancel() }
                 loadedResult = response
                 resultKey = selectionKey
                 completed = request
             } catch is CancellationError {} catch {
                 guard !Task.isCancelled else { return }
-                if libraryIdentity != initialLibraryIdentity { libraryMatches.cancel() }
+                if selectedIdentity != initialLibraryIdentity { libraryMatches.cancel() }
                 loadedResult = nil
                 resultKey = selectionKey
                 completed = request
