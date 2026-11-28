@@ -459,16 +459,24 @@ private final class SpotifyNoRedirects: NSObject, URLSessionTaskDelegate {
         }
         return value
     }
-    private static func track(_ value: [String: Any]?, ordinal: Int) -> MusicServiceTrack {
+    nonisolated static func track(_ value: [String: Any]?, ordinal: Int) -> MusicServiceTrack {
         guard let value else {
             return MusicServiceTrack(id: "unavailable-\(ordinal)", title: "Unavailable song", artists: [], playable: false)
         }
         let identifier = value["id"] as? String
-        let artists = (value["artists"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }.map { String($0.prefix(300)) }
-        let valid = value["type"] as? String == "track" && value["is_local"] as? Bool != true && identifier.map(validID) == true
-        return MusicServiceTrack(id: identifier ?? "unavailable-\(ordinal)", title: String((value["name"] as? String ?? "Unavailable song").prefix(500)),
-            artists: Array(artists.prefix(20)), isrc: (value["external_ids"] as? [String: Any])?["isrc"] as? String,
+        let artists = (value["artists"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        let valid = value["type"] as? String == "track" && value["is_local"] as? Bool != true &&
+            value["is_playable"] as? Bool != false && identifier.map(validID) == true
+        var track = MusicServiceTrack(id: identifier ?? "unavailable-\(ordinal)", title: value["name"] as? String ?? "Unavailable song",
+            artists: artists, isrc: (value["external_ids"] as? [String: Any])?["isrc"] as? String,
             durationMs: value["duration_ms"] as? Int, explicit: value["explicit"] as? Bool, playable: valid)
+        if !track.canMatch {
+            // Bounded display text is not promoted into a replacement recording identity.
+            track.playable = false
+            track.title = String(track.title.prefix(500))
+            track.artists = Array(track.artists.prefix(16)).map { String($0.prefix(300)) }
+        }
+        return track
     }
     private static func pageSignature(_ page: [String: Any]) -> String {
         let rows = (page["items"] as? [[String: Any]] ?? []).map { item -> String in

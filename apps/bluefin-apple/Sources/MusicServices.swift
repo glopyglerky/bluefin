@@ -12,13 +12,26 @@ struct MusicServiceTrack: Codable, Identifiable, Equatable, Sendable {
     var explicit: Bool? = nil
     var playable: Bool? = nil
 
+    var canMatch: Bool {
+        func validText(_ value: String, bytes: Int) -> Bool {
+            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && value.utf8.count <= bytes &&
+                !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) && !["\\r", "\\n", "\\t"].contains(String($0)) })
+        }
+        let normalized = artists.map { $0.lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") }
+        return playable != false && !id.isEmpty && id.utf8.count <= 256 &&
+            id.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 58, 95].contains($0) } &&
+            validText(title, bytes: 1024) && (1...16).contains(artists.count) &&
+            artists.allSatisfy { validText($0, bytes: 512) } && Set(normalized).count == artists.count &&
+            (durationMs == nil || (1...86_400_000).contains(durationMs!))
+    }
+
     var fields: [String: Any] {
         var value: [String: Any] = ["id": id, "title": title, "artists": artists]
         if let isrc {
             let normalized = isrc.uppercased().replacingOccurrences(of: "-", with: "")
             if normalized.range(of: "^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$", options: .regularExpression) != nil { value["isrc"] = normalized }
         }
-        if let durationMs, durationMs >= 0 { value["durationMs"] = durationMs }
+        if let durationMs, (1...86_400_000).contains(durationMs) { value["durationMs"] = durationMs }
         if let explicit { value["explicit"] = explicit }
         if let playable { value["playable"] = playable }
         return value
@@ -155,9 +168,10 @@ enum AppleMusicTransferAPI {
                   let attributes = row["attributes"] as? [String: Any], let title = attributes["name"] as? String,
                   let artist = attributes["artistName"] as? String else { return nil }
             let rating = attributes["contentRating"] as? String
-            return MusicServiceTrack(id: id, title: String(title.prefix(500)), artists: [String(artist.prefix(500))],
+            let track = MusicServiceTrack(id: id, title: title, artists: [artist],
                 isrc: attributes["isrc"] as? String, durationMs: attributes["durationInMillis"] as? Int,
                 explicit: rating.map { $0 == "explicit" }, playable: attributes["playParams"] != nil)
+            return track.canMatch ? track : nil
         }
     }
 
@@ -426,6 +440,12 @@ enum AppleMusicTransferAPI {
             try check(epoch)
             progress = "Matching \(position + 1) of \(additions.indices.count) songs"
             let sourceTrack = source.tracks[index]
+            guard sourceTrack.canMatch else {
+                rows.append(MusicTransferRow(id: index, source: sourceTrack, occurrence: occurrenceByIndex[index],
+                    candidates: [], reason: "This source song is unavailable or has incomplete metadata.",
+                    selectedID: nil, included: false))
+                continue
+            }
             let key = sourceTrack.id
             let candidates: [MusicServiceTrack]
             if let previous = cache[key] { candidates = previous }

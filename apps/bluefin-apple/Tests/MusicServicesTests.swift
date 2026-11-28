@@ -126,6 +126,18 @@ final class MusicServicesTests: XCTestCase {
         XCTAssertNil(invalid.fields["isrc"])
     }
 
+    func testUnavailableAndIncompleteSpotifyRowsStaySkippedWithoutRejectingThePlaylist() {
+        XCTAssertFalse(SpotifyLibraryConnection.track(nil, ordinal: 0).canMatch)
+        XCTAssertFalse(SpotifyLibraryConnection.track(["id": "abc", "type": "track", "name": "Removed", "artists": []], ordinal: 1).canMatch)
+        XCTAssertFalse(SpotifyLibraryConnection.track(["id": "abc", "type": "track", "name": "Unavailable", "artists": [["name": "Artist"]], "is_playable": false], ordinal: 2).canMatch)
+        let manyArtists = (0..<17).map { ["name": "Artist \\($0)"] }
+        let overLimit = SpotifyLibraryConnection.track(["id": "abc", "type": "track", "name": "Song", "artists": manyArtists], ordinal: 3)
+        XCTAssertFalse(overLimit.canMatch)
+        XCTAssertEqual(overLimit.playable, false)
+        let valid = SpotifyLibraryConnection.track(["id": "abc", "type": "track", "name": "Song", "artists": [["name": "Artist"]], "duration_ms": 180000], ordinal: 4)
+        XCTAssertTrue(valid.canMatch)
+    }
+
     func testAppleCatalogAvailabilityComesFromTheProviderResponse() {
         let rows: [[String: Any]] = [
             ["id": "123", "attributes": ["name": "Song", "artistName": "Artist", "playParams": ["id": "123"], "contentRating": "explicit"]],
@@ -133,10 +145,9 @@ final class MusicServicesTests: XCTestCase {
             ["id": "../songs", "attributes": ["name": "Invalid", "artistName": "Artist"]]
         ]
         let tracks = AppleMusicTransferAPI.tracks(rows)
-        XCTAssertEqual(tracks.count, 2)
+        XCTAssertEqual(tracks.count, 1)
         XCTAssertEqual(tracks[0].playable, true)
         XCTAssertEqual(tracks[0].explicit, true)
-        XCTAssertEqual(tracks[1].playable, false)
-        XCTAssertNil(tracks[1].explicit)
+
     }
 }
