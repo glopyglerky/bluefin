@@ -14,13 +14,13 @@ ferrofin-mediaencoding.workspace = true
 ferrofin-keyframes.workspace = true
 ferrofin-model.workspace = true
 ferrofin-traits.workspace = true
-async-trait.workspace = true
-tokio = { workspace = true }
-thiserror.workspace = true
+async-trait = { workspace = true, default-features = true }
+tokio = { workspace = true, default-features = true, features = ["full"] }
+thiserror = { workspace = true, default-features = true }
 tracing.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, default-features = true, features = ["serde", "v4"] }
 
 [dev-dependencies]
 ferrofin-db.workspace = true
 rstest.workspace = true
-tempfile.workspace = true
+tempfile = { workspace = true, default-features = true }

@@ -50,6 +50,7 @@ use ferrofin_model::dlna::SubtitleDeliveryMethod;
 use ferrofin_model::dto::MediaSourceInfo;
 use ferrofin_model::entities::{EncoderPreset, HardwareAccelerationType, MediaStreamType};
 use ferrofin_model::entities_media::MediaStream;
+use ferrofin_model::session::{TranscodeReasons, parse_transcode_reasons};
 use ferrofin_traits::configuration::ServerConfigurationManager;
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::library::MediaSourceManager;
@@ -1030,6 +1031,11 @@ impl StreamStatePlanner for FerrofinStreamStatePlanner {
             is_input_video,
             subtitle_delivery_method,
             trimmed_subtitle_path: None,
+            transcode_reasons: request
+                .transcode_reasons
+                .as_deref()
+                .map(parse_transcode_reasons)
+                .unwrap_or_default(),
             run_time_ticks: media_source.run_time_ticks,
             transcoding_type: if progressive {
                 TranscodingJobType::Progressive
@@ -1126,13 +1132,15 @@ impl StreamStatePlanner for FerrofinStreamStatePlanner {
             );
         // Upstream only invokes TryStreamCopy for a VideoRequest. Audio-only
         // requests retain their requested codec; negotiation enforces that flag.
+        // It judges the audio before the HLS veto, so the reasons are known
+        // either way.
+        let audio_copy_check = audio_stream.as_ref().filter(|_| !is_audio).map(|a| {
+            self.encoding_helper
+                .can_stream_copy_audio(&probe_state, a, &supported_audio_codecs)
+        });
         let copy_audio = !is_audio
             && ((!prevent_hls_audio_copy
-                && audio_stream.as_ref().is_some_and(|a| {
-                    self.encoding_helper
-                        .can_stream_copy_audio(&probe_state, a, &supported_audio_codecs)
-                        .0
-                }))
+                && audio_copy_check.is_some_and(|(copyable, _)| copyable))
                 || request
                     .playback_permissions
                     .is_some_and(|p| !p.audio_transcoding));
@@ -1146,6 +1154,15 @@ impl StreamStatePlanner for FerrofinStreamStatePlanner {
         } else {
             requested_audio_codec.clone()
         });
+        // jellyfin#17106: audio re-encoded although the playback decision may
+        // have thought it copyable reports only the codec cause; the other
+        // copy refusals follow from the chosen transcode target.
+        if let Some((_, failures)) = audio_copy_check
+            && !copy_audio
+            && !EncodingJobInfo::is_copy_codec(output_audio_codec.as_deref())
+        {
+            probe_state.transcode_reasons |= failures & TranscodeReasons::AUDIO_CODEC_NOT_SUPPORTED;
+        }
         let is_remuxing_video = EncodingJobInfo::is_copy_codec(output_video_codec.as_deref());
         // `StreamState.SegmentLength`, now that the output video codec is
         // known; every reader (`-hls_time`, the playlist, `MinSegments`) takes
@@ -1294,6 +1311,19 @@ impl StreamStatePlanner for FerrofinStreamStatePlanner {
                 .get_subtitle_file_path(sub, &media_source)
                 .await
                 .ok();
+            // Embedded extraction reports failures diagnostically and can
+            // still return its intended cache path. Only use an actual file;
+            // otherwise retain the existing original-input subtitle fallback.
+            let path = match path {
+                Some(path)
+                    if tokio::fs::metadata(&path)
+                        .await
+                        .is_ok_and(|meta| meta.is_file()) =>
+                {
+                    Some(path)
+                }
+                _ => None,
+            };
             // Read only for an ffmpeg that will run: a playlist build's
             // arguments are never started.
             let charset = if starts_ffmpeg {
@@ -2813,7 +2843,9 @@ mod tests {
     use super::*;
     use ferrofin_traits::system::ServerApplicationPaths as _;
 
+    use ferrofin_mediaencoding::encoding_helper::downmix;
     use ferrofin_model::configuration::HlsAudioSeekStrategy;
+    use ferrofin_model::entities::DownMixStereoAlgorithms;
     use ferrofin_model::entities_media::MediaAttachment;
     use ferrofin_model::media_info::LiveStreamRequest;
     use rstest::rstest;
@@ -4086,6 +4118,93 @@ mod tests {
         );
     }
 
+    /// The arguments of a progressive transcode under jellyfin#18195's oracle
+    /// setup: a `channels`-channel FLAC (`5.1` when it has 6) re-encoded to
+    /// AAC with `output` channels, under the `Dave750` stereo downmix and the
+    /// given volume boost; audio-only, or beside a copied H.264 video.
+    async fn progressive_downmix_arguments(
+        is_audio: bool,
+        channels: i32,
+        output: i32,
+        boost: f64,
+    ) -> Vec<String> {
+        let mut audio = audio_stream("flac");
+        audio.channels = Some(channels);
+        audio.channel_layout = (channels == 6).then(|| "5.1".to_owned());
+        let streams = if is_audio {
+            vec![audio]
+        } else {
+            vec![video_stream("h264"), audio]
+        };
+        let p = planner_over_with(
+            Arc::new(FakeMediaSources {
+                sources: vec![source("abc", streams)],
+                live_streams: HashMap::new(),
+            }),
+            false,
+            &[],
+            EncodingOptions {
+                down_mix_stereo_algorithm: DownMixStereoAlgorithms::Dave750,
+                down_mix_audio_boost: boost,
+                ..EncodingOptions::default()
+            },
+        );
+        let mut req = request("abc");
+        req.video_codec = Some("h264".to_owned());
+        req.audio_codec = Some("aac".to_owned());
+        req.audio_channels = Some(output);
+        p.plan(&req, is_audio, None, PlaylistKind::Progressive)
+            .await
+            .unwrap()
+            .arguments
+    }
+
+    /// Upstream `GetProgressiveAudioFullCommandLine_StereoDownmix_AppliesDownMixAlgorithm`
+    /// (jellyfin#18195): a 5.1 source downmixed to stereo gets the algorithm's
+    /// filter, which keeps the LFE that `-ac 2` alone drops (jellyfin#18194).
+    #[tokio::test]
+    async fn progressive_audio_stereo_downmix_applies_the_downmix_algorithm() {
+        let filter = downmix::algorithm_filter_string(DownMixStereoAlgorithms::Dave750, "5.1")
+            .expect("Dave750 has a 5.1 row");
+        let args = progressive_downmix_arguments(true, 6, 2, 1.0).await;
+        assert!(args.windows(2).any(|w| w == ["-af", filter]), "{args:?}");
+    }
+
+    /// Upstream `GetProgressiveAudioFullCommandLine_NoDownmix_EmitsNoAudioFilter`.
+    #[tokio::test]
+    async fn progressive_audio_without_a_downmix_emits_no_audio_filter() {
+        let args = progressive_downmix_arguments(true, 2, 2, 2.0).await;
+        assert!(!args.iter().any(|arg| arg == "-af"), "{args:?}");
+    }
+
+    /// Upstream `GetProgressiveVideoAudioArguments_NonStereoOutput_KeepsChannelCount`:
+    /// the downmix filter is for stereo output only, so any other count keeps
+    /// its `-ac`.
+    #[rstest]
+    #[case(1)]
+    #[case(6)]
+    #[tokio::test]
+    async fn progressive_video_non_stereo_output_keeps_the_channel_count(#[case] output: i32) {
+        let args = progressive_downmix_arguments(false, 6, output, 2.0).await;
+        let channels = output.to_string();
+        assert!(
+            args.windows(2).any(|w| w[0] == "-ac" && w[1] == channels),
+            "{args:?}"
+        );
+        assert!(!args.iter().any(|arg| arg.contains("pan=")), "{args:?}");
+    }
+
+    /// Upstream `GetProgressiveVideoAudioArguments_StereoDownmix_UsesFilterInsteadOfChannelCount`.
+    #[tokio::test]
+    async fn progressive_video_stereo_downmix_uses_the_filter_instead_of_the_channel_count() {
+        let args = progressive_downmix_arguments(false, 6, 2, 2.0).await;
+        assert!(!args.iter().any(|arg| arg == "-ac"), "{args:?}");
+        assert!(
+            args.iter().any(|arg| arg.contains("pan=stereo")),
+            "{args:?}"
+        );
+    }
+
     #[tokio::test]
     async fn plan_without_cap_clamps_to_source_channel_count() {
         // No cap sent → `-ac` equals the source channel count (a passthrough,
@@ -4532,6 +4651,7 @@ mod tests {
     /// counting the detections.
     struct FakeSubtitles {
         path: Option<String>,
+        resolved_file: Option<tempfile::NamedTempFile>,
         charset: String,
         detections: std::sync::atomic::AtomicUsize,
     }
@@ -4635,8 +4755,18 @@ mod tests {
     }
 
     fn fake_subtitles(path: Option<&str>, charset: &str) -> FakeSubtitles {
+        // A successful extraction must supply a real cache file. Keep it owned
+        // by the fixture through planning, rather than invent a readable path.
+        let file = path
+            .filter(|path| path.starts_with("/data/subtitles/"))
+            .map(|_| tempfile::NamedTempFile::new().unwrap());
+        let path = file
+            .as_ref()
+            .map(|file| file.path().to_string_lossy().into_owned())
+            .or_else(|| path.map(str::to_owned));
         FakeSubtitles {
-            path: path.map(str::to_owned),
+            path,
+            resolved_file: file,
             charset: charset.to_owned(),
             detections: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -4670,6 +4800,10 @@ mod tests {
         "subtitles=f='/data/subtitles/ab/track.ass':fontsdir='"
     )]
     #[case::from_the_media(None, "subtitles=f='/media/movie.mkv':si=0:fontsdir='")]
+    #[case::missing_cache(
+        Some("/missing-cache/track.ass"),
+        "subtitles=f='/media/movie.mkv':si=0:fontsdir='"
+    )]
     #[tokio::test]
     async fn a_burned_text_subtitle_reads_the_fonts_its_file_ships(
         #[case] extracted: Option<&str>,
@@ -4692,6 +4826,14 @@ mod tests {
             .unwrap();
 
         let vf = video_graph(&plan.arguments);
+        let filter = if subtitles.resolved_file.is_some() {
+            format!(
+                "subtitles=f='{}':fontsdir='",
+                subtitles.path.as_deref().unwrap()
+            )
+        } else {
+            filter.to_owned()
+        };
         assert!(vf.contains(&format!("{filter}{GUID_FONTS}'")), "{vf}");
         // An embedded track gets no character set: only an external file can
         // be in a legacy encoding.
@@ -4718,7 +4860,9 @@ mod tests {
                 subtitle_stream("ass", 2),
             ],
         )]);
-        p.subtitles = Arc::new(fake_subtitles(Some("/data/subtitles/ab/track.ass"), ""));
+        let subtitles = fake_subtitles(Some("/data/subtitles/ab/track.ass"), "");
+        let extracted = subtitles.path.clone().unwrap();
+        p.subtitles = Arc::new(subtitles);
         let p = with_fake_attachments(p, Arc::clone(&attachments));
 
         let plan = p
@@ -4729,7 +4873,7 @@ mod tests {
         let graph = video_graph(&plan.arguments);
         assert!(
             graph.contains(&format!(
-                "subtitles=f='/data/subtitles/ab/track.ass':alpha=1:sub2video=1:fontsdir='{GUID_FONTS}'"
+                "subtitles=f='{extracted}':alpha=1:sub2video=1:fontsdir='{GUID_FONTS}'"
             )),
             "{graph}"
         );
@@ -4782,7 +4926,7 @@ mod tests {
             .unwrap();
 
         let vf = video_graph(&plan.arguments);
-        let read = resolved.unwrap_or("/media/movie.ru.srt");
+        let read = subtitles.path.as_deref().unwrap_or("/media/movie.ru.srt");
         let expected = match charenc {
             Some(charset) => format!("subtitles=f='{read}':charenc={charset}:fontsdir="),
             None => format!("subtitles=f='{read}':fontsdir="),
@@ -9985,5 +10129,135 @@ mod tests {
             "{:?}",
             plan.arguments
         );
+    }
+
+    /// Plans `req` over an H.264 video beside `audio` under `options`, and
+    /// returns the job's output audio codec and transcode reasons.
+    async fn planned_audio_and_reasons(
+        req: &HlsStreamRequest,
+        is_audio: bool,
+        audio: MediaStream,
+        options: EncodingOptions,
+    ) -> (Option<String>, TranscodeReasons) {
+        let p = planner_over_with(
+            Arc::new(FakeMediaSources {
+                sources: vec![source("abc", vec![video_stream("h264"), audio])],
+                live_streams: HashMap::new(),
+            }),
+            false,
+            &[],
+            options,
+        );
+        let plan = p
+            .plan(req, is_audio, Some(0), PlaylistKind::Vod)
+            .await
+            .unwrap();
+        (plan.state.output_audio_codec, plan.state.transcode_reasons)
+    }
+
+    /// `EncodingJobInfo.TranscodeReasons`: the job keeps the request's
+    /// `TranscodeReasons`, all or nothing as `Enum.TryParse` reads them, and
+    /// (jellyfin#17106's `TryStreamCopy`) a video job re-encoding audio whose
+    /// codec the client lacks adds `AudioCodecNotSupported`. An audio request
+    /// runs no `TryStreamCopy`.
+    #[rstest::rstest]
+    #[case::codec_re_encode(
+        false,
+        "ContainerNotSupported",
+        "ac3",
+        "aac",
+        TranscodeReasons::CONTAINER_NOT_SUPPORTED | TranscodeReasons::AUDIO_CODEC_NOT_SUPPORTED
+    )]
+    #[case::unreadable_request_value(
+        false,
+        "ContainerNotSupported,Bogus",
+        "ac3",
+        "aac",
+        TranscodeReasons::AUDIO_CODEC_NOT_SUPPORTED
+    )]
+    #[case::copied_audio(
+        false,
+        "ContainerNotSupported",
+        "aac",
+        "copy",
+        TranscodeReasons::CONTAINER_NOT_SUPPORTED
+    )]
+    #[case::audio_request(
+        true,
+        "ContainerNotSupported",
+        "ac3",
+        "aac",
+        TranscodeReasons::CONTAINER_NOT_SUPPORTED
+    )]
+    #[tokio::test]
+    async fn the_job_carries_why_it_transcodes(
+        #[case] is_audio: bool,
+        #[case] requested_reasons: &str,
+        #[case] source_audio_codec: &str,
+        #[case] expected_audio_codec: &str,
+        #[case] expected: TranscodeReasons,
+    ) {
+        let mut req = request("abc");
+        req.video_codec = Some("h264".to_owned());
+        req.audio_codec = Some("aac".to_owned());
+        req.transcode_reasons = Some(requested_reasons.to_owned());
+        let mut audio = audio_stream(source_audio_codec);
+        audio.channels = Some(2);
+        let (audio_codec, reasons) =
+            planned_audio_and_reasons(&req, is_audio, audio, EncodingOptions::default()).await;
+        assert_eq!(audio_codec.as_deref(), Some(expected_audio_codec));
+        assert_eq!(reasons, expected);
+    }
+
+    /// jellyfin#17106 adds only the codec cause, and only to audio actually
+    /// re-encoded: a channel-count refusal follows from the chosen target, an
+    /// HLS seek-strategy veto of copyable audio has no codec cause (but one of
+    /// another codec does, as `CanStreamCopyAudio` runs first), and a copy
+    /// forced by the user's audio-transcoding permission adds nothing.
+    #[rstest::rstest]
+    #[case::channel_re_encode("aac", Some(2), false, true, "aac", TranscodeReasons::empty())]
+    #[case::hls_veto_of_copyable_audio("aac", None, true, true, "aac", TranscodeReasons::empty())]
+    #[case::hls_veto_of_another_codec(
+        "ac3",
+        None,
+        true,
+        true,
+        "aac",
+        TranscodeReasons::AUDIO_CODEC_NOT_SUPPORTED
+    )]
+    #[case::forced_copy("ac3", None, false, false, "copy", TranscodeReasons::empty())]
+    #[tokio::test]
+    async fn only_the_codec_reason_follows_an_audio_re_encode(
+        #[case] source_audio_codec: &str,
+        #[case] audio_channels: Option<i32>,
+        #[case] hls_audio_veto: bool,
+        #[case] audio_transcoding: bool,
+        #[case] expected_audio_codec: &str,
+        #[case] expected: TranscodeReasons,
+    ) {
+        use ferrofin_traits::library::PlaybackPermissions;
+        let mut req = request("abc");
+        // Re-encoding the video is what lets `TranscodeAudio` veto the audio copy.
+        req.video_codec = Some(if hls_audio_veto { "hevc" } else { "h264" }.to_owned());
+        req.audio_codec = Some("aac".to_owned());
+        req.audio_channels = audio_channels;
+        req.playback_permissions = Some(PlaybackPermissions {
+            video_transcoding: true,
+            audio_transcoding,
+            remuxing: true,
+        });
+        let mut audio = audio_stream(source_audio_codec);
+        audio.channels = Some(6);
+        let options = EncodingOptions {
+            hls_audio_seek_strategy: if hls_audio_veto {
+                HlsAudioSeekStrategy::TranscodeAudio
+            } else {
+                HlsAudioSeekStrategy::default()
+            },
+            ..EncodingOptions::default()
+        };
+        let (audio_codec, reasons) = planned_audio_and_reasons(&req, false, audio, options).await;
+        assert_eq!(audio_codec.as_deref(), Some(expected_audio_codec));
+        assert_eq!(reasons, expected);
     }
 }

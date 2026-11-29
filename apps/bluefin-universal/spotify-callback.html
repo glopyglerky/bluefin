@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>Return to Bluefin</title>
+<link rel="stylesheet" href="./bluefin.css">
+<link rel="stylesheet" href="./music-services.css">
+<script defer src="./spotify-callback.js"></script>
+</head>
+<body>
+<main class="spotify-return">
+<img src="./assets/bluefin-app-512.png" width="72" height="72" alt="Bluefin">
+<h1>Return to Bluefin</h1>
+<p id="spotify-callback-status" role="status">Completing Spotify sign-in...</p>
+<section id="spotify-native-return" hidden>
+<p>Return to the Bluefin app and paste this return address into the Spotify connection screen. This address is temporary. Keep it private.</p>
+<label for="spotify-return-address">Spotify return address</label>
+<textarea id="spotify-return-address" readonly autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+<button id="spotify-copy-return" type="button">Copy return address</button>
+</section>
+</main>
+</body>
+</html>

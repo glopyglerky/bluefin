@@ -55,14 +55,17 @@ esac
 
 fail=0
 for crate in "${crates[@]}"; do
-  echo "── coverage ($shard): $crate ──"
+  # Directory names identify source exclusions; Cargo selects the package name.
+  package=$crate
+  if [ "$crate" = local-assist ]; then package=bluefin-local-assist; fi
+  echo "── coverage ($shard): $package ──"
   # `-p X` still instruments X's workspace deps, so their (uncovered) source lands in
   # the TOTAL the gate compares against. Exclude every sibling.
   others=$(printf '%s\n' "${all[@]}" | grep -vx "$crate" | paste -sd'|')
-  if ! cargo llvm-cov nextest -p "$crate" --locked --fail-under-lines 80 --summary-only \
+  if ! cargo llvm-cov nextest -p "$package" --locked --fail-under-lines 80 --summary-only \
     --ignore-filename-regex "(crates/($others)|apps)/"; then
     # GitHub turns this prefix into an annotation; elsewhere it is a plain line.
-    echo "::error::Tests or coverage failed for $crate"
+    echo "::error::Tests or coverage failed for $package"
     fail=1
   fi
 done

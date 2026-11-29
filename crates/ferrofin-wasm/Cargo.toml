@@ -11,27 +11,27 @@ workspace = true
 
 [dependencies]
 ferrofin-traits.workspace = true
-ferrofin-core.workspace = true
+ferrofin-core = { workspace = true, default-features = true }
 ferrofin-db.workspace = true
 ferrofin-providers.workspace = true
 ferrofin-util.workspace = true
 chrono.workspace = true
 ferrofin-model.workspace = true
-async-trait.workspace = true
-tokio = { workspace = true }
-serde_json.workspace = true
+async-trait = { workspace = true, default-features = true }
+tokio = { workspace = true, default-features = true, features = ["full"] }
+serde_json = { workspace = true, default-features = true }
 crc32fast.workspace = true
 regex.workspace = true
 tracing.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, default-features = true, features = ["serde", "v4"] }
 wasmtime.workspace = true
 wasmtime-wasi.workspace = true
 # `blocking` because host functions run on the plugin's own OS thread (not a
 # tokio worker), where a blocking client is the simplest correct shape.
-reqwest = { workspace = true, features = ["blocking"] }
+reqwest = { workspace = true, default-features = false, features = ["blocking", "json", "query", "rustls", "stream"] }
 
 [dev-dependencies]
 wat.workspace = true
-tempfile.workspace = true
+tempfile = { workspace = true, default-features = true }
 tracing-subscriber.workspace = true
 rstest.workspace = true

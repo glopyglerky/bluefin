@@ -49,7 +49,7 @@ use ferrofin_traits::system::ServerApplicationPaths as _;
 
 use crate::bootstrap::FfmpegPaths;
 use crate::config::Config;
-use crate::media_encoding::build_media_encoding;
+use crate::media_encoding::build_media_encoding_runtime;
 
 /// Starts the task that reads the network interfaces again after the
 /// operating system reports a network change ([`ferrofin_networking::network_change`]).
@@ -441,13 +441,15 @@ pub async fn build_app_state(
     // scope (`AddUserToQuery`'s playlists and box-set gate) reaches it through
     // this late slot, filled once the evaluator exists.
     let scope_visibility = ferrofin_core::VisibilitySlot::default();
-    let item_repository: Arc<dyn ferrofin_traits::persistence::ItemRepository> = Arc::new(
+    let item_repository_impl = Arc::new(
         FerrofinItemRepository::new(db.clone(), Arc::clone(&item_type_lookup))
             .with_root_ids(root_folder_ids)
             .with_virtual_paths(virtual_paths.clone())
             .with_active_recordings(Arc::clone(&active_recordings))
             .with_visibility(Arc::clone(&scope_visibility)),
     );
+    let item_repository: Arc<dyn ferrofin_traits::persistence::ItemRepository> =
+        Arc::clone(&item_repository_impl) as _;
     let item_count_service: Arc<dyn ferrofin_traits::persistence::ItemCountService> = Arc::new(
         FerrofinItemCountService::new(db.clone())
             .with_root_ids(root_folder_ids)
@@ -680,6 +682,8 @@ pub async fn build_app_state(
         Some(base) => ferrofin_providers::AudioDbClient::with_base_url(base),
         None => ferrofin_providers::AudioDbClient::new(),
     });
+    // Exact release covers, with release-group covers only when no edition is known.
+    let cover_art_archive_client = Arc::new(ferrofin_providers::CoverArtArchiveClient::new());
     // fanart.tv — logos/clear-art/disc/banners keyed off the Tmdb/Imdb/Tvdb/
     // MusicBrainz ids. Built-in key works keyless; FERROFIN_FANART_KEY adds a
     // personal client_key. Shared by the scan and the "Choose Image" methods.
@@ -1260,6 +1264,7 @@ pub async fn build_app_state(
         vec![Arc::new(lrclib)];
     let lyrics: Arc<dyn ferrofin_traits::stubs::LyricManager> = Arc::new(
         FerrofinLyricManager::new()
+            .with_virtual_paths(virtual_paths.clone())
             .with_self_writes(Arc::clone(&self_writes_guard))
             .with_items(Arc::clone(&item_repository))
             .with_providers(lyric_providers)
@@ -1331,6 +1336,7 @@ pub async fn build_app_state(
             // (movies/trailers/episodes; shared API key by default).
             .with_fanart(Arc::clone(&fanart_client))
             .with_audiodb(Arc::clone(&audiodb_client))
+            .with_cover_art_archive(Arc::clone(&cover_art_archive_client))
             .with_omdb(Arc::clone(&omdb_client))
             // A path-less (virtual) season's refresh runs both season
             // providers, TheMovieDb's and TheTVDB's, in the library's order
@@ -1427,6 +1433,8 @@ pub async fn build_app_state(
         Arc::clone(&item_persistence_service),
         Arc::clone(&item_repository),
         Arc::clone(&user_views),
+        Arc::clone(&item_visibility) as _,
+        item_repository_impl,
     );
     // Channel logos and guide artwork are remote image rows: the refresh warms
     // their cache and tags a channel's logo for programme DTOs.
@@ -1581,6 +1589,7 @@ pub async fn build_app_state(
     // AudioDb artist bio/genre + artist/album artwork (by MusicBrainz id),
     // fetched in the post-scan music pass. Built-in free key.
     .with_audiodb(Arc::clone(&audiodb_client))
+    .with_cover_art_archive(Arc::clone(&cover_art_archive_client))
     // Studio thumbs from the artwork repository, downloaded post-scan for the
     // by-name Studio rows so the TV Networks / Studios tabs carry artwork.
     .with_studio_images(Arc::clone(&studios_client))
@@ -2812,12 +2821,14 @@ pub async fn build_app_state(
     let auth_context: Arc<dyn ferrofin_traits::net::AuthorizationContext> =
         Arc::new(auth_context_concrete);
 
-    let quick_connect: Arc<dyn ferrofin_traits::security::QuickConnect> =
-        Arc::new(FerrofinQuickConnect::with_pending_per_ip(
+    let quick_connect: Arc<dyn ferrofin_traits::security::QuickConnect> = Arc::new(
+        FerrofinQuickConnect::with_pending_per_ip(
             Arc::clone(&config_trait),
             Arc::clone(&sessions),
             config.quick_connect_pending_per_ip.unwrap_or(0) as usize,
-        ));
+        )
+        .with_managed_pairing(db.clone()),
+    );
 
     // Clone the collaborators the media-encoding pair needs before they are
     // moved into `AppState::new` below.
@@ -2882,7 +2893,9 @@ pub async fn build_app_state(
         tasks,
     );
 
-    let state = state.with_request_culture(&server_config.ui_culture)?;
+    let state = state
+        .with_request_culture(&server_config.ui_culture)?
+        .with_karaoke(ferrofin_api::karaoke::Service::from_environment().await?);
 
     // ---- media-encoding pair (real transcode/HLS + attachments) -----------
     // Replace the disabled stubs `AppState::new` installed with the
@@ -2890,8 +2903,7 @@ pub async fn build_app_state(
     // Called before the state is cloned/shared (mirrors the C# Autofac
     // registration of ITranscodeManager/IDynamicHlsPlaylistGenerator +
     // IAttachmentExtractor).
-    let (hls, attachments, subtitle_encoder) = build_media_encoding(
-        me_media_sources,
+    let media_runtime = build_media_encoding_runtime(
         me_media_encoder,
         me_config,
         Arc::clone(&paths),
@@ -2911,7 +2923,9 @@ pub async fn build_app_state(
             },
         },
     );
+    let (hls, attachments, subtitle_encoder) = media_runtime.bind(me_media_sources, false);
     let state = state
+        .with_local_source_pins(media_runtime)
         .with_media_encoding(hls, attachments)
         .with_subtitle_encoder(subtitle_encoder)
         // The playback negotiation asks the probed ffmpeg's encoders
@@ -2954,7 +2968,10 @@ pub async fn build_app_state(
     // (`.mblink` shortcuts + `options.json`). Replace the disabled stub
     // `AppState::new` installed with the real filesystem-backed manager rooted
     // there (mirrors the C# `ILibraryManager` virtual-folder methods).
-    let state = state.with_virtual_folders(Arc::clone(&virtual_folders));
+    let state = state
+        .with_virtual_folders(Arc::clone(&virtual_folders))
+        .with_bluefin_passkeys(db.clone(), config.published_url.as_deref())
+        .with_bluefin_home(db.clone());
 
     // Image serving runs through the real `image`-crate processor so
     // `maxWidth`/`format`/… requests resize/convert instead of serving the original.
@@ -3000,6 +3017,35 @@ pub async fn build_app_state(
     )));
 
     // ---- SyncPlay ---------------------------------------------------------
+    let state = match bluefin_discovery::DiscoveryService::open_with_metadata_reader(
+        &config.config_dir.join("bluefin-discovery.json"),
+        Arc::new(crate::public_catalog::SpecialistCatalog::new(
+            Arc::clone(&musicbrainz_client),
+            Arc::clone(&tmdb_client),
+        )),
+    ) {
+        Ok(discovery) => state.with_discovery(discovery),
+        Err(error) => {
+            tracing::error!(%error, "Bluefin discovery disabled: private settings require repair");
+            state
+        }
+    };
+
+    // Uses the same server-owner environment credential convention as catalog
+    // metadata. This value is never exported through settings or capabilities.
+    let state = match std::env::var("BLUEFIN_YOUTUBE_API_KEY") {
+        Ok(key) if !key.is_empty() => match ferrofin_api::youtube::Service::new(key) {
+            Ok(service) => state.with_youtube(service),
+            Err(_) => {
+                tracing::warn!(
+                    "YouTube embedding unavailable: server credential configuration is invalid"
+                );
+                state
+            }
+        },
+        _ => state,
+    };
+
     // The SyncPlay manager shares the session message bus (created with the
     // session manager above) to deliver group commands to member sockets.
     let sync_play: Arc<dyn ferrofin_traits::stubs::SyncPlayManager> = Arc::new(
@@ -3028,7 +3074,7 @@ pub async fn build_app_state(
                 let member = ferrofin_traits::stubs::SyncPlaySession {
                     session_id,
                     user_id: session.user_id,
-                    user_name: session.user_name.unwrap_or_default(),
+                    user_name: session.user_name,
                 };
                 let sync_play = Arc::clone(&sync_play);
                 tokio::spawn(async move {

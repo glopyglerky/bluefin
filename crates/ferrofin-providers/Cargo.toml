@@ -38,25 +38,25 @@ ferrofin-db.workspace = true
 # The CIDR parsing and matching of the image downloads' private allow-list
 # (`destination::PrivateAllowList`).
 ferrofin-networking.workspace = true
-async-trait.workspace = true
+async-trait = { workspace = true, default-features = true }
 # `join_all`: a search and an image listing ask their providers together.
-futures-util.workspace = true
-reqwest.workspace = true
+futures-util = { workspace = true, default-features = true }
+reqwest = { workspace = true, default-features = false, features = ["json", "query", "rustls", "stream"] }
 secrecy.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json = { workspace = true, default-features = true }
+thiserror = { workspace = true, default-features = true }
 quick-xml.workspace = true
 regex.workspace = true
 unicode-normalization.workspace = true
 encoding_rs.workspace = true
 chardetng.workspace = true
-zip.workspace = true
-tar.workspace = true
+zip = { workspace = true, default-features = false, features = ["deflate"] }
+tar = { workspace = true, default-features = false }
 sevenz-rust2.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, default-features = true, features = ["serde", "v4"] }
 chrono.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, default-features = true, features = ["full"] }
 tracing.workspace = true
 # Provider request metrics (docs/conventions/METRICS.md rule 8): the OTel API
 # only; the pipeline lives in ferrofin-metrics.
@@ -65,10 +65,10 @@ opentelemetry.workspace = true
 [dev-dependencies]
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tracing-subscriber.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, default-features = true, features = ["full", "test-util"] }
 rstest.workspace = true
-tempfile.workspace = true
+tempfile = { workspace = true, default-features = true }
 # Writes the `.cb7` fixtures of the comic cover tests.
 sevenz-rust2 = { workspace = true, features = ["compress"] }
 chrono.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, default-features = true, features = ["serde", "v4"] }

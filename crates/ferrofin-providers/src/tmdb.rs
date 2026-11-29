@@ -1455,7 +1455,121 @@ impl Default for TmdbClient {
     }
 }
 
+/// Public TMDB entity addressed through the configured provider.
+#[derive(Clone, Copy)]
+pub enum CatalogVideoEntity {
+    /// A movie.
+    Movie,
+    /// A television series.
+    Series,
+    /// A person credited in a movie or series.
+    Person,
+}
+
+impl CatalogVideoEntity {
+    fn resource(self) -> &'static str {
+        match self {
+            Self::Movie => "movie",
+            Self::Series => "tv",
+            Self::Person => "person",
+        }
+    }
+}
+
 impl TmdbClient {
+    /// Searches public metadata and returns no document on a source failure.
+    pub async fn catalog_search(
+        &self,
+        entity: CatalogVideoEntity,
+        query: &str,
+        page: u32,
+    ) -> Option<serde_json::Value> {
+        self.catalog_search_result(entity, query, page).await.ok()
+    }
+
+    /// Searches public metadata using this configured provider and preserves typed failures.
+    pub async fn catalog_search_result(
+        &self,
+        entity: CatalogVideoEntity,
+        query: &str,
+        page: u32,
+    ) -> Result<serde_json::Value, crate::public_catalog::CatalogFetchError> {
+        if !(2..=160).contains(&query.trim().chars().count())
+            || query.chars().any(char::is_control)
+            || !(1..=100).contains(&page)
+        {
+            return Err(crate::public_catalog::CatalogFetchError::UnsupportedIdentity);
+        }
+        let resource = entity.resource();
+        self.catalog_get(
+            &format!("search/{resource}"),
+            &[
+                ("query", query.trim().to_owned()),
+                ("page", page.to_string()),
+                ("include_adult", "false".to_owned()),
+            ],
+        )
+        .await
+    }
+
+    /// Reads public metadata and returns no document on a source failure.
+    pub async fn catalog_details(
+        &self,
+        entity: CatalogVideoEntity,
+        id: u64,
+    ) -> Option<serde_json::Value> {
+        self.catalog_details_result(entity, id).await.ok()
+    }
+
+    /// Reads one public source identity using this configured provider and preserves typed failures.
+    pub async fn catalog_details_result(
+        &self,
+        entity: CatalogVideoEntity,
+        id: u64,
+    ) -> Result<serde_json::Value, crate::public_catalog::CatalogFetchError> {
+        if id == 0 {
+            return Err(crate::public_catalog::CatalogFetchError::UnsupportedIdentity);
+        }
+        let resource = entity.resource();
+        let includes = match entity {
+            CatalogVideoEntity::Person => "combined_credits,external_ids",
+            CatalogVideoEntity::Movie | CatalogVideoEntity::Series => "credits,external_ids",
+        };
+        self.catalog_get(
+            &format!("{resource}/{id}"),
+            &[("append_to_response", includes.to_owned())],
+        )
+        .await
+    }
+
+    async fn catalog_get(
+        &self,
+        path: &str,
+        params: &[(&str, String)],
+    ) -> Result<serde_json::Value, crate::public_catalog::CatalogFetchError> {
+        use crate::public_catalog::{self, CatalogFetchError};
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let cfg = self.settings().await;
+            let catalog_key = std::env::var("BLUEFIN_TMDB_API_KEY")
+                .ok()
+                .filter(|key| !key.trim().is_empty());
+            let key = cfg.api_key(
+                catalog_key
+                    .as_deref()
+                    .unwrap_or(self.api_key.expose_secret()),
+            );
+            let response = public_catalog::client()?
+                .get(format!("{}/{path}", self.base_url))
+                .query(&[("api_key", key)])
+                .query(params)
+                .send_limited(&self.limiter)
+                .await?;
+            public_catalog::json(response).await
+        })
+        .await
+        .map_err(|_| CatalogFetchError::Unavailable)?
+    }
+
     /// A client using Jellyfin's built-in API key (zero configuration).
     #[must_use]
     pub fn new() -> Self {
@@ -2846,6 +2960,38 @@ fn year_from(date: Option<&str>) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn public_catalog_uses_the_shared_origin_and_configured_plugin_key() {
+        let server = crate::mock_http::MockServer::always(r#"{"id":42,"results":[]}"#).await;
+        let client = TmdbClient::with_api_key("constructor-fixture-key".into())
+            .with_base_url(&server.base_url);
+        client.attach_plugin_manager(crate::plugin_config::tests_support::manager_with(
+            crate::builtin_plugins::TMDB.id,
+            br#"{"TmdbApiKey":"configured-catalog-fixture-key"}"#.to_vec(),
+        ));
+        assert!(
+            client
+                .catalog_search(CatalogVideoEntity::Movie, "A title", 1)
+                .await
+                .is_some()
+        );
+        assert!(
+            client
+                .catalog_details(CatalogVideoEntity::Series, 42)
+                .await
+                .is_some()
+        );
+        assert_eq!(
+            server.query_values("/search/movie", "api_key"),
+            ["configured-catalog-fixture-key"]
+        );
+        assert_eq!(
+            server.query_values("/tv/42", "api_key"),
+            ["configured-catalog-fixture-key"]
+        );
+        assert_eq!(server.query_values("/search/movie", "query"), ["A title"]);
+    }
 
     #[rstest::rstest]
     #[case(Some("pt"), Some("BR"), Some("pt-BR"), Some("pt-BR"))]

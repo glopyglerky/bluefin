@@ -818,7 +818,7 @@ release changes what a refresh does once it runs:
   Each is an ffmpeg process with its own memory and, with hardware acceleration, its own
   GPU memory (about 1 GiB for a 4K HEVC video on an NVIDIA GPU). `FERROFIN_TRICKPLAY_CONCURRENCY` caps it (a new setting, default `auto`; `1`
   matches Jellyfin; see [`CONFIG.md`](CONFIG.md)).
-- Sonarr's and Radarr's notifications now start a scan. They send camelCase keys
+- External library-change notifications now start a scan. They can send camelCase keys
   (`{"updates":[{"path":…}]}`), which 1.3.x answered with `204` and ignored; request bodies
   now bind in any letter case, as Jellyfin's do. The reported path is scanned once
   `LibraryMonitorDelay` has passed, so a library on a network share that the disk watcher
@@ -1320,7 +1320,7 @@ The settings that decide what a scan does, as the dashboard names them:
 - **Enable real time monitoring** (same page): changes on disk are processed as they happen,
   once the folder has been quiet for `LibraryMonitorDelay` seconds. That is a server
   setting (default 60) with no field in the web client; set it through
-  `POST /System/Configuration`. The `*arr` webhooks wait for the same delay.
+  `POST /System/Configuration`. External library-change webhooks wait for the same delay.
 - **Date added behavior for new content** (**Dashboard → Libraries → Display**): see
   [its entry](#130--date-added-behavior-for-new-content-is-honoured).
 - `FERROFIN_SCAN_PROBE_CONCURRENCY`: how many ffprobe processes a scan runs at once.
@@ -1358,7 +1358,7 @@ Ferrofin files the items it scans under the library itself. Earlier versions rea
 adopted library through Jellyfin's folders only. After Ferrofin's first scan, each library
 browsed empty (with empty counts, Latest and Next Up), and media deleted from disk was never
 removed. Ferrofin now reads every library through both, and a scan (including one started
-by the disk watcher or a `*arr` webhook) removes deleted media.
+by the disk watcher or an external webhook) removes deleted media.
 
 **The first library scan after this upgrade removes the entries for media deleted from
 disk since Ferrofin first scanned the library (or since adoption, if it was never
@@ -1405,7 +1405,7 @@ read) is set. Earlier versions ignored it and always used the file's creation ti
   filesystem keeps its birth time. As in Jellyfin, a file whose modification time
   changes is re-dated to its creation time at the next scan.
 - **Use date scanned into the library**: a new item is dated by the moment Ferrofin
-  first detects it, whether a library scan or the disk watcher / a `*arr` webhook
+  first detects it, whether a library scan or the disk watcher / an external webhook
   found it. Its series' date added moves with it at once.
 
 Existing items keep their stored date: switching the setting re-dates nothing, and a

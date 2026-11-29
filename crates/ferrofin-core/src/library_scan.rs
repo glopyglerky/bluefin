@@ -4353,6 +4353,8 @@ pub struct LibraryScanner {
     /// Optional AudioDb client — album/artist description, genre and artwork
     /// by MusicBrainz id, in the music pass ([`music`]).
     audiodb: Option<Arc<ferrofin_providers::AudioDbClient>>,
+    /// Exact-ID front covers, only after existing album artwork is exhausted.
+    cover_art_archive: Option<Arc<ferrofin_providers::CoverArtArchiveClient>>,
     /// Item repository for the music pass (reading the album and artist rows
     /// and their tracks) and the other closing passes. Absent → no music
     /// pass.
@@ -4465,6 +4467,18 @@ pub struct LibraryScanner {
     /// [`user_data_detach_epoch`]: ferrofin_traits::persistence::ItemPersistenceService::user_data_detach_epoch
     /// [`recover_user_data`]: Self::recover_user_data
     swept_at_epoch: std::sync::Mutex<Option<i64>>,
+    /// The credited people [`enrich_people`](Self::enrich_people) has asked
+    /// TMDB about and left without a biography, or found already refreshed:
+    /// not asked again. One id per such person, never pruned: bounded by the
+    /// library.
+    ///
+    /// A failed request counts as asked too (`person_details_for_language`
+    /// answers both with `None`): the people task's first refresh fills in
+    /// that person.
+    ///
+    /// shortcut: held in memory, so a restart asks each never-refreshed
+    /// person once more; persist a marker if that ever costs real quota.
+    biographies_asked: std::sync::Mutex<std::collections::HashSet<Uuid>>,
 }
 
 /// The source an album's shared cover was hashed from, with the stamp it had
@@ -4639,6 +4653,7 @@ impl LibraryScanner {
             fanart: None,
             musicbrainz: None,
             audiodb: None,
+            cover_art_archive: None,
             item_repository: None,
             years: None,
             by_name: None,
@@ -4674,6 +4689,7 @@ impl LibraryScanner {
             directory_cache_limits: DirectoryCacheLimits::default(),
             album_cover_sources: std::sync::Mutex::new(HashMap::new()),
             swept_at_epoch: std::sync::Mutex::new(None),
+            biographies_asked: std::sync::Mutex::default(),
         }
     }
 
@@ -5239,6 +5255,16 @@ impl LibraryScanner {
     #[must_use]
     pub fn with_audiodb(mut self, audiodb: Arc<ferrofin_providers::AudioDbClient>) -> Self {
         self.audiodb = Some(audiodb);
+        self
+    }
+
+    /// Attaches approved front-cover lookup by stored MusicBrainz IDs.
+    #[must_use]
+    pub fn with_cover_art_archive(
+        mut self,
+        client: Arc<ferrofin_providers::CoverArtArchiveClient>,
+    ) -> Self {
+        self.cover_art_archive = Some(client);
         self
     }
 
@@ -12624,46 +12650,35 @@ impl LibraryScanner {
         }
     }
 
-    /// What previous scans stored for the profile images of `written`, in one
-    /// query for the whole credit list: each person's image rows, by person id
-    /// (`None` when they could not be read), and what was probed, by path.
+    /// Which of the people in `written` with a profile image to give already
+    /// have a `Primary`, in one query for the whole credit list (`None` when
+    /// the rows could not be read).
     ///
     /// Built here rather than carried on the scan's `ArtworkCache`: person ids
     /// are only known once `update_people` has written them, which is after the
     /// per-scan prereads have run.
-    async fn stored_person_images(
+    async fn people_with_primary(
         &self,
         written: &[ferrofin_traits::persistence::WrittenPerson],
-    ) -> (Option<HashMap<Uuid, Vec<ItemImageInfo>>>, ProbedImages) {
-        let mut probed = ProbedImages::new();
+    ) -> Option<std::collections::HashSet<Uuid>> {
         let with_art: Vec<Uuid> = written
             .iter()
             .filter(|p| p.image_url.is_some())
             .map(|p| p.id)
             .collect();
         if with_art.is_empty() {
-            return (Some(HashMap::new()), probed);
+            return Some(std::collections::HashSet::new());
         }
         match self.persistence.image_metadata_for_items(&with_art).await {
-            Ok(rows) => {
-                let mut rows_of: HashMap<Uuid, Vec<ItemImageInfo>> = HashMap::new();
-                for row in rows {
-                    let image = ItemImageInfo {
-                        path: row.path,
-                        image_type: row.image_type,
-                        date_modified: row.date_modified,
-                        width: row.width,
-                        height: row.height,
-                        blur_hash: row.blur_hash,
-                    };
-                    remember_settled_image(&mut probed, &image);
-                    rows_of.entry(row.item_id).or_default().push(image);
-                }
-                (Some(rows_of), probed)
-            }
+            Ok(rows) => Some(
+                rows.into_iter()
+                    .filter(|row| row.image_type == ImageType::Primary)
+                    .map(|row| row.item_id)
+                    .collect(),
+            ),
             Err(err) => {
                 tracing::warn!(%err, "could not read stored person image metadata");
-                (None, probed)
+                None
             }
         }
     }
@@ -12757,30 +12772,45 @@ impl LibraryScanner {
         ferrofin_providers::tmdb::normalize_language(Some(&locale.0), Some(&locale.1))
     }
 
-    /// Enriches credited people: downloads each one's TMDB profile image as their
-    /// `Primary` artwork, and fetches a biography (bio/birthday/deathday/birthplace)
-    /// for each *newly-created* person. Best-effort and cached — images skip
-    /// existing files and are written only when the person's stored rows differ,
-    /// and bios only run for new people, so re-scans stay cheap.
+    /// Enriches credited people: gives each one with no `Primary` yet the
+    /// credit's TMDB profile image, and fetches a biography
+    /// (bio/birthday/deathday/birthplace) for each person never refreshed.
     ///
-    /// ponytail: runs serially — a large cast makes the first scan slower, but the
-    /// per-file / new-only guards make re-scans cheap. Batch if first-scan latency
-    /// on huge libraries becomes a problem.
+    /// The image is upstream's `SavePeopleMetadataAsync` (`if (... &&
+    /// !personEntity.HasImage(ImageType.Primary)) SetImage(.., 0)`): a person
+    /// with a Primary, wherever it lives, is left alone, and the one added
+    /// touches no other image. The biography is a Ferrofin head start on the
+    /// person's first refresh (upstream fetches it only there, from
+    /// `PeopleValidator`), so it asks only for a person never refreshed, and
+    /// each person once per process ([`Self::biographies_asked`]).
+    ///
+    /// ponytail: runs serially — a large cast makes the first scan slower, but
+    /// a person already seen costs neither the network nor the writer. Batch if
+    /// first-scan latency on huge libraries becomes a problem.
     #[allow(clippy::too_many_lines)]
     async fn enrich_people(
         &self,
         repo: &dyn ferrofin_traits::persistence::PeopleRepository,
-        written: Vec<ferrofin_traits::persistence::WrittenPerson>,
+        mut written: Vec<ferrofin_traits::persistence::WrittenPerson>,
     ) {
         let (Some(tmdb), Some(meta_root)) = (&self.tmdb, &self.metadata_dir) else {
             return;
         };
-        // The same `ImageNeedsRefresh` gate the item walk applies, batched over
-        // this item's whole credit list: without it every rescan re-decodes and
-        // re-BlurHash-encodes every cast member's profile photo, which on a
-        // library with thousands of credited people is more image work than the
-        // items themselves. One read per credited cast, not one per person.
-        let (mut stored_rows, stored) = self.stored_person_images(&written).await;
+        let asked = || {
+            self.biographies_asked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        {
+            let asked = asked();
+            for person in &mut written {
+                person.needs_details &= !asked.contains(&person.id);
+            }
+        }
+        // Which of this item's cast already has a Primary, in one read per
+        // credited cast, not one per person: without it every rescan would
+        // fetch, decode and BlurHash-encode every cast member's profile photo.
+        let mut with_primary = self.people_with_primary(&written).await;
         let person_locks = self.person_locks(&written).await;
         let server_locale = self.server_metadata_locale();
         // Read only for a biography fetch, which most credits never make (a
@@ -12798,9 +12828,16 @@ impl LibraryScanner {
             Some(Arc::from([]))
         };
         let mut locale_cache = ArtworkCache::default();
+        // A person credited more than once here (a director who also wrote it)
+        // is one person: looked up once.
+        let mut looked_up = std::collections::HashSet::new();
         for person in written {
             let id = person.id.to_string();
-            if let Some(url) = person.image_url {
+            // Rows that could not be read cannot rule a Primary out.
+            let has_primary = with_primary
+                .as_ref()
+                .is_none_or(|people| people.contains(&person.id));
+            if let Some(url) = person.image_url.filter(|_| !has_primary) {
                 let dir = art_dir_for(
                     &meta_root.resolve(),
                     person.id,
@@ -12826,22 +12863,18 @@ impl LibraryScanner {
                 // it writes the result back onto its in-memory BaseItem; Ferrofin
                 // reloads image rows from the DB each time, so the DB is where the
                 // answer has to live.)
-                adopt_stored_image_metadata(&mut infos, &stored);
                 self.fill_image_metadata(&mut infos).await;
-                // Upstream saves a person only when something changed
-                // (`SavePeopleMetadataAsync`'s `saveEntity`). Rows that already
-                // match take no writer transaction, which a recurring cast
-                // would otherwise take once per credit of every saved item.
-                let person_rows = stored_rows
-                    .as_ref()
-                    .map(|rows| rows.get(&person.id).map_or(&[][..], Vec::as_slice));
-                if !infos.is_empty() && images_changed(&infos, person_rows) {
-                    match self.persistence.save_item_images(person.id, &infos).await {
-                        // A person credited more than once here (a director who
-                        // also wrote it) is one person: written once.
-                        Ok(()) => {
-                            if let Some(rows) = &mut stored_rows {
-                                rows.insert(person.id, infos);
+                if let Some(primary) = infos.first() {
+                    // Added only while the person still has no Primary, by the
+                    // write itself: one stored during the download is kept.
+                    match self
+                        .persistence
+                        .add_item_image_if_absent(person.id, primary)
+                        .await
+                    {
+                        Ok(_) => {
+                            if let Some(people) = &mut with_primary {
+                                people.insert(person.id);
                             }
                         }
                         Err(err) => {
@@ -12857,9 +12890,17 @@ impl LibraryScanner {
                 && let Some(person_locks) = &person_locks
                 && let Some(tmdb_id) = person.provider_id
                 && let Some(folders) = &folders
+                && looked_up.insert(person.id)
             {
                 let lock = person_locks.get(&person.id);
                 if lock.is_some_and(|lock| lock.row.is_locked) {
+                    continue;
+                }
+                // `PeopleValidator`'s gate (`isNew || neverRefreshed`): a person
+                // refreshed once has had its own lookup, and the people task
+                // asks again (after 30 days) while it still lacks an overview.
+                if lock.is_some_and(|lock| lock.row.date_last_refreshed.is_some()) {
+                    asked().insert(person.id);
                     continue;
                 }
                 let language = self
@@ -12870,10 +12911,12 @@ impl LibraryScanner {
                         &mut locale_cache,
                     )
                     .await;
-                let Some(details) = tmdb
+                let details = tmdb
                     .person_details_for_language(tmdb_id, language.as_deref())
-                    .await
-                else {
+                    .await;
+                // `None` is also TMDB having nothing on the person: asked once.
+                let Some(details) = details else {
+                    asked().insert(person.id);
                     continue;
                 };
                 let keeps = |field: MetadataField| lock.is_some_and(|l| l.fields.contains(&field));
@@ -12891,6 +12934,10 @@ impl LibraryScanner {
                         details.place_of_birth
                     },
                 };
+                // Left without an overview, the person would be asked again.
+                if metadata.overview.as_deref().is_none_or(str::is_empty) {
+                    asked().insert(person.id);
+                }
                 if let Err(err) = repo.set_person_metadata(person.id, metadata).await {
                     tracing::warn!(%err, person = %id, "failed to persist person biography");
                 }
@@ -24426,6 +24473,8 @@ mod directory_cache_tests;
 #[cfg(test)]
 mod episode_images_tests;
 #[cfg(test)]
+mod person_biography_tests;
+#[cfg(test)]
 mod person_image_tests;
 #[cfg(test)]
 mod plan_paths_tests;
@@ -29073,12 +29122,12 @@ mod tests {
         );
     }
 
-    // Every scan re-runs the credits fetch, so before the `ImageNeedsRefresh`
-    // gate reached the cast, every scan also re-decoded and re-BlurHash-encoded
-    // every credited person's profile photo. A 2-movie live library already
-    // pulls 24 person images; a real one pulls thousands.
+    // Every saved item re-enriches its cast, so a person given a profile photo
+    // must not have it decoded and BlurHash-encoded again on the next credit.
+    // A 2-movie live library already pulls 24 person images; a real one pulls
+    // thousands.
     #[tokio::test(flavor = "multi_thread")]
-    async fn enrich_people_reuses_stored_person_image_metadata_on_a_rescan() {
+    async fn enrich_people_decodes_a_profile_photo_once() {
         use crate::item_persistence_service::FerrofinItemPersistenceService;
         use crate::item_repository::FerrofinItemRepository;
         use crate::item_type_lookup::{ItemTypeLookup, stored_type_name};
@@ -29172,7 +29221,7 @@ mod tests {
                 second[0].blur_hash.clone()
             ),
             (first[0].width, first[0].height, first[0].blur_hash.clone()),
-            "the reused row is identical to the probed one"
+            "the stored row is the probed one, left as it was"
         );
     }
 
@@ -30176,6 +30225,260 @@ mod tests {
                 .find(|(k, _)| k == name)
                 .map(|(_, v)| v)
         }
+    }
+
+    /// The album-only fallback is gated by the library, never searches names,
+    /// and makes no request when the album already owns a Primary image.
+    #[rstest::rstest]
+    #[case::missing(true, false, 1)]
+    #[case::existing(true, true, 0)]
+    #[case::disabled(false, false, 0)]
+    #[tokio::test]
+    async fn cover_art_archive_only_fetches_an_enabled_missing_album(
+        #[case] enabled: bool,
+        #[case] existing: bool,
+        #[case] expected_requests: usize,
+    ) {
+        use ferrofin_model::entities::ImageType;
+        use ferrofin_traits::options::ItemImageInfo;
+        use ferrofin_traits::persistence::ItemPersistenceService as _;
+
+        let fixture = MusicFixture::new(true, false, None).await;
+        fixture
+            .persistence
+            .save_provider_id(fixture.album_id, "MusicBrainzAlbum", MB_RELEASE)
+            .await
+            .unwrap();
+        let (base, hits) = spawn_music_stub();
+        let original = fixture._tmp.path().join("original-cover.png");
+        if existing {
+            std::fs::write(&original, b"\x89PNG\r\n\x1a\nowned-cover").unwrap();
+            fixture
+                .persistence
+                .save_item_images(
+                    fixture.album_id,
+                    &[ItemImageInfo {
+                        path: original.to_string_lossy().into_owned(),
+                        image_type: ImageType::Primary,
+                        date_modified: chrono::Utc::now(),
+                        width: 100,
+                        height: 100,
+                        blur_hash: None,
+                    }],
+                )
+                .await
+                .unwrap();
+        }
+        let scanner = fixture
+            .scanner(&base)
+            .with_metadata(
+                Arc::new(ferrofin_providers::TmdbClient::new().with_base_url(&base)),
+                fixture._tmp.path().join("metadata"),
+            )
+            .with_cover_art_archive(Arc::new(
+                ferrofin_providers::CoverArtArchiveClient::for_test(&base),
+            ));
+        let options = LibraryOptions {
+            type_options: ["MusicArtist", "MusicAlbum"]
+                .into_iter()
+                .map(|kind| ferrofin_model::configuration::TypeOptions {
+                    type_: Some(kind.to_owned()),
+                    image_fetchers: if enabled {
+                        vec![ferrofin_providers::cover_art_archive::PROVIDER_NAME.to_owned()]
+                    } else {
+                        Vec::new()
+                    },
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        fixture
+            .pass(
+                &scanner,
+                super::FetcherPolicy {
+                    options: Some(&options),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert_eq!(hits.audiodb(), expected_requests);
+        assert_eq!(hits.musicbrainz(), 0);
+        assert_eq!(hits.searches(), 0);
+        assert_eq!(
+            fixture
+                .id_of(fixture.album_id, "MusicBrainzAlbum")
+                .await
+                .as_deref(),
+            Some(MB_RELEASE)
+        );
+        let images = fixture
+            .items
+            .get_image_infos(fixture.album_id)
+            .await
+            .unwrap();
+        assert_eq!(images.len(), usize::from(existing));
+        if existing {
+            assert_eq!(images[0].path, original.to_string_lossy());
+            assert_eq!(
+                std::fs::read(original).unwrap(),
+                b"\x89PNG\r\n\x1a\nowned-cover"
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn cover_art_archive_image_only_refresh_stores_cover_without_changing_metadata() {
+        use ferrofin_model::entities::ImageType;
+        use ferrofin_traits::persistence::ItemPersistenceService as _;
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let fixture = MusicFixture::new(true, false, None).await;
+        let original = BaseItemEntity {
+            name: Some("Owner's album title".to_owned()),
+            overview: Some("Owner's album notes".to_owned()),
+            genres: Some("Owner genre".to_owned()),
+            studios: Some("Owner label".to_owned()),
+            production_year: Some(2003),
+            ..fixture.row(fixture.album_id).await
+        };
+        fixture
+            .persistence
+            .save_items(std::slice::from_ref(&original))
+            .await
+            .unwrap();
+        fixture
+            .persistence
+            .save_provider_id(fixture.album_id, "MusicBrainzAlbum", MB_RELEASE)
+            .await
+            .unwrap();
+        fixture
+            .persistence
+            .save_provider_id(fixture.album_id, "MusicBrainzReleaseGroup", MB_GROUP)
+            .await
+            .unwrap();
+
+        let png = fixture._tmp.path().join("fixture-cover.png");
+        image::RgbImage::from_pixel(64, 64, image::Rgb([34, 52, 73]))
+            .save(&png)
+            .unwrap();
+        let bytes = std::fs::read(png).unwrap();
+        let body = serde_json::json!({
+            "release": format!("https://musicbrainz.org/release/{MB_RELEASE}"),
+            "images": [{"id":1,"front":true,"approved":true}]
+        })
+        .to_string()
+        .into_bytes();
+        ferrofin_providers::destination::test_support::allow_loopback_images();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let requested = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = Arc::clone(&requested);
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut buffer = [0_u8; 4096];
+                let count = stream.read(&mut buffer).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buffer[..count]);
+                let path = request
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or_default()
+                    .to_owned();
+                seen.lock().unwrap().push(path.clone());
+                let (status, content_type, content) = if path == format!("/release/{MB_RELEASE}") {
+                    ("200 OK", "application/json", body.as_slice())
+                } else if path == format!("/release/{MB_RELEASE}/1-1200.jpg") {
+                    ("200 OK", "image/png", bytes.as_slice())
+                } else {
+                    ("404 Not Found", "application/json", &b"{}"[..])
+                };
+                let header = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    content.len(),
+                );
+                let _ = stream.write_all(header.as_bytes()).await;
+                let _ = stream.write_all(content).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        let scanner = fixture
+            .scanner(&base)
+            .with_metadata(
+                Arc::new(ferrofin_providers::TmdbClient::new().with_base_url(&base)),
+                fixture._tmp.path().join("metadata"),
+            )
+            .with_cover_art_archive(Arc::new(
+                ferrofin_providers::CoverArtArchiveClient::for_test(&base),
+            ))
+            .with_image_processor(Arc::new(ferrofin_drawing::ImageProcessor::new(
+                Arc::new(ferrofin_drawing::ImageCrateEncoder::new()),
+                fixture._tmp.path().join("image-cache"),
+            )));
+        let options = LibraryOptions {
+            type_options: vec![ferrofin_model::configuration::TypeOptions {
+                type_: Some("MusicAlbum".to_owned()),
+                image_fetchers: vec![
+                    ferrofin_providers::cover_art_archive::PROVIDER_NAME.to_owned(),
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        scanner
+            .music_image_refresh_for_test(
+                fixture.album_id,
+                super::FetcherPolicy {
+                    options: Some(&options),
+                    ..Default::default()
+                },
+            )
+            .await;
+        server.abort();
+
+        let images = fixture
+            .items
+            .get_image_infos(fixture.album_id)
+            .await
+            .unwrap();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].image_type, ImageType::Primary);
+        assert_eq!((images[0].width, images[0].height), (64, 64));
+        let saved = image::open(&images[0].path).unwrap().into_rgb8();
+        assert_eq!(saved.dimensions(), (64, 64));
+        assert_eq!(saved.get_pixel(0, 0).0, [34, 52, 73]);
+        assert_eq!(
+            *requested.lock().unwrap(),
+            vec![
+                format!("/release/{MB_RELEASE}"),
+                format!("/release/{MB_RELEASE}/1-1200.jpg"),
+            ]
+        );
+        let row = fixture.row(fixture.album_id).await;
+        assert_eq!(row.name, original.name);
+        assert_eq!(row.overview, original.overview);
+        assert_eq!(row.genres, original.genres);
+        assert_eq!(row.studios, original.studios);
+        assert_eq!(row.production_year, original.production_year);
+        assert_eq!(row.premiere_date, original.premiere_date);
+        assert_eq!(row.date_last_refreshed, original.date_last_refreshed);
+        assert_eq!(
+            fixture
+                .id_of(fixture.album_id, "MusicBrainzAlbum")
+                .await
+                .as_deref(),
+            Some(MB_RELEASE)
+        );
+        assert_eq!(
+            fixture
+                .id_of(fixture.album_id, "MusicBrainzReleaseGroup")
+                .await
+                .as_deref(),
+            Some(MB_GROUP)
+        );
     }
 
     /// The music post-pass under Phase 3L's lock rules, over one album with

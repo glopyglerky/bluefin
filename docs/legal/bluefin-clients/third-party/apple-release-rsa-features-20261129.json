@@ -1,0 +1,839 @@
+{
+  "all_15_lockfiles_unchanged": true,
+  "archive_feature_evidence": {
+    "crate_sha256": "23e77fd77e0dea28b3011fd62d15445b7de7959333b0276d930e03be0f755699",
+    "feature_declarations": {
+      "default": [
+        "std",
+        "encoding",
+        "getrandom"
+      ],
+      "encoding": [
+        "dep:pkcs1",
+        "dep:pkcs8",
+        "dep:spki"
+      ],
+      "getrandom": [
+        "crypto-bigint/getrandom",
+        "crypto-common/getrandom"
+      ],
+      "hazmat": [],
+      "pkcs1v15": [],
+      "pkcs5": [
+        "pkcs8/encryption"
+      ],
+      "serde": [
+        "encoding",
+        "dep:serde",
+        "dep:serdect",
+        "crypto-bigint/serde"
+      ],
+      "std": [
+        "pkcs1?/std",
+        "pkcs8?/std"
+      ]
+    },
+    "members": {
+      "Cargo.toml": {
+        "bytes": 5718,
+        "sha256": "59adf85fd7956ded8821d6e36e0025a6426c007e913e56ad518edf44f0296ef5"
+      },
+      "LICENSE-APACHE": {
+        "bytes": 10846,
+        "sha256": "769f80b5bcb42ed0af4e4d2fd74e1ac9bf843cb80c5a29219d1ef3544428a6bb"
+      },
+      "LICENSE-MIT": {
+        "bytes": 1022,
+        "sha256": "30fefc3a7d6a0041541858293bcbea2dde4caa4c0a5802f996a7f7e8c0085652"
+      },
+      "src/lib.rs": {
+        "bytes": 9951,
+        "sha256": "bc60d10357e3c23b77077c77f1cc821c775933d536f8d942b1fbaa46d5ccfe7b"
+      }
+    },
+    "package": "rsa",
+    "version": "0.10.0"
+  },
+  "build_only_inventory_unchanged_sha256": "998a62ac44c1d64c1ba4a8b57fccf61aa8a1e3daffe70c603c42466cf735ef8a",
+  "date": "2026-11-29",
+  "graph_inputs": [
+    {
+      "base_sha256": "6fcb6300900bbda56118993af7d5f69823b476c256fd8a873afb48193654da01",
+      "bytes": 222582,
+      "path": "Cargo.lock",
+      "sha256": "6fcb6300900bbda56118993af7d5f69823b476c256fd8a873afb48193654da01"
+    },
+    {
+      "base_sha256": "a78ecf83f7f989684f30c09144f77d22457690c6a549e4a52cf14b775e255ac0",
+      "bytes": 20038,
+      "path": "Cargo.toml",
+      "sha256": "a78ecf83f7f989684f30c09144f77d22457690c6a549e4a52cf14b775e255ac0"
+    },
+    {
+      "base_sha256": "b27efab5f31b69d7289c509017b8944126debd4fb3ad5bdf96083b989a7a6d6a",
+      "bytes": 120903,
+      "path": "apps/bluefin-android/rust/Cargo.lock",
+      "sha256": "b27efab5f31b69d7289c509017b8944126debd4fb3ad5bdf96083b989a7a6d6a"
+    },
+    {
+      "base_sha256": "5b64ed5954306a0f6121eecc46583344dd62dcf16fb5155f84a839f622c3874b",
+      "bytes": 720,
+      "path": "apps/bluefin-android/rust/Cargo.toml",
+      "sha256": "5b64ed5954306a0f6121eecc46583344dd62dcf16fb5155f84a839f622c3874b"
+    },
+    {
+      "base_sha256": "255e7f33d87211215d0262dfbe8c1afd1586373b5cdf16d5919ce1e5754991dc",
+      "bytes": 116916,
+      "path": "apps/bluefin-apple/iroh-modern/Cargo.lock",
+      "sha256": "255e7f33d87211215d0262dfbe8c1afd1586373b5cdf16d5919ce1e5754991dc"
+    },
+    {
+      "base_sha256": "a3a3a3e82224954aa92b221eb6a3457088f91a1c0b55fbe77a03e169fef53721",
+      "bytes": 1412,
+      "path": "apps/bluefin-apple/iroh-modern/Cargo.toml",
+      "sha256": "a3a3a3e82224954aa92b221eb6a3457088f91a1c0b55fbe77a03e169fef53721"
+    },
+    {
+      "base_sha256": "80d78eb7f7f3f62926e9a934a68c9bc4f08115d60cb3590f86cd7eb5494186a6",
+      "bytes": 601,
+      "path": "apps/bluefin-apple/iroh-modern/qa/compaction-retention/Cargo.lock",
+      "sha256": "80d78eb7f7f3f62926e9a934a68c9bc4f08115d60cb3590f86cd7eb5494186a6"
+    },
+    {
+      "base_sha256": "acc1cb72ff4318acf22d64f76eb121abffb561ac659e6f2e2a8f18f32282f60d",
+      "bytes": 552,
+      "path": "apps/bluefin-apple/iroh-modern/qa/compaction-retention/Cargo.toml",
+      "sha256": "acc1cb72ff4318acf22d64f76eb121abffb561ac659e6f2e2a8f18f32282f60d"
+    },
+    {
+      "base_sha256": "22b5c895195ebac6d45a1cc1fca23961155668e2d9096a8dad7a469000ab41f5",
+      "bytes": 4409,
+      "path": "apps/bluefin-apple/iroh-modern/vendor/netdev-0.46.3/Cargo.toml",
+      "sha256": "22b5c895195ebac6d45a1cc1fca23961155668e2d9096a8dad7a469000ab41f5"
+    },
+    {
+      "base_sha256": "40c74abda613af27391d542d8b9deaf242c058a34fdc44c0a35f0b6c02d9b44d",
+      "bytes": 59357,
+      "path": "apps/bluefin-apple/iroh-modern/vendor/netwatch-0.19.3/Cargo.lock",
+      "sha256": "40c74abda613af27391d542d8b9deaf242c058a34fdc44c0a35f0b6c02d9b44d"
+    },
+    {
+      "base_sha256": "40a16f57622261b29532144ca1237ada9b3847f4820e28588e6829443a93044f",
+      "bytes": 6114,
+      "path": "apps/bluefin-apple/iroh-modern/vendor/netwatch-0.19.3/Cargo.toml",
+      "sha256": "40a16f57622261b29532144ca1237ada9b3847f4820e28588e6829443a93044f"
+    },
+    {
+      "base_sha256": "169dd0dcebed428d9e1ef9e4cda533c13db4b2aa1ad68fc0d5934f89fb3af609",
+      "bytes": 55362,
+      "path": "apps/bluefin-apple/iroh-modern/vendor/noq-proto-1.4.0/Cargo.lock",
+      "sha256": "169dd0dcebed428d9e1ef9e4cda533c13db4b2aa1ad68fc0d5934f89fb3af609"
+    },
+    {
+      "base_sha256": "db336f696489dda6431e314aeffa81aa2ac5f9ec52b1271ad10ec48253f0a5ac",
+      "bytes": 5301,
+      "path": "apps/bluefin-apple/iroh-modern/vendor/noq-proto-1.4.0/Cargo.toml",
+      "sha256": "db336f696489dda6431e314aeffa81aa2ac5f9ec52b1271ad10ec48253f0a5ac"
+    },
+    {
+      "base_sha256": "90dbb224668f55063987853a68467b0c3563e023b32c8cce77f14dbc6c2e7045",
+      "bytes": 4876,
+      "path": "apps/bluefin-apple/qa/native-connected/Cargo.lock",
+      "sha256": "90dbb224668f55063987853a68467b0c3563e023b32c8cce77f14dbc6c2e7045"
+    },
+    {
+      "base_sha256": "6218b01ef5c44cf738172ca3dc2f850f5bc1c894f3ad27bc8985da290d651ec6",
+      "bytes": 166,
+      "path": "apps/bluefin-apple/qa/native-connected/Cargo.toml",
+      "sha256": "6218b01ef5c44cf738172ca3dc2f850f5bc1c894f3ad27bc8985da290d651ec6"
+    },
+    {
+      "base_sha256": "5583cb043d4c87ec9fed44f225482e504aeb4e4896a86a9a1e99fe9da73cd009",
+      "bytes": 121570,
+      "path": "apps/bluefin-apple/rust/Cargo.lock",
+      "sha256": "5583cb043d4c87ec9fed44f225482e504aeb4e4896a86a9a1e99fe9da73cd009"
+    },
+    {
+      "base_sha256": "226ba596e4773720df821e1420ae2af915b05d88a3d583ca82a69586e830817d",
+      "bytes": 2059,
+      "path": "apps/bluefin-apple/rust/Cargo.toml",
+      "sha256": "226ba596e4773720df821e1420ae2af915b05d88a3d583ca82a69586e830817d"
+    },
+    {
+      "base_sha256": "0fbf08389dfa2507caa930ddf21837e1df1acd01cfd303396b823c850533e3d1",
+      "bytes": 163958,
+      "path": "apps/bluefin-universal/Cargo.lock",
+      "sha256": "0fbf08389dfa2507caa930ddf21837e1df1acd01cfd303396b823c850533e3d1"
+    },
+    {
+      "base_sha256": "f2d6ad4ed65906b171a579571bd3194116a97ef28487a9896ec16a8b0f519472",
+      "bytes": 2879,
+      "path": "apps/bluefin-universal/Cargo.toml",
+      "sha256": "f2d6ad4ed65906b171a579571bd3194116a97ef28487a9896ec16a8b0f519472"
+    },
+    {
+      "base_sha256": "6bdf7fb89645f69d26147798930581606a0c0a900e28b7e529fbc55117af9bed",
+      "bytes": 8508,
+      "path": "apps/ferrofin-server/Cargo.toml",
+      "sha256": "6bdf7fb89645f69d26147798930581606a0c0a900e28b7e529fbc55117af9bed"
+    },
+    {
+      "base_sha256": "29e7cfb90df919c65e8bd8e1d2481200961f0de9241a64d5ab63a47f43d749a3",
+      "bytes": 922,
+      "path": "crates/bluefin-catalog/Cargo.toml",
+      "sha256": "29e7cfb90df919c65e8bd8e1d2481200961f0de9241a64d5ab63a47f43d749a3"
+    },
+    {
+      "base_sha256": "638b9542f238f25b44e6b1a72ff274a68db6a16dbd2b00960551474422b830bc",
+      "bytes": 461,
+      "path": "crates/bluefin-contract/Cargo.toml",
+      "sha256": "638b9542f238f25b44e6b1a72ff274a68db6a16dbd2b00960551474422b830bc"
+    },
+    {
+      "base_sha256": "8c49a83b5e9bf4990e1a0a364a126def847e653d2233e60a7ddb0dd528103e3f",
+      "bytes": 1011,
+      "path": "crates/bluefin-discovery/Cargo.toml",
+      "sha256": "8c49a83b5e9bf4990e1a0a364a126def847e653d2233e60a7ddb0dd528103e3f"
+    },
+    {
+      "base_sha256": "7ad4c4f65b041ee741f0e698b0cef9fe1b1dce4d630279a850882d4af216c59b",
+      "bytes": 917,
+      "path": "crates/bluefin-iroh-server/Cargo.toml",
+      "sha256": "7ad4c4f65b041ee741f0e698b0cef9fe1b1dce4d630279a850882d4af216c59b"
+    },
+    {
+      "base_sha256": "d31d41d1016c3e1b5221f20d7e3c35fb18f5bda8e63fb0078678d8636a0b9d53",
+      "bytes": 72317,
+      "path": "crates/bluefin-karaoke-engine/Cargo.lock",
+      "sha256": "d31d41d1016c3e1b5221f20d7e3c35fb18f5bda8e63fb0078678d8636a0b9d53"
+    },
+    {
+      "base_sha256": "ee004a2e392f25ea66b5a309ac2d1b2821f707d9735cf71a4dd091a8f9e692c3",
+      "bytes": 1555,
+      "path": "crates/bluefin-karaoke-engine/Cargo.toml",
+      "sha256": "ee004a2e392f25ea66b5a309ac2d1b2821f707d9735cf71a4dd091a8f9e692c3"
+    },
+    {
+      "base_sha256": "4a067c90e15a83c3d9d374f90cbd2b4a3227496e6722aa691aa30954eee2771e",
+      "bytes": 525,
+      "path": "crates/bluefin-karaoke/Cargo.toml",
+      "sha256": "4a067c90e15a83c3d9d374f90cbd2b4a3227496e6722aa691aa30954eee2771e"
+    },
+    {
+      "base_sha256": "9c1fb481a365a209bda651ff8c4274f33cbbb2a8599acb0a952dfae5c2abc027",
+      "bytes": 582,
+      "path": "crates/bluefin-sync-play/Cargo.toml",
+      "sha256": "9c1fb481a365a209bda651ff8c4274f33cbbb2a8599acb0a952dfae5c2abc027"
+    },
+    {
+      "base_sha256": "e6b553ff692bd2c1fdbcef6af6fd57fe5febb5028b147625fd1140cd50930f78",
+      "bytes": 1245,
+      "path": "crates/bluefin-tv-playback/Cargo.toml",
+      "sha256": "e6b553ff692bd2c1fdbcef6af6fd57fe5febb5028b147625fd1140cd50930f78"
+    },
+    {
+      "base_sha256": "9b2d27377b32bc4078919353b1d888525011bc965b7eb4594d6310389d7031e5",
+      "bytes": 6180,
+      "path": "crates/ferrofin-api/Cargo.toml",
+      "sha256": "9b2d27377b32bc4078919353b1d888525011bc965b7eb4594d6310389d7031e5"
+    },
+    {
+      "base_sha256": "296d3a15aec28edde9119bc226ca7747b5faada696ae0ba0c9456c901d7599e5",
+      "bytes": 388,
+      "path": "crates/ferrofin-chromaprint/Cargo.toml",
+      "sha256": "296d3a15aec28edde9119bc226ca7747b5faada696ae0ba0c9456c901d7599e5"
+    },
+    {
+      "base_sha256": "4e97a8086fe1d84c612ea712fb8e8fc3a2a7694f48223eeccb31978cdda5de59",
+      "bytes": 604,
+      "path": "crates/ferrofin-common/Cargo.toml",
+      "sha256": "4e97a8086fe1d84c612ea712fb8e8fc3a2a7694f48223eeccb31978cdda5de59"
+    },
+    {
+      "base_sha256": "b6625cc6e2d5ceee2eb84003e64057b494448a0939c36a0ad3a2dcb1ae2267b3",
+      "bytes": 2929,
+      "path": "crates/ferrofin-core/Cargo.toml",
+      "sha256": "b6625cc6e2d5ceee2eb84003e64057b494448a0939c36a0ad3a2dcb1ae2267b3"
+    },
+    {
+      "base_sha256": "7b697e61afd00b854f907015d6e96b1759aab6503aada559b604c6593192291b",
+      "bytes": 905,
+      "path": "crates/ferrofin-db/Cargo.toml",
+      "sha256": "7b697e61afd00b854f907015d6e96b1759aab6503aada559b604c6593192291b"
+    },
+    {
+      "base_sha256": "0d83fb5e1ba4a0b7d0cd0e0ab47fff5512c4ed83960b5f17d95129f34899d151",
+      "bytes": 1348,
+      "path": "crates/ferrofin-drawing/Cargo.toml",
+      "sha256": "0d83fb5e1ba4a0b7d0cd0e0ab47fff5512c4ed83960b5f17d95129f34899d151"
+    },
+    {
+      "base_sha256": "89225fe58ba623ad80c7f4c9e0693f4ed964c7e921832578570c7eb7b08e7548",
+      "bytes": 2360,
+      "path": "crates/ferrofin-extensions/Cargo.toml",
+      "sha256": "89225fe58ba623ad80c7f4c9e0693f4ed964c7e921832578570c7eb7b08e7548"
+    },
+    {
+      "base_sha256": "3a7116d3252ef4c0d5e4749a49502c0638f88bf6a505f8c7c445c79737810dd7",
+      "bytes": 801,
+      "path": "crates/ferrofin-health/Cargo.toml",
+      "sha256": "3a7116d3252ef4c0d5e4749a49502c0638f88bf6a505f8c7c445c79737810dd7"
+    },
+    {
+      "base_sha256": "e69399d04d9abf646f38a92f3b397aee31e36622c33fc5ca39b20c159aa1cecf",
+      "bytes": 835,
+      "path": "crates/ferrofin-hls/Cargo.toml",
+      "sha256": "e69399d04d9abf646f38a92f3b397aee31e36622c33fc5ca39b20c159aa1cecf"
+    },
+    {
+      "base_sha256": "0af684653dd3c64f89842d26eb9c99c7e03355f29338b6e9be2ce63905718175",
+      "bytes": 542,
+      "path": "crates/ferrofin-keyframes/Cargo.toml",
+      "sha256": "0af684653dd3c64f89842d26eb9c99c7e03355f29338b6e9be2ce63905718175"
+    },
+    {
+      "base_sha256": "901b40a02efdabf4a746c24e0fe5f47c54e92ddd2f97f0267c8105294a8c6c10",
+      "bytes": 2139,
+      "path": "crates/ferrofin-livetv/Cargo.toml",
+      "sha256": "901b40a02efdabf4a746c24e0fe5f47c54e92ddd2f97f0267c8105294a8c6c10"
+    },
+    {
+      "base_sha256": "01ee38f6b9761a3eb968c5e02e83eefc89292b9b2903ce157b3b6ce630a962b6",
+      "bytes": 1697,
+      "path": "crates/ferrofin-mediaencoding/Cargo.toml",
+      "sha256": "01ee38f6b9761a3eb968c5e02e83eefc89292b9b2903ce157b3b6ce630a962b6"
+    },
+    {
+      "base_sha256": "68847624d7647e3fde5c4bfaa79599c66b19e763bb91d19b43396d064fc27762",
+      "bytes": 677,
+      "path": "crates/ferrofin-metrics/Cargo.toml",
+      "sha256": "68847624d7647e3fde5c4bfaa79599c66b19e763bb91d19b43396d064fc27762"
+    },
+    {
+      "base_sha256": "8b32f42580a01abd6233833b56f552aa2a1ca573a7a63b57d156f63fbad5dd6d",
+      "bytes": 754,
+      "path": "crates/ferrofin-model/Cargo.toml",
+      "sha256": "8b32f42580a01abd6233833b56f552aa2a1ca573a7a63b57d156f63fbad5dd6d"
+    },
+    {
+      "base_sha256": "d42449b1aeac095b1e91af32c85670d49660472e85fa988ed023e8ac1fb23739",
+      "bytes": 469,
+      "path": "crates/ferrofin-naming/Cargo.toml",
+      "sha256": "d42449b1aeac095b1e91af32c85670d49660472e85fa988ed023e8ac1fb23739"
+    },
+    {
+      "base_sha256": "364099800ed80d7da16b7a23250bfc393d2b6a897cf54011f1e0513d43345dba",
+      "bytes": 1123,
+      "path": "crates/ferrofin-networking/Cargo.toml",
+      "sha256": "364099800ed80d7da16b7a23250bfc393d2b6a897cf54011f1e0513d43345dba"
+    },
+    {
+      "base_sha256": "507e03d7625d045ea5a62269740c2fc7f412218cfa9e0bd16075d79e9976b56f",
+      "bytes": 3276,
+      "path": "crates/ferrofin-providers/Cargo.toml",
+      "sha256": "507e03d7625d045ea5a62269740c2fc7f412218cfa9e0bd16075d79e9976b56f"
+    },
+    {
+      "base_sha256": "f548dc2f0cabb1f4a9da4a24ad50ce2c7f9361c83fcbeb6228ccd0663e16eb24",
+      "bytes": 1168,
+      "path": "crates/ferrofin-traits/Cargo.toml",
+      "sha256": "f548dc2f0cabb1f4a9da4a24ad50ce2c7f9361c83fcbeb6228ccd0663e16eb24"
+    },
+    {
+      "base_sha256": "c29061f55faa2fcdc411b5e49acc83a8b3953b6708e28582a4e531cf71dc26e4",
+      "bytes": 1425,
+      "path": "crates/ferrofin-util/Cargo.toml",
+      "sha256": "c29061f55faa2fcdc411b5e49acc83a8b3953b6708e28582a4e531cf71dc26e4"
+    },
+    {
+      "base_sha256": "33e4dcc6bf4c8ee0ddaa21a3cd72b1307503032d05b571afa4fa6ac765790746",
+      "bytes": 1366,
+      "path": "crates/ferrofin-wasm/Cargo.toml",
+      "sha256": "33e4dcc6bf4c8ee0ddaa21a3cd72b1307503032d05b571afa4fa6ac765790746"
+    },
+    {
+      "base_sha256": "4e2aa91bab635cbcd79df1669d4e3618610de768f6ddfeaa7309ef3b4244b58b",
+      "bytes": 401,
+      "path": "crates/local-assist/Cargo.toml",
+      "sha256": "4e2aa91bab635cbcd79df1669d4e3618610de768f6ddfeaa7309ef3b4244b58b"
+    },
+    {
+      "base_sha256": "a604530fe71ffe04c9029359c773b16d902e748c98fae7e5fb9302ba045e50de",
+      "bytes": 2840,
+      "path": "crates/mesh-connect/Cargo.toml",
+      "sha256": "a604530fe71ffe04c9029359c773b16d902e748c98fae7e5fb9302ba045e50de"
+    },
+    {
+      "base_sha256": "48f961d59d8cc08e18e93fbab2759e5018091917397adfa1cc54ec8406f763a5",
+      "bytes": 8061,
+      "path": "examples/wasm-hello/Cargo.lock",
+      "sha256": "48f961d59d8cc08e18e93fbab2759e5018091917397adfa1cc54ec8406f763a5"
+    },
+    {
+      "base_sha256": "5531d89635d6392fca6816c3e0aa41646d575a6a00718c2d8c834a426257e190",
+      "bytes": 1342,
+      "path": "examples/wasm-hello/Cargo.toml",
+      "sha256": "5531d89635d6392fca6816c3e0aa41646d575a6a00718c2d8c834a426257e190"
+    },
+    {
+      "base_sha256": "dcfd5ef8bc6ebfbe7997c5e96d09f2682bb1f3f55a72c1604b781633b68292e3",
+      "bytes": 211,
+      "path": "examples/wasm-hello/rust-toolchain.toml",
+      "sha256": "dcfd5ef8bc6ebfbe7997c5e96d09f2682bb1f3f55a72c1604b781633b68292e3"
+    },
+    {
+      "base_sha256": "9c94c9f6b64e1c94b06fb03cfc30813860755fe762752f2dc1dfed8f918193df",
+      "bytes": 4874,
+      "path": "gates/apple-legal-resources/Cargo.lock",
+      "sha256": "9c94c9f6b64e1c94b06fb03cfc30813860755fe762752f2dc1dfed8f918193df"
+    },
+    {
+      "base_sha256": "9b3e7bbe3c1f97e772ff77d62fd5a9c1d08d245532d9723b656ec3ed632d0c1e",
+      "bytes": 189,
+      "path": "gates/apple-legal-resources/Cargo.toml",
+      "sha256": "9b3e7bbe3c1f97e772ff77d62fd5a9c1d08d245532d9723b656ec3ed632d0c1e"
+    },
+    {
+      "base_sha256": "4053aa2ed80d9a8242eb63092bae247b2f2801bc9627ce8c1097fc33df3aa458",
+      "bytes": 2653,
+      "path": "gates/client-boundary/Cargo.lock",
+      "sha256": "4053aa2ed80d9a8242eb63092bae247b2f2801bc9627ce8c1097fc33df3aa458"
+    },
+    {
+      "base_sha256": "c64f3bbc387fc41e7d14e906a4bea6fcc5eff1565cbedc2626afa8fa238c9e9c",
+      "bytes": 165,
+      "path": "gates/client-boundary/Cargo.toml",
+      "sha256": "c64f3bbc387fc41e7d14e906a4bea6fcc5eff1565cbedc2626afa8fa238c9e9c"
+    },
+    {
+      "base_sha256": "ed908ee87467406017c9bc40e79be358c4eea9e96d13ff0fbeeaa7f04e7ad4d2",
+      "bytes": 155,
+      "path": "rust-toolchain.toml",
+      "sha256": "ed908ee87467406017c9bc40e79be358c4eea9e96d13ff0fbeeaa7f04e7ad4d2"
+    },
+    {
+      "base_sha256": "dd9776f38d9613f5da4168be7c81d2df8494fe4911c449008450c69fa667ff72",
+      "bytes": 4815,
+      "path": "vendor/icu_collator/Cargo.toml",
+      "sha256": "dd9776f38d9613f5da4168be7c81d2df8494fe4911c449008450c69fa667ff72"
+    },
+    {
+      "base_sha256": "6a9fdb1805cd3f98a6cb99ad06b6d03b300a55be591be5f4d55a9bbf017e500b",
+      "bytes": 125951,
+      "path": "vendor/iroh-server-1.4.1/Cargo.lock",
+      "sha256": "6a9fdb1805cd3f98a6cb99ad06b6d03b300a55be591be5f4d55a9bbf017e500b"
+    },
+    {
+      "base_sha256": "7fed94f54c74673238eedd422e7a43240f14c2685a954a5570be9cc846076878",
+      "bytes": 10743,
+      "path": "vendor/iroh-server-1.4.1/Cargo.toml",
+      "sha256": "7fed94f54c74673238eedd422e7a43240f14c2685a954a5570be9cc846076878"
+    },
+    {
+      "base_sha256": "729d8dcfd77dda76a1495d0600903e0a046ab7ceca53fc71b7408af031488835",
+      "bytes": 26414,
+      "path": "vendor/rustls-provider-rustcrypto-pq/Cargo.lock",
+      "sha256": "729d8dcfd77dda76a1495d0600903e0a046ab7ceca53fc71b7408af031488835"
+    },
+    {
+      "base_sha256": "661d4f189165e00412e2676fc9e52d34bbe43c75bc06528c3ffacaa526dad9bc",
+      "bytes": 1854,
+      "path": "vendor/rustls-provider-rustcrypto-pq/Cargo.toml",
+      "sha256": "092aa4b543a0fb3859c237741b234f1774a3a6aa8614b178a681fa73967ce406"
+    },
+    {
+      "base_sha256": "91082489fd12ecabfb2e1722a0c547c65f081a5d1ea5683094dc7df41b497dd3",
+      "bytes": 3782,
+      "path": "vendor/sqlx-sqlite/Cargo.toml",
+      "sha256": "91082489fd12ecabfb2e1722a0c547c65f081a5d1ea5683094dc7df41b497dd3"
+    }
+  ],
+  "inventory_changes": [
+    {
+      "fields": [
+        "features",
+        "metadata_evidence"
+      ],
+      "package": "rsa",
+      "target": "aarch64-apple-ios"
+    },
+    {
+      "fields": [
+        "manifest_sha256",
+        "metadata_evidence"
+      ],
+      "package": "rustls-provider-rustcrypto-pq",
+      "target": "aarch64-apple-ios"
+    },
+    {
+      "fields": [
+        "features",
+        "metadata_evidence"
+      ],
+      "package": "rsa",
+      "target": "aarch64-apple-ios-sim"
+    },
+    {
+      "fields": [
+        "manifest_sha256",
+        "metadata_evidence"
+      ],
+      "package": "rustls-provider-rustcrypto-pq",
+      "target": "aarch64-apple-ios-sim"
+    },
+    {
+      "fields": [
+        "features",
+        "metadata_evidence"
+      ],
+      "package": "rsa",
+      "target": "aarch64-apple-tvos"
+    },
+    {
+      "fields": [
+        "manifest_sha256",
+        "metadata_evidence"
+      ],
+      "package": "rustls-provider-rustcrypto-pq",
+      "target": "aarch64-apple-tvos"
+    },
+    {
+      "fields": [
+        "features",
+        "metadata_evidence"
+      ],
+      "package": "rsa",
+      "target": "aarch64-apple-tvos-sim"
+    },
+    {
+      "fields": [
+        "manifest_sha256",
+        "metadata_evidence"
+      ],
+      "package": "rustls-provider-rustcrypto-pq",
+      "target": "aarch64-apple-tvos-sim"
+    }
+  ],
+  "locks": [
+    {
+      "bytes": 222582,
+      "path": "Cargo.lock",
+      "sha256": "6fcb6300900bbda56118993af7d5f69823b476c256fd8a873afb48193654da01"
+    },
+    {
+      "bytes": 120903,
+      "path": "apps/bluefin-android/rust/Cargo.lock",
+      "sha256": "b27efab5f31b69d7289c509017b8944126debd4fb3ad5bdf96083b989a7a6d6a"
+    },
+    {
+      "bytes": 116916,
+      "path": "apps/bluefin-apple/iroh-modern/Cargo.lock",
+      "sha256": "255e7f33d87211215d0262dfbe8c1afd1586373b5cdf16d5919ce1e5754991dc"
+    },
+    {
+      "bytes": 601,
+      "path": "apps/bluefin-apple/iroh-modern/qa/compaction-retention/Cargo.lock",
+      "sha256": "80d78eb7f7f3f62926e9a934a68c9bc4f08115d60cb3590f86cd7eb5494186a6"
+    },
+    {
+      "bytes": 59357,
+      "path": "apps/bluefin-apple/iroh-modern/vendor/netwatch-0.19.3/Cargo.lock",
+      "sha256": "40c74abda613af27391d542d8b9deaf242c058a34fdc44c0a35f0b6c02d9b44d"
+    },
+    {
+      "bytes": 55362,
+      "path": "apps/bluefin-apple/iroh-modern/vendor/noq-proto-1.4.0/Cargo.lock",
+      "sha256": "169dd0dcebed428d9e1ef9e4cda533c13db4b2aa1ad68fc0d5934f89fb3af609"
+    },
+    {
+      "bytes": 4876,
+      "path": "apps/bluefin-apple/qa/native-connected/Cargo.lock",
+      "sha256": "90dbb224668f55063987853a68467b0c3563e023b32c8cce77f14dbc6c2e7045"
+    },
+    {
+      "bytes": 121570,
+      "path": "apps/bluefin-apple/rust/Cargo.lock",
+      "sha256": "5583cb043d4c87ec9fed44f225482e504aeb4e4896a86a9a1e99fe9da73cd009"
+    },
+    {
+      "bytes": 163958,
+      "path": "apps/bluefin-universal/Cargo.lock",
+      "sha256": "0fbf08389dfa2507caa930ddf21837e1df1acd01cfd303396b823c850533e3d1"
+    },
+    {
+      "bytes": 72317,
+      "path": "crates/bluefin-karaoke-engine/Cargo.lock",
+      "sha256": "d31d41d1016c3e1b5221f20d7e3c35fb18f5bda8e63fb0078678d8636a0b9d53"
+    },
+    {
+      "bytes": 8061,
+      "path": "examples/wasm-hello/Cargo.lock",
+      "sha256": "48f961d59d8cc08e18e93fbab2759e5018091917397adfa1cc54ec8406f763a5"
+    },
+    {
+      "bytes": 4874,
+      "path": "gates/apple-legal-resources/Cargo.lock",
+      "sha256": "9c94c9f6b64e1c94b06fb03cfc30813860755fe762752f2dc1dfed8f918193df"
+    },
+    {
+      "bytes": 2653,
+      "path": "gates/client-boundary/Cargo.lock",
+      "sha256": "4053aa2ed80d9a8242eb63092bae247b2f2801bc9627ce8c1097fc33df3aa458"
+    },
+    {
+      "bytes": 125951,
+      "path": "vendor/iroh-server-1.4.1/Cargo.lock",
+      "sha256": "6a9fdb1805cd3f98a6cb99ad06b6d03b300a55be591be5f4d55a9bbf017e500b"
+    },
+    {
+      "bytes": 26414,
+      "path": "vendor/rustls-provider-rustcrypto-pq/Cargo.lock",
+      "sha256": "729d8dcfd77dda76a1495d0600903e0a046ab7ceca53fc71b7408af031488835"
+    }
+  ],
+  "metadata_preparation_sha256": "5d886e48442f9ef3f2e134810d310f655d8c2450553b397018c659fdddaadcac",
+  "metadata_toolchain": {
+    "cargo_sha256": "6d576d8058f8ca643e8fce55b64ee3c614ba64c9da2e536bae843e6a2e1f3951",
+    "host": "aarch64-apple-darwin",
+    "rustc_sha256": "1ba7bb8e273bd64125f4048d2ecce530e0a6470e565ab1b3aecf0b82b532f7b1",
+    "version": "1.99.1"
+  },
+  "method": {
+    "build_host": "Start at normal-node build edges and excluded procedural macros; follow normal/build edges; exclude development edges. Record overlap with normal separately.",
+    "limit": "Conservative feature-resolved source graph, not Cargo unit-graph, host binary membership, linker dead stripping, a build or a test receipt. Root development dependencies may unify normal features.",
+    "normal": "Start at resolve.root; follow only kind=null dependency edges; exclude procedural-macro targets and their private branches."
+  },
+  "original_legal_texts_and_provenance_unchanged": true,
+  "predecessor": {
+    "path": "third-party/apple-release-runtime-20261129.json",
+    "scope": "Full normal/build candidate sets, original archive/legal mappings and retained standard-library evidence.",
+    "sha256": "22c1a40f9234ecf4b2c54e8e40f61464215ea29f1574be84ea911f03feaf844f"
+  },
+  "product_builds_tests_gates_or_installs_performed": false,
+  "provider_manifest": {
+    "after_features": [
+      "std",
+      "encoding",
+      "pkcs1v15"
+    ],
+    "after_sha256": "092aa4b543a0fb3859c237741b234f1774a3a6aa8614b178a681fa73967ce406",
+    "before_features": [
+      "std",
+      "encoding"
+    ],
+    "before_sha256": "661d4f189165e00412e2676fc9e52d34bbe43c75bc06528c3ffacaa526dad9bc",
+    "default_features": false,
+    "path": "vendor/rustls-provider-rustcrypto-pq/Cargo.toml",
+    "rsa_version": "=0.10.0",
+    "source_signing_and_verification_unchanged": true
+  },
+  "reconstruction": "For each target, retain the predecessor packages and build_host_packages. Apply only the explicit normal_feature_changes below. Canonical graph digests use sorted-key, two-space JSON followed by one newline.",
+  "schema": 1,
+  "scope": "source-only Apple RSA feature reconciliation",
+  "source": {
+    "base_commit": "d4e09851055a0e727f5d718fb3859eb9c778d13f",
+    "base_tree": "4192eab5d5d32720cde2499c18f51411ca1fafd5",
+    "graph_input_changes": [
+      "vendor/rustls-provider-rustcrypto-pq/Cargo.toml"
+    ],
+    "note": "Metadata used this base with the recorded provider manifest change. Final integration must retain exact graph-input equivalence."
+  },
+  "targets": [
+    {
+      "all_resolved_dependency_edges_unchanged": true,
+      "build_host_also_normal": 11,
+      "build_host_candidates": 66,
+      "build_host_graph_sha256": "859044288b1677f3577f535a126739e4b0147bec11251b6d560e175448006c03",
+      "build_host_graph_unchanged": true,
+      "build_host_only_candidates": 55,
+      "direct_host_proc_macros_excluded": 26,
+      "index": "indexes/apple-aarch64-apple-ios.json",
+      "index_package_and_original_text_mappings_unchanged": true,
+      "index_sha256": "4be3cc2edaea4548448face4e40ce11fc13adea914777e4a59ee1960bfce70bc",
+      "metadata_after_sha256": "13cfc8a8016f786c6340372b49504ece8c7a93369d787f9658affa73fa532216",
+      "metadata_before_sha256": "b15a3ec578de3cbd8e3fdf21ed0ac2e6946ab60067bface76baf51957eceb21c",
+      "metadata_command": [
+        "cargo",
+        "metadata",
+        "--offline",
+        "--locked",
+        "--format-version",
+        "1",
+        "--manifest-path",
+        "apps/bluefin-apple/rust/Cargo.toml",
+        "--filter-platform",
+        "aarch64-apple-ios"
+      ],
+      "normal_candidates": 303,
+      "normal_feature_changes": [
+        {
+          "after": [
+            "encoding",
+            "pkcs1v15",
+            "std"
+          ],
+          "before": [
+            "encoding",
+            "std"
+          ],
+          "package": "rsa",
+          "version": "0.10.0"
+        }
+      ],
+      "normal_graph_after_sha256": "aefde412fbf0d6ca9ef2955e5fb4f958dc34d64c1a786400764638ae69299d3e",
+      "normal_graph_before_sha256": "5f2ad54d832f64c46d7664f0a90ddb808dfb9d99141d051161a607abf214fa3e",
+      "normal_package_versions_unchanged": true,
+      "referenced_original_texts_sha256": "80359f17135de8f23c7b77341d8d47d0fb87b1b170237d418c34bb97feccbe42",
+      "reviewed_recipe_sha256": "91e650d422c866a28f9be5fff749c14ee029a40d1f4ed3e5280578411238fa50",
+      "selected_features": "default; no additional Cargo feature flags",
+      "target": "aarch64-apple-ios"
+    },
+    {
+      "all_resolved_dependency_edges_unchanged": true,
+      "build_host_also_normal": 11,
+      "build_host_candidates": 66,
+      "build_host_graph_sha256": "859044288b1677f3577f535a126739e4b0147bec11251b6d560e175448006c03",
+      "build_host_graph_unchanged": true,
+      "build_host_only_candidates": 55,
+      "direct_host_proc_macros_excluded": 26,
+      "index": "indexes/apple-aarch64-apple-ios-sim.json",
+      "index_package_and_original_text_mappings_unchanged": true,
+      "index_sha256": "4b8052c009cba21119866307b7aead992517f97325cafa27a872102707643ff1",
+      "metadata_after_sha256": "13cfc8a8016f786c6340372b49504ece8c7a93369d787f9658affa73fa532216",
+      "metadata_before_sha256": "b15a3ec578de3cbd8e3fdf21ed0ac2e6946ab60067bface76baf51957eceb21c",
+      "metadata_command": [
+        "cargo",
+        "metadata",
+        "--offline",
+        "--locked",
+        "--format-version",
+        "1",
+        "--manifest-path",
+        "apps/bluefin-apple/rust/Cargo.toml",
+        "--filter-platform",
+        "aarch64-apple-ios-sim"
+      ],
+      "normal_candidates": 303,
+      "normal_feature_changes": [
+        {
+          "after": [
+            "encoding",
+            "pkcs1v15",
+            "std"
+          ],
+          "before": [
+            "encoding",
+            "std"
+          ],
+          "package": "rsa",
+          "version": "0.10.0"
+        }
+      ],
+      "normal_graph_after_sha256": "aefde412fbf0d6ca9ef2955e5fb4f958dc34d64c1a786400764638ae69299d3e",
+      "normal_graph_before_sha256": "5f2ad54d832f64c46d7664f0a90ddb808dfb9d99141d051161a607abf214fa3e",
+      "normal_package_versions_unchanged": true,
+      "referenced_original_texts_sha256": "80359f17135de8f23c7b77341d8d47d0fb87b1b170237d418c34bb97feccbe42",
+      "reviewed_recipe_sha256": "b0deabd9124c19dac4be3e27cfc8b8f7666edc96fda9e0dbc50bd51fae27554b",
+      "selected_features": "default; no additional Cargo feature flags",
+      "target": "aarch64-apple-ios-sim"
+    },
+    {
+      "all_resolved_dependency_edges_unchanged": true,
+      "build_host_also_normal": 11,
+      "build_host_candidates": 66,
+      "build_host_graph_sha256": "859044288b1677f3577f535a126739e4b0147bec11251b6d560e175448006c03",
+      "build_host_graph_unchanged": true,
+      "build_host_only_candidates": 55,
+      "direct_host_proc_macros_excluded": 26,
+      "index": "indexes/apple-aarch64-apple-tvos.json",
+      "index_package_and_original_text_mappings_unchanged": true,
+      "index_sha256": "33cb52af872b28a2584cfc455377e6a1b808243319d6b3fce0a90647891b72f2",
+      "metadata_after_sha256": "18f12de2e95bff0ad731fe946e633aa8aca3384d8d97cb2b35ba92aa87de3d85",
+      "metadata_before_sha256": "64d3074fdc9fc2c214161ee282314380d2d261d3dbd0a94284cec7f507b94623",
+      "metadata_command": [
+        "cargo",
+        "metadata",
+        "--offline",
+        "--locked",
+        "--format-version",
+        "1",
+        "--manifest-path",
+        "apps/bluefin-apple/rust/Cargo.toml",
+        "--filter-platform",
+        "aarch64-apple-tvos"
+      ],
+      "normal_candidates": 303,
+      "normal_feature_changes": [
+        {
+          "after": [
+            "encoding",
+            "pkcs1v15",
+            "std"
+          ],
+          "before": [
+            "encoding",
+            "std"
+          ],
+          "package": "rsa",
+          "version": "0.10.0"
+        }
+      ],
+      "normal_graph_after_sha256": "aefde412fbf0d6ca9ef2955e5fb4f958dc34d64c1a786400764638ae69299d3e",
+      "normal_graph_before_sha256": "5f2ad54d832f64c46d7664f0a90ddb808dfb9d99141d051161a607abf214fa3e",
+      "normal_package_versions_unchanged": true,
+      "referenced_original_texts_sha256": "80359f17135de8f23c7b77341d8d47d0fb87b1b170237d418c34bb97feccbe42",
+      "reviewed_recipe_sha256": "70616049bd0b051c4bc80f5baf6cb4af0c6023b135c288a24eed89368753de47",
+      "selected_features": "default; no additional Cargo feature flags",
+      "target": "aarch64-apple-tvos"
+    },
+    {
+      "all_resolved_dependency_edges_unchanged": true,
+      "build_host_also_normal": 11,
+      "build_host_candidates": 66,
+      "build_host_graph_sha256": "859044288b1677f3577f535a126739e4b0147bec11251b6d560e175448006c03",
+      "build_host_graph_unchanged": true,
+      "build_host_only_candidates": 55,
+      "direct_host_proc_macros_excluded": 26,
+      "index": "indexes/apple-aarch64-apple-tvos-sim.json",
+      "index_package_and_original_text_mappings_unchanged": true,
+      "index_sha256": "966eca20f2dc4018df85aba2c462e1da743ab815bec54054f56d462726b42057",
+      "metadata_after_sha256": "18f12de2e95bff0ad731fe946e633aa8aca3384d8d97cb2b35ba92aa87de3d85",
+      "metadata_before_sha256": "64d3074fdc9fc2c214161ee282314380d2d261d3dbd0a94284cec7f507b94623",
+      "metadata_command": [
+        "cargo",
+        "metadata",
+        "--offline",
+        "--locked",
+        "--format-version",
+        "1",
+        "--manifest-path",
+        "apps/bluefin-apple/rust/Cargo.toml",
+        "--filter-platform",
+        "aarch64-apple-tvos-sim"
+      ],
+      "normal_candidates": 303,
+      "normal_feature_changes": [
+        {
+          "after": [
+            "encoding",
+            "pkcs1v15",
+            "std"
+          ],
+          "before": [
+            "encoding",
+            "std"
+          ],
+          "package": "rsa",
+          "version": "0.10.0"
+        }
+      ],
+      "normal_graph_after_sha256": "aefde412fbf0d6ca9ef2955e5fb4f958dc34d64c1a786400764638ae69299d3e",
+      "normal_graph_before_sha256": "5f2ad54d832f64c46d7664f0a90ddb808dfb9d99141d051161a607abf214fa3e",
+      "normal_package_versions_unchanged": true,
+      "referenced_original_texts_sha256": "80359f17135de8f23c7b77341d8d47d0fb87b1b170237d418c34bb97feccbe42",
+      "reviewed_recipe_sha256": "3e4defcd43294a97ba2fcac43692bddb38c4d8b0c9fb526516351fb19e7d9c46",
+      "selected_features": "default; no additional Cargo feature flags",
+      "target": "aarch64-apple-tvos-sim"
+    }
+  ]
+}

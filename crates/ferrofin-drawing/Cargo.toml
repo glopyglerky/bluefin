@@ -14,23 +14,23 @@ ferrofin-util = { workspace = true, features = ["tokio"] }
 ferrofin-traits.workspace = true
 ferrofin-model.workspace = true
 ferrofin-common.workspace = true
-async-trait.workspace = true
+async-trait = { workspace = true, default-features = true }
 chrono.workspace = true
-image.workspace = true
+image = { workspace = true, default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
 kamadak-exif.workspace = true
 webp.workspace = true
 jpeg-encoder.workspace = true
 jpeg-decoder.workspace = true
 blurhash.workspace = true
-thiserror.workspace = true
+thiserror = { workspace = true, default-features = true }
 tracing.workspace = true
-uuid.workspace = true
-tokio = { workspace = true, features = ["rt", "sync"] }
+uuid = { workspace = true, default-features = true, features = ["serde", "v4"] }
+tokio = { workspace = true, default-features = true, features = ["full", "rt", "sync"] }
 
 [dev-dependencies]
 rstest.workspace = true
-tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tempfile = { workspace = true, default-features = true }
+tokio = { workspace = true, default-features = true, features = ["full", "macros", "rt"] }
 
 # kamadak-exif's library is named `exif`, which cargo-machete cannot map back to it.
 [package.metadata.cargo-machete]

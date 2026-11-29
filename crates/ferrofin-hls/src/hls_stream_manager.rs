@@ -56,6 +56,16 @@ use crate::dynamic_hls_playlist_generator::{
 };
 use crate::master_playlist::{MasterPlaylistContext, TrickplayResolution, build_master_playlist};
 
+/// Start/seek exclusion and restart budget shared by every binding of one
+/// transcode runtime. Rebinding a source must not create independent writers
+/// for the same playlist or reset its restart circuit breaker.
+#[derive(Default)]
+pub struct HlsCoordination {
+    segment_locks: Arc<KeyedLocks>,
+    restart_failures:
+        Arc<std::sync::Mutex<std::collections::HashMap<String, (u32, std::time::Instant)>>>,
+}
+
 /// A concrete transcode plan for one request: everything the runtime needs that
 /// [`HlsStreamRequest`] alone does not carry.
 ///
@@ -309,6 +319,14 @@ where
     #[must_use]
     pub fn with_trickplay(mut self, trickplay: Arc<dyn TrickplayManager>) -> Self {
         self.trickplay = Some(trickplay);
+        self
+    }
+
+    /// Uses the owning runtime's existing start/seek coordination.
+    #[must_use]
+    pub fn with_coordination(mut self, coordination: &HlsCoordination) -> Self {
+        self.segment_locks = Arc::clone(&coordination.segment_locks);
+        self.restart_failures = Arc::clone(&coordination.restart_failures);
         self
     }
 
@@ -668,12 +686,27 @@ where
             // A seek (or the running job died mid-wait): drop the stale job before
             // restarting so the two don't write the same files. Keep its produced
             // segments (delete_files = false) — a later backward seek serves them
-            // straight from disk via the fast path.
+            // straight from disk via the fast path — but the one its exit cut short.
             // `DynamicHlsController` kills the old job with `closeLiveStream:
             // false` — the restart below re-opens ffmpeg on the SAME live stream,
             // so releasing the tuner here would make it read a closed source.
             plan = Some(self.segment_plan(request, is_audio, segment_id).await?);
+            // Listed just before the kill, so what its exit finalises shows.
+            let listed = playlist_path.clone();
+            let before = tokio::task::spawn_blocking(move || segment_writes(&listed, ext, start))
+                .await
+                .map_err(|error| {
+                    ServiceError::backend(format!("list transcode segments: {error}"))
+                })?;
             self.manager.kill_and_remove(&handle, false, false).await;
+            let listed = playlist_path.clone();
+            tokio::task::spawn_blocking(move || {
+                delete_cut_short_segment(&listed, ext, start, before);
+            })
+            .await
+            .map_err(|error| {
+                ServiceError::backend(format!("delete a cut-short segment: {error}"))
+            })?;
         }
         let plan = match plan {
             Some(plan) => plan,
@@ -1206,6 +1239,33 @@ where
             .await
     }
 
+    async fn stop_owned_encoding(
+        &self,
+        user: uuid::Uuid,
+        device: &str,
+        play_session: &str,
+    ) -> Result<(), ServiceError> {
+        self.manager
+            .kill_owned_encoding(user, device, play_session)
+            .await
+    }
+
+    async fn stop_encoding_authorized(
+        &self,
+        request: &HlsStreamRequest,
+        caller: uuid::Uuid,
+        control_others: bool,
+    ) -> Result<(), ServiceError> {
+        self.manager
+            .kill_authorized_encoding(
+                caller,
+                control_others,
+                request.device_id.as_deref().unwrap_or_default(),
+                request.play_session_id.as_deref(),
+            )
+            .await
+    }
+
     async fn ping_transcoding_job(
         &self,
         play_session_id: &str,
@@ -1225,6 +1285,10 @@ where
         self.manager
             .get_transcoding_job_by_session(play_session_id)
             .await
+    }
+
+    async fn shutdown(&self) {
+        self.manager.shutdown().await;
     }
 }
 
@@ -1462,30 +1526,14 @@ fn segment_containing(starts: &[i64], ticks: i64) -> (i32, i64) {
 /// can begin past `start` once rolling deletion removed the job's first
 /// segments. Blocking: an async caller runs it on the blocking pool.
 fn current_transcoding_index(playlist: &Path, ext: &str, start: i32) -> Option<i32> {
-    let folder = playlist.parent()?;
-    let stem = playlist.file_stem()?.to_string_lossy().into_owned();
-    let suffix = if ext.starts_with('.') {
-        ext.to_owned()
-    } else {
-        format!(".{ext}")
-    };
-    let indices: std::collections::BTreeSet<i32> = std::fs::read_dir(folder)
+    // `-hls_flags temp_file` writes the in-progress segment as `<name>.tmp`
+    // and renames on completion; counting it keeps the encoder's front visible
+    // during the (possibly long) first-segment encode — otherwise a retry
+    // arriving in that window reads "no progress" and kills a healthy job.
+    let indices: std::collections::BTreeSet<i32> = segment_entries(playlist, ext)
         .ok()?
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let name = name.to_str()?;
-            // `-hls_flags temp_file` writes the in-progress segment as
-            // `<name>.tmp` and renames on completion; counting it keeps the
-            // encoder's front visible during the (possibly long) first-segment
-            // encode — otherwise a retry arriving in that window reads "no
-            // progress" and kills a healthy job.
-            let name = name.strip_suffix(".tmp").unwrap_or(name);
-            name.strip_prefix(&stem)?
-                .strip_suffix(&suffix)?
-                .parse::<i32>()
-                .ok()
-        })
+        .into_iter()
+        .map(|(index, _, _)| index)
         .filter(|&index| index >= start)
         .collect();
     let mut front = *indices.first()?;
@@ -1493,6 +1541,119 @@ fn current_transcoding_index(playlist: &Path, ext: &str, start: i32) -> Option<i
         front = next;
     }
     Some(front)
+}
+
+/// Every `{stem}{n}{ext}` segment of `playlist` in its folder, finished or an
+/// in-progress `{stem}{n}{ext}.tmp`: its index, whether it is the `.tmp`, and
+/// its entry. An error when the folder cannot be read. Blocking.
+fn segment_entries(
+    playlist: &Path,
+    ext: &str,
+) -> std::io::Result<Vec<(i32, bool, std::fs::DirEntry)>> {
+    let (Some(folder), Some(stem)) = (playlist.parent(), playlist.file_stem()) else {
+        return Ok(Vec::new());
+    };
+    let stem = stem.to_string_lossy().into_owned();
+    let suffix = if ext.starts_with('.') {
+        ext.to_owned()
+    } else {
+        format!(".{ext}")
+    };
+    let entries = std::fs::read_dir(folder)?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str()?;
+            let (name, in_progress) = name
+                .strip_suffix(".tmp")
+                .map_or((name, false), |name| (name, true));
+            let index = name
+                .strip_prefix(&stem)?
+                .strip_suffix(&suffix)?
+                .parse::<i32>()
+                .ok()?;
+            Some((index, in_progress, entry))
+        })
+        .collect();
+    Ok(entries)
+}
+
+/// What tells one write of a segment file from the next: its length and
+/// modification time.
+type SegmentWrite = (u64, Option<std::time::SystemTime>);
+
+/// The segment files of the job writing from `start`, keyed by index and
+/// whether the file is the in-progress `.tmp`, each with its [`SegmentWrite`].
+type SegmentWrites = std::collections::BTreeMap<(i32, bool), SegmentWrite>;
+
+/// The [`SegmentWrites`] of the job writing from `start`. An error when the
+/// folder cannot be read. Blocking.
+fn segment_writes(playlist: &Path, ext: &str, start: i32) -> std::io::Result<SegmentWrites> {
+    let writes = segment_entries(playlist, ext)?
+        .into_iter()
+        .filter(|&(index, _, _)| index >= start)
+        .filter_map(|(index, in_progress, entry)| {
+            let meta = entry.metadata().ok()?;
+            Some(((index, in_progress), (meta.len(), meta.modified().ok())))
+        })
+        .collect();
+    Ok(writes)
+}
+
+/// Deletes the segment a seek restart's killed job was encoding: the `q` exit
+/// finalises it, cut short, under its normal name, and every later request
+/// would serve it as complete (gl-1396). Port of `GetDynamicSegment`'s
+/// `DeleteLastFile`, which takes the newest file by mtime; this takes the
+/// highest segment the job finished since `before`, its [`segment_writes`]
+/// just before the kill, because where mtimes are coarse the newest file can
+/// be an earlier job's (gl-52). A job killed hard (no exit within the `q`
+/// timeout) still has the `.tmp` after that segment, which is then whole, and
+/// nothing is deleted. Blocking.
+fn delete_cut_short_segment(
+    playlist: &Path,
+    ext: &str,
+    start: i32,
+    before: std::io::Result<SegmentWrites>,
+) {
+    let (before, after) = match (before, segment_writes(playlist, ext, start)) {
+        (Ok(before), Ok(after)) => (before, after),
+        (Err(error), _) | (_, Err(error)) => {
+            tracing::warn!(
+                path = %playlist.display(),
+                %error,
+                "cannot list a killed transcode's segments; one it cut short may be served short"
+            );
+            return;
+        }
+    };
+    let written: Vec<(i32, bool)> = after
+        .into_iter()
+        .filter(|(key, write)| before.get(key) != Some(write))
+        .map(|(key, _)| key)
+        .collect();
+    let Some(index) = written
+        .iter()
+        .filter(|&&(_, in_progress)| !in_progress)
+        .map(|&(index, _)| index)
+        .max()
+    else {
+        return;
+    };
+    if written.contains(&(index.saturating_add(1), true)) {
+        return;
+    }
+    let path = segment_file(playlist, index, ext);
+    tracing::debug!(path = %path.display(), "deleting a killed transcode's cut-short segment");
+    match std::fs::remove_file(&path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            tracing::warn!(
+                path = %path.display(),
+                %error,
+                "deleting a killed transcode's cut-short segment failed; it is served short"
+            );
+        }
+        _ => {}
+    }
 }
 
 /// Whether the fMP4 init at `init` is complete: ffmpeg fills it in the flush
@@ -1609,7 +1770,10 @@ mod tests {
             String::new()
         }
         fn log_directory_path(&self) -> String {
-            String::new()
+            Path::new(&self.transcode)
+                .join("logs")
+                .to_string_lossy()
+                .into_owned()
         }
         fn transcode_path(&self) -> String {
             self.transcode.clone()
@@ -1673,6 +1837,7 @@ mod tests {
                 is_input_video: true,
                 subtitle_delivery_method: ferrofin_model::dlna::SubtitleDeliveryMethod::Encode,
                 trimmed_subtitle_path: None,
+                transcode_reasons: ferrofin_model::session::TranscodeReasons::empty(),
                 run_time_ticks: Some(60 * 10_000_000),
                 transcoding_type: if kind == PlaylistKind::Progressive {
                     TranscodingJobType::Progressive
@@ -1748,6 +1913,168 @@ mod tests {
     /// A non-`PATH` binary path: the spawn must carry exactly this, never a
     /// bare `ffmpeg` (see [`HlsStreamManagerImpl::ffmpeg_path`]).
     const TEST_FFMPEG_PATH: &str = "/opt/jellyfin-ffmpeg/ffmpeg";
+
+    /// Exercise the real seek coordinator and process runtime. The synthetic
+    /// Rust encoder writes segment files and waits at graceful stop; codec
+    /// correctness is established separately by the normal FFmpeg fixtures.
+    #[rstest::rstest]
+    #[case::global_same_user(1, 0, 1)]
+    #[case::global_other_user(1, 0, 2)]
+    #[case::per_user(0, 1, 1)]
+    #[tokio::test]
+    async fn real_hls_seek_does_not_lend_a_slow_stopping_childs_slot(
+        #[case] server: u32,
+        #[case] per_user: u32,
+        #[case] second_user: u128,
+    ) {
+        struct Planner(FakePlanner);
+        #[async_trait]
+        impl StreamStatePlanner for Planner {
+            async fn plan(
+                &self,
+                request: &HlsStreamRequest,
+                audio: bool,
+                segment: Option<i32>,
+                kind: PlaylistKind,
+            ) -> Result<TranscodePlan, ServiceError> {
+                let mut plan = self.0.plan(request, audio, segment, kind).await?;
+                plan.state.play_session_id = request.play_session_id.clone();
+                plan.arguments = vec![
+                    self.0.dir.to_string_lossy().into_owned(),
+                    segment.unwrap_or(0).to_string(),
+                    "-start_number".into(),
+                    segment.unwrap_or(0).to_string(),
+                ];
+                Ok(plan)
+            }
+            async fn hls_output(
+                &self,
+                request: &HlsStreamRequest,
+                audio: bool,
+            ) -> Result<(PathBuf, String), ServiceError> {
+                self.0.hls_output(request, audio).await
+            }
+        }
+        async fn until(mut condition: impl FnMut() -> bool) {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while !condition() {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("encoder.rs");
+        let program = root.path().join("encoder");
+        std::fs::write(&source, r##"
+use std::{io::Read, path::Path, time::Duration};
+fn main() {
+    let args: Vec<_> = std::env::args().collect(); let root = Path::new(&args[1]); let index = &args[2];
+    std::fs::write(root.join(format!("pid-{index}")), std::process::id().to_string()).unwrap();
+    std::fs::write(root.join(format!("out{index}.ts")), b"real process segment").unwrap();
+    std::fs::write(root.join("out.m3u8"), b"#EXTM3U\n").unwrap();
+    let _ = std::io::stdin().read_exact(&mut [0;2]);
+    std::fs::write(root.join(format!("stopping-{index}")), b"stopping").unwrap();
+    while !root.join(format!("exit-{index}")).exists() { std::thread::sleep(Duration::from_millis(5)); }
+}
+"##).unwrap();
+        assert!(
+            std::process::Command::new("rustc")
+                .args(["--edition=2024", "-C", "debuginfo=0"])
+                .arg(&source)
+                .arg("-o")
+                .arg(&program)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let runtime = Arc::new(
+            TranscodeManagerImpl::new(NoopSessionReporter)
+                .with_transcode_limits(TranscodeLimits { server, per_user }),
+        );
+        let binding = |dir: PathBuf| {
+            std::fs::create_dir_all(&dir).unwrap();
+            HlsStreamManagerImpl::new(
+                Planner(FakePlanner {
+                    dir: dir.clone(),
+                    segment_container: "ts".into(),
+                    requests: Arc::default(),
+                    remux: false,
+                    runtime_ticks: Arc::default(),
+                    labels: std::sync::atomic::AtomicUsize::new(0),
+                }),
+                ferrofin_mediaencoding::TokioSegmentTranscoder::new(),
+                Arc::clone(&runtime),
+                generator(),
+                Arc::new(FakePaths {
+                    transcode: dir.to_string_lossy().into_owned(),
+                }),
+                program.to_str().unwrap(),
+            )
+        };
+        let first_dir = root.path().join("first");
+        let second_dir = root.path().join("second");
+        let first = Arc::new(binding(first_dir.clone()));
+        let second = binding(second_dir.clone());
+        let request = HlsStreamRequest {
+            user_id: Some(uuid::Uuid::from_u128(1)),
+            device_id: Some("first".into()),
+            play_session_id: Some("first".into()),
+            ..Default::default()
+        };
+        let other = HlsStreamRequest {
+            user_id: Some(uuid::Uuid::from_u128(second_user)),
+            device_id: Some("second".into()),
+            play_session_id: Some("second".into()),
+            ..Default::default()
+        };
+        drop(first.dynamic_segment(&request, 0, false).await.unwrap());
+        let pid = |dir: &Path, index: i32| -> u32 {
+            std::fs::read_to_string(dir.join(format!("pid-{index}")))
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        let alive = |pid: u32| Path::new(&format!("/proc/{pid}")).exists();
+        let original = pid(&first_dir, 0);
+        assert!(alive(original));
+        let seeking = Arc::clone(&first);
+        let seek_request = request.clone();
+        let seek =
+            tokio::spawn(async move { seeking.dynamic_segment(&seek_request, 5, false).await });
+        until(|| first_dir.join("stopping-0").exists()).await;
+        assert!(alive(original));
+        assert_eq!(runtime.active_job_count(), 1);
+        assert!(
+            second.dynamic_segment(&other, 0, false).await.is_err(),
+            "another playlist cannot borrow a stopping child's configured slot"
+        );
+        assert!(!second_dir.join("pid-0").exists());
+        std::fs::write(first_dir.join("exit-0"), b"exit").unwrap();
+        drop(seek.await.unwrap().unwrap());
+        let replacement = pid(&first_dir, 5);
+        assert!(
+            !alive(original) && alive(replacement),
+            "seek restart follows observed actual exit"
+        );
+        std::fs::write(first_dir.join("exit-5"), b"exit").unwrap();
+        first
+            .stop_encoding_authorized(&request, request.user_id.unwrap(), false)
+            .await
+            .unwrap();
+        until(|| !alive(replacement)).await;
+        drop(second.dynamic_segment(&other, 0, false).await.unwrap());
+        let admitted = pid(&second_dir, 0);
+        assert!(alive(admitted));
+        std::fs::write(second_dir.join("exit-0"), b"exit").unwrap();
+        second
+            .stop_encoding_authorized(&other, other.user_id.unwrap(), false)
+            .await
+            .unwrap();
+        until(|| !alive(admitted)).await;
+        assert_eq!(runtime.active_job_count(), 0);
+    }
 
     fn manager_full(
         dir: &Path,
@@ -2649,6 +2976,62 @@ mod tests {
             if restarts { 2 } else { 1 },
             "segment {segment} restarted the transcode: {restarts}"
         );
+    }
+
+    /// A seek restart deletes the segment the killed job's graceful `q` exit
+    /// finalised, cut short, and nothing else: `GetDynamicSegment`'s
+    /// `DeleteLastFile` after `KillTranscodingJobs`, choosing the job's own last
+    /// write rather than the newest file (gl-1396). What the job finished
+    /// before the kill, and an earlier job's segment it did not rewrite, stay
+    /// to be served. A job killed hard leaves the `.tmp` it was writing, and
+    /// every segment it finished is whole.
+    #[rstest::rstest]
+    #[case::the_segment_it_was_encoding(&[], &["out1.ts"], &["out1.ts"])]
+    #[case::only_the_last_of_two_it_finalised(&[], &["out1.ts", "out2.ts"], &["out2.ts"])]
+    #[case::an_earlier_jobs_segment_it_rewrote(&["out1.ts"], &["out1.ts"], &["out1.ts"])]
+    #[case::not_an_earlier_jobs_segment_past_it(&["out2.ts"], &["out1.ts"], &["out1.ts"])]
+    #[case::not_when_an_earlier_jobs_tmp_follows_it(&["out2.ts.tmp"], &["out1.ts"], &["out1.ts"])]
+    #[case::the_tmp_it_had_open_at_the_kill(&["out1.ts.tmp"], &["out1.ts"], &["out1.ts"])]
+    #[case::nothing_when_killed_hard_mid_segment(&[], &["out1.ts", "out2.ts.tmp"], &[])]
+    #[tokio::test]
+    async fn a_seek_restart_deletes_the_segment_the_killed_job_cut_short(
+        #[case] leftovers: &[&str],
+        #[case] finalised_on_kill: &[&str],
+        #[case] deleted: &[&str],
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let script = FakeScript {
+            segment_files: vec!["out0.ts".to_owned()],
+            extra_files: vec!["out.m3u8".to_owned()],
+            kill_files: finalised_on_kill
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect(),
+            ..FakeScript::default()
+        };
+        let (mgr, _, spawns) = manager_full(tmp.path(), script, "ts");
+        mgr.dynamic_segment(&req(), 0, false).await.unwrap();
+        for name in leftovers {
+            std::fs::write(tmp.path().join(name), b"complete segment\n").unwrap();
+        }
+
+        // A seek past the wait gap: the job is killed and one starts at 10,
+        // whose segment never appears.
+        let parked = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            mgr.dynamic_segment(&req(), 10, false),
+        )
+        .await;
+        assert!(parked.is_err(), "segment 10 was answered: {parked:?}");
+        assert_eq!(spawns.requests.lock().unwrap().len(), 2, "no restart");
+
+        for name in ["out0.ts"].iter().chain(leftovers).chain(finalised_on_kill) {
+            assert_eq!(
+                tmp.path().join(name).exists(),
+                !deleted.contains(name),
+                "{name} after the restart"
+            );
+        }
     }
 
     #[tokio::test]

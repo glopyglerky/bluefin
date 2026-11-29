@@ -28,8 +28,10 @@ mod existing_database;
 pub mod listen;
 mod log_lines;
 pub mod media_encoding;
+mod mesh_connect;
 pub mod metrics_wiring;
 pub mod planner;
+mod public_catalog;
 mod recording_library;
 pub mod seed;
 pub mod settings;
@@ -334,9 +336,20 @@ async fn run_lifetimes(
     // stream exists is dropped, so per-lifetime streams would lose a
     // `docker stop` that lands during the rebuild window of a restart.
     let signals = Signals::install();
+    let iroh_config = bluefin_iroh_server::Config::from_env()?;
+    let mesh_config = mesh_connect::Config::from_env()?;
     loop {
         let started = std::time::Instant::now();
-        match serve_once(&config, started, &mut metrics, &signals).await {
+        match serve_once(
+            &config,
+            started,
+            &mut metrics,
+            &signals,
+            iroh_config.as_ref(),
+            mesh_config.as_ref(),
+        )
+        .await
+        {
             Ok(true) => {
                 tracing::info!("restart requested — re-creating the host in-process");
                 if let Some(reload) = reload.as_deref_mut() {
@@ -574,6 +587,8 @@ async fn serve_once(
     started: std::time::Instant,
     metrics: &mut Option<ProcessMetrics>,
     signals: &Signals,
+    iroh_config: Option<&bluefin_iroh_server::Config>,
+    mesh_config: Option<&mesh_connect::Config>,
 ) -> anyhow::Result<bool> {
     // Process-wide SQLite setup must precede every open, the restore and the
     // existing-database check below included.
@@ -657,7 +672,7 @@ async fn serve_once(
 
     // Wire every concrete manager into the shared AppState (the composition root).
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-    let wired = build_app_state(&db, config, &ffmpeg, fpcalc, shutdown_tx)
+    let mut wired = build_app_state(&db, config, &ffmpeg, fpcalc, shutdown_tx)
         .await
         .context("failed to assemble application state")?;
     boot_stage(started, "app state wired");
@@ -715,6 +730,47 @@ async fn serve_once(
         .context("failed to verify the startup-wizard flag")?;
 
     boot_stage(started, "admin seeded");
+    let mesh = if let Some(mesh_config) = mesh_config {
+        let result = async {
+            let published_url = config
+                .published_url
+                .as_deref()
+                .context("mesh passkeys require the configured HTTPS relying-party URL")?;
+            let bound = mesh_connect::Bound::bind(mesh_config).await?;
+            let account =
+                match ferrofin_api::handlers::bluefin_mesh_accounts::Service::new_with_web_launch(
+                    db.clone(),
+                    published_url,
+                    bound.address()?,
+                    mesh_config.web_launch_url.as_deref(),
+                )
+                .await
+                {
+                    Ok(account) => account,
+                    Err(error) => {
+                        bound.close().await;
+                        return Err(anyhow::Error::from(error));
+                    }
+                };
+            Ok::<_, anyhow::Error>((bound, account))
+        }
+        .await;
+        match result {
+            Ok((bound, account)) => {
+                wired.state = wired.state.clone().with_mesh_accounts(account);
+                Some(bound)
+            }
+            Err(error) => {
+                tear_down_host(wired, None, None, config.shutdown_timeout_secs).await;
+                db.close().await;
+                return Err(
+                    error.context("unable to initialize opted-in PQ mesh connection service")
+                );
+            }
+        }
+    } else {
+        None
+    };
     let mut router = mount_web(
         ferrofin_api::create_router(wired.state.clone()),
         &config.web_dir,
@@ -768,13 +824,59 @@ async fn serve_once(
             .app_host
             .set_bound_https_port(listener.local_addr().port());
     }
+    let iroh = match iroh_config {
+        Some(iroh_config) => {
+            if let Ok(server) = bluefin_iroh_server::Server::bind(iroh_config).await {
+                Some(server)
+            } else {
+                tear_down_host(wired, None, sampler, config.shutdown_timeout_secs).await;
+                db.close().await;
+                anyhow::bail!("unable to initialize opted-in Iroh media transport");
+            }
+        }
+        None => None,
+    };
     let discovery = start_discovery(&wired, config.discovery_bind_addr).await;
     let discovery_abort = discovery
         .as_ref()
         .map(tokio::task::JoinHandle::abort_handle);
     // The handover: the listeners serving the startup answers serve the
     // lifetime's router from the next request on, and HTTPS starts with it.
+    let iroh_app = iroh.as_ref().map(|_| {
+        lifetime_app(
+            ferrofin_api::iroh_media::router(wired.state.clone(), router.clone()),
+            &config.base_url,
+            None,
+        )
+    });
+    let mesh_app = mesh
+        .as_ref()
+        .map(|_| lifetime_app(router.clone(), &config.base_url, None));
     let app = lifetime_app(router, &config.base_url, https_redirect(config, &wired));
+    let (mesh_stop, mesh_rx) = tokio::sync::watch::channel(false);
+    let mesh_job = mesh.zip(mesh_app).map(|(bound, app)| {
+        let state = wired.state.clone();
+        tokio::spawn(async move { bound.run(state, app, mesh_rx).await })
+    });
+    let (iroh_stop, iroh_rx) = tokio::sync::watch::channel(false);
+    let iroh_job = iroh.zip(iroh_app).map(|(server, app)| {
+        let (endpoint_id, address) = server.address();
+        wired.state.set_iroh_media_transport(Some(
+            bluefin_contract::transport::IrohMediaTransport {
+                version: 1,
+                endpoint_id,
+                direct_addresses: vec![address.to_string()],
+                alpn: "bluefin/http/1".into(),
+                direct_only: true,
+            },
+        ));
+        let state = wired.state.clone();
+        tokio::spawn(async move {
+            let result = server.run(app, iroh_rx).await;
+            state.set_iroh_media_transport(None);
+            result
+        })
+    });
     serving.serve(https_listeners, &app);
     // `ready` is this lifetime's own, so this is its only `set`.
     let _ = ready.set(app);
@@ -785,14 +887,21 @@ async fn serve_once(
         "ferrofin-server ready"
     );
 
+    let iroh_shutdown = iroh_stop.clone();
+    let mesh_shutdown = mesh_stop.clone();
+    let shutdown = announce_shutdown(
+        shutdown_rx,
+        Arc::clone(&wired.state.sessions),
+        signals.clone(),
+        discovery_abort,
+    );
     let serve_result = serving
         .drain(
-            announce_shutdown(
-                shutdown_rx,
-                Arc::clone(&wired.state.sessions),
-                signals.clone(),
-                discovery_abort,
-            ),
+            async move {
+                shutdown.await;
+                let _ = iroh_shutdown.send(true);
+                let _ = mesh_shutdown.send(true);
+            },
             config.shutdown_timeout_secs,
         )
         .await;
@@ -800,9 +909,42 @@ async fn serve_once(
     // Tear the host down (Jellyfin: `using CoreAppHost` per iteration): stop
     // every background task, then close the pools so nothing from this lifetime
     // still holds the database file when the next one opens — or restores — it.
+    wired.state.set_iroh_media_transport(None);
+    let _ = iroh_stop.send(true);
+    let iroh_result = if let Some(job) = iroh_job {
+        job.await
+            .context("Iroh lifetime task failed")
+            .and_then(|r| r)
+            .map(|receipt| {
+                tracing::info!(
+                    joined_connections = receipt.joined_connections,
+                    endpoint_closed = receipt.endpoint_closed,
+                    "Iroh media transport stopped"
+                );
+            })
+    } else {
+        Ok(())
+    };
+    let _ = mesh_stop.send(true);
+    let mesh_result = if let Some(job) = mesh_job {
+        job.await
+            .context("mesh lifetime task failed")
+            .and_then(|r| r)
+            .map(|receipt| {
+                tracing::info!(
+                    joined_connections = receipt.joined_connections,
+                    endpoint_closed = receipt.endpoint_closed,
+                    "PQ mesh transport stopped"
+                );
+            })
+    } else {
+        Ok(())
+    };
     let restart = wired.lifecycle.restart_requested() && !signals.fired();
-    tear_down_host(wired, discovery, sampler).await;
+    tear_down_host(wired, discovery, sampler, config.shutdown_timeout_secs).await;
     db.close().await;
+    iroh_result?;
+    mesh_result?;
     serve_result?;
     tracing::info!(
         uptime_s = started.elapsed().as_secs(),
@@ -819,14 +961,39 @@ async fn serve_once(
 /// never cuts a scan mid-item with the pool closing under it, and a backup
 /// restore (applied by the next lifetime, after this one's teardown) never
 /// races a scan writing into the tree it replaces.
+///
+/// The transcodes are killed and the DVR stopped the same way (gl-141), so no
+/// ffmpeg writes into the transcode cache the next lifetime purges, and every
+/// capture in flight has settled before its database closes: otherwise the
+/// next lifetime would re-arm its timer and record the showing twice. They get
+/// `shutdown_timeout_secs` between them, as upstream's hosted services get the
+/// host's `ShutdownTimeout` to stop in, so a stuck tuner cannot hold a restart.
 async fn tear_down_host(
     wired: WiredApp,
     discovery: Option<tokio::task::JoinHandle<()>>,
     sampler: Option<tokio::task::JoinHandle<()>>,
+    timeout_secs: u32,
 ) {
     stop_background_tasks(discovery.into_iter().chain(sampler).collect()).await;
+    if let Some(karaoke) = wired.state.karaoke() {
+        karaoke.shutdown().await;
+    }
     wired.task_manager.shutdown().await;
     wired.state.library.shutdown_scans().await;
+    // Transcodes first: a live one holds a tuner stream that Live TV then closes.
+    let playback = async {
+        wired.state.hls.shutdown().await;
+        if let Some(live_tv) = &wired.state.live_tv {
+            live_tv.shutdown().await;
+        }
+    };
+    let timeout = std::time::Duration::from_secs(u64::from(timeout_secs));
+    if tokio::time::timeout(timeout, playback).await.is_err() {
+        tracing::warn!(
+            timeout_secs,
+            "transcodes or recordings were still stopping when the shutdown timeout ran out; going on without them"
+        );
+    }
     stop_background_tasks(wired.background).await;
 }
 
@@ -1380,8 +1547,9 @@ fn mount_web(
         .nest_service("/web", ServeDir::new(web_dir))
         .route("/", get(|| async { Redirect::permanent("/web/") }))
         .layer(axum::middleware::from_fn(redirect_bare_web))
+        .layer(axum::middleware::from_fn(cache_content_hashed_web_assets))
         .layer(transform_layer)
-        .layer(axum::middleware::from_fn(no_cache_web_index))
+        .layer(axum::middleware::from_fn(revalidate_mutable_web_assets))
         // Jellyfin's `UseResponseCompression()` sits above BOTH its API and its
         // static-file middleware, and jellyfin-web's bundles are the payloads
         // that gain most from it. `nest_service` mounts a service the API
@@ -1453,22 +1621,122 @@ fn web_file_mime(path: &str) -> &'static str {
     }
 }
 
-/// Sends `/web`'s `index.html` with `Cache-Control: no-cache`, as Jellyfin's
+fn content_hashed_web_types(path: &str) -> Option<&'static [&'static str]> {
+    let relative = path.strip_prefix("/web/")?;
+    let relative = relative.strip_prefix("bluefin/").unwrap_or(relative);
+    if relative.split('/').any(|part| {
+        part.is_empty()
+            || matches!(part, "." | "..")
+            || !part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+    }) {
+        return None;
+    }
+    let hash = |value: &str| {
+        value.len() == 64
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    };
+    let named = |prefix: &str, suffix: &str| {
+        relative
+            .strip_prefix(prefix)
+            .and_then(|value| value.strip_suffix(suffix))
+            .is_some_and(hash)
+    };
+    if let Some((directory, file)) = relative.split_once('/')
+        && directory.strip_prefix("engine-").is_some_and(hash)
+    {
+        return if file.ends_with(".wasm") {
+            Some(&["application/wasm"])
+        } else if file.ends_with(".js") {
+            Some(&["application/javascript", "text/javascript"])
+        } else {
+            None
+        };
+    }
+    if named("bluefin-", ".css") {
+        Some(&["text/css"])
+    } else if named("bootstrap-", ".js")
+        || named("native-view-", ".js")
+        || named("local-music-", ".js")
+        || named("vendor/hls.light-", ".min.js")
+    {
+        Some(&["application/javascript", "text/javascript"])
+    } else if named("bluefin-app-512-", ".png") {
+        Some(&["image/png"])
+    } else if named("manifest-", ".webmanifest") {
+        Some(&["application/manifest+json"])
+    } else {
+        None
+    }
+}
+
+/// The packager changes these URLs whenever their contents change. This layer
+/// sits inside File Transformation, so rewritten responses never pass through
+/// it. HEAD bypasses File Transformation, so only GET can assert this policy.
+/// Mutable documents, private API responses and HTML fallbacks are excluded.
+async fn cache_content_hashed_web_assets(req: Request, next: Next) -> Response {
+    let get = req.method() == axum::http::Method::GET;
+    let types = content_hashed_web_types(req.uri().path());
+    let mut response = next.run(req).await;
+    let typed = response
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|value| {
+            types.is_some_and(|types| {
+                types
+                    .iter()
+                    .any(|expected| value.trim().eq_ignore_ascii_case(expected))
+            })
+        });
+    if get
+        && typed
+        && matches!(
+            response.status(),
+            axum::http::StatusCode::OK | axum::http::StatusCode::PARTIAL_CONTENT
+        )
+        && !response
+            .headers()
+            .contains_key(axum::http::header::CACHE_CONTROL)
+        && !response
+            .headers()
+            .contains_key(axum::http::header::SET_COOKIE)
+    {
+        response.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+    }
+    response
+}
+
+/// Sends `/web`'s mutable entrypoints with `Cache-Control: no-cache`, as Jellyfin's
 /// static-file `OnPrepareResponse` does (`Jellyfin.Server/Startup.cs`), so a
 /// browser revalidates the page instead of running a heuristically cached copy
 /// after an upgrade. A directory request is an `index.html` request.
 ///
 /// Upstream sets it on every status its static-file middleware answers with
 /// (`200`, `206`, `304`, `412`, `416`), never on a miss that falls through.
-async fn no_cache_web_index(req: Request, next: Next) -> Response {
-    let index = req
+async fn revalidate_mutable_web_assets(req: Request, next: Next) -> Response {
+    let mutable = req
         .uri()
         .path()
         .strip_prefix("/web/")
-        .is_some_and(|rel| matches!(rel.rsplit('/').next(), Some("" | "index.html")));
+        .is_some_and(|relative| {
+            let bluefin = relative.strip_prefix("bluefin/").unwrap_or(relative);
+            matches!(relative.rsplit('/').next(), Some("" | "index.html"))
+                || matches!(
+                    bluefin,
+                    "install.html" | "mesh-policy.json" | "media-worker.js" | "asset-manifest.json"
+                )
+        });
     let mut response = next.run(req).await;
     let status = response.status();
-    if index
+    if mutable
         && (status.is_success()
             || matches!(
                 status,
@@ -1912,6 +2180,227 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn content_hashed_web_assets_are_immutable_with_their_served_mime() {
+        use sha2::{Digest as _, Sha256};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<!doctype html>").unwrap();
+        let hash = format!("{:x}", Sha256::digest(b"export const value=1;"));
+        let files = [
+            (format!("native-view-{hash}.js"), "text/javascript"),
+            (format!("bluefin/bluefin-{hash}.css"), "text/css"),
+            (
+                format!("bluefin/manifest-{hash}.webmanifest"),
+                "application/manifest+json",
+            ),
+            (format!("bluefin/bluefin-app-512-{hash}.png"), "image/png"),
+            (
+                format!("bluefin/vendor/hls.light-{hash}.min.js"),
+                "text/javascript",
+            ),
+            (
+                format!("bluefin/engine-{hash}/bluefin_universal_bg.wasm"),
+                "application/wasm",
+            ),
+            (
+                format!("bluefin/engine-{hash}/snippets/client/bridge.js"),
+                "text/javascript",
+            ),
+        ];
+        for (file, _) in &files {
+            let target = dir.path().join(file);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::write(target, b"export const value=1;").unwrap();
+        }
+        let app = mount_web(Router::new(), dir.path(), transformations(dir.path()));
+        for (file, mime) in files {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/web/{file}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers()["content-type"], mime, "{file}");
+            assert_eq!(
+                response.headers()["cache-control"],
+                "public, max-age=31536000, immutable"
+            );
+        }
+        let range = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/web/native-view-{hash}.js"))
+                    .header("range", "bytes=0-3")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(range.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            range.headers()["cache-control"],
+            "public, max-age=31536000, immutable"
+        );
+        let missing = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/web/bootstrap-{hash}.js"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert!(missing.headers().get("cache-control").is_none());
+    }
+
+    #[tokio::test]
+    async fn hashed_web_cache_refuses_html_errors_private_policy_and_cookies() {
+        let hash = "a".repeat(64);
+        let known = format!("/web/bluefin/native-view-{hash}.js");
+        let private = format!("/Items/{hash}/Images/Primary");
+        for (path, status, mime, policy, cookie) in [
+            (known.as_str(), StatusCode::OK, "text/html", None, false),
+            (
+                known.as_str(),
+                StatusCode::UNAUTHORIZED,
+                "text/javascript",
+                None,
+                false,
+            ),
+            (
+                known.as_str(),
+                StatusCode::NOT_FOUND,
+                "text/javascript",
+                None,
+                false,
+            ),
+            (
+                known.as_str(),
+                StatusCode::OK,
+                "application/octet-stream",
+                None,
+                false,
+            ),
+            (
+                known.as_str(),
+                StatusCode::OK,
+                "text/javascript",
+                Some("private, no-store"),
+                false,
+            ),
+            (
+                known.as_str(),
+                StatusCode::OK,
+                "text/javascript",
+                None,
+                true,
+            ),
+            (private.as_str(), StatusCode::OK, "image/png", None, false),
+            (
+                "/web/bluefin/native-view.js",
+                StatusCode::OK,
+                "text/javascript",
+                None,
+                false,
+            ),
+            (
+                "/web/bluefin/engine-short/bluefin_universal_bg.wasm",
+                StatusCode::OK,
+                "application/wasm",
+                None,
+                false,
+            ),
+        ] {
+            let app = Router::new()
+                .fallback(axum::routing::get(move || async move {
+                    let mut answer = axum::response::Response::builder()
+                        .status(status)
+                        .header("content-type", mime);
+                    if let Some(policy) = policy {
+                        answer = answer.header("cache-control", policy);
+                    }
+                    if cookie {
+                        answer = answer.header("set-cookie", "synthetic=fixture; HttpOnly");
+                    }
+                    answer.body(Body::from("<html>fixture</html>")).unwrap()
+                }))
+                .layer(axum::middleware::from_fn(
+                    super::cache_content_hashed_web_assets,
+                ));
+            let response = app
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                response
+                    .headers()
+                    .get("cache-control")
+                    .and_then(|value| value.to_str().ok()),
+                policy,
+                "{path}"
+            );
+        }
+        assert!(
+            super::content_hashed_web_types(&format!("/web/engine-{hash}/../private.js")).is_none()
+        );
+        assert!(
+            super::content_hashed_web_types(&format!("/web/engine-{hash}/%2e%2e/private.js"))
+                .is_none()
+        );
+        assert!(
+            super::content_hashed_web_types(&format!("/web/engine-{hash}/index.html")).is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn transformed_content_hashed_web_assets_are_not_immutable() {
+        use sha2::{Digest as _, Sha256};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<!doctype html>").unwrap();
+        let file = format!("native-view-{:x}.js", Sha256::digest(b"hello"));
+        std::fs::write(dir.path().join(&file), b"hello").unwrap();
+        let service = transformations(dir.path());
+        service
+            .add_transformation(uuid::Uuid::from_u128(13), &file, Arc::new(Upper))
+            .await;
+        let app = mount_web(Router::new(), dir.path(), service);
+        let head = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(axum::http::Method::HEAD)
+                    .uri(format!("/web/{file}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(head.status(), StatusCode::OK);
+        assert!(head.headers().get("cache-control").is_none());
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/web/{file}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.headers().get("cache-control").is_none());
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], b"HELLO");
+    }
+
     /// `index.html` goes out with `Cache-Control: no-cache` on every status
     /// Jellyfin's static-file middleware answers it with (measured on 12.4), so
     /// a browser revalidates the page after an upgrade instead of running a
@@ -1934,6 +2423,11 @@ mod tests {
         true
     )]
     #[case::asset("/web/bundle.js", None, StatusCode::OK, false)]
+    #[case::policy("/web/mesh-policy.json", None, StatusCode::OK, true)]
+    #[case::worker("/web/media-worker.js?release=fixture", None, StatusCode::OK, true)]
+    #[case::manifest("/web/asset-manifest.json", None, StatusCode::OK, true)]
+    #[case::install("/web/install.html", None, StatusCode::OK, true)]
+    #[case::bluefin_worker("/web/bluefin/media-worker.js", None, StatusCode::OK, true)]
     #[case::nested("/web/sub/index.html", None, StatusCode::OK, true)]
     #[case::missing("/web/nope/index.html", None, StatusCode::NOT_FOUND, false)]
     #[tokio::test]
@@ -1948,6 +2442,16 @@ mod tests {
         std::fs::write(dir.path().join("bundle.js"), "//js").unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("sub/index.html"), "<!doctype html>").unwrap();
+        std::fs::create_dir(dir.path().join("bluefin")).unwrap();
+        for file in [
+            "mesh-policy.json",
+            "media-worker.js",
+            "asset-manifest.json",
+            "install.html",
+            "bluefin/media-worker.js",
+        ] {
+            std::fs::write(dir.path().join(file), "fixture").unwrap();
+        }
         let app = mount_web(Router::new(), dir.path(), transformations(dir.path()));
 
         let mut request = Request::builder().uri(uri);

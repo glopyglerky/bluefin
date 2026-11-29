@@ -371,6 +371,9 @@ const PHYSICAL_PATH: &str = "/media/movies-real";
 struct OkLibrary {
     item_id: Uuid,
     adopted_tree: bool,
+    /// Models a library whose movie browse policy groups the exact movie into
+    /// a collection unless the controller explicitly requests the title.
+    grouped_movie: bool,
     /// The last query `query_items` received.
     last_query: Arc<std::sync::Mutex<Option<InternalItemsQuery>>>,
     /// Every id a caller names is one they may not open.
@@ -599,6 +602,14 @@ impl LibraryManager for OkLibrary {
         query: &InternalItemsQuery,
     ) -> Result<QueryResult<BaseItemEntity>, ServiceError> {
         *self.last_query.lock().unwrap() = Some(query.clone());
+        if self.grouped_movie {
+            let item = if query.collapse_box_set_items == Some(false) {
+                item_entity(self.item_id, "The Matrix", BaseItemKind::Movie)
+            } else {
+                item_entity(BOX_SET_ID, "The Matrix Collection", BaseItemKind::BoxSet)
+            };
+            return Ok(QueryResult::new(Some(0), Some(1), vec![item]));
+        }
         if !self.rows.is_empty() {
             return Ok(QueryResult::new(
                 query.start_index,
@@ -3973,5 +3984,133 @@ async fn a_playlist_or_box_set_listing_projects_its_linked_children() {
             linked,
             "{params}: {page}"
         );
+    }
+}
+
+/// Catalog joins use the documented provider.id wire syntax on the normal
+/// user-authorized item query. Filtering must reach the library before paging.
+#[tokio::test]
+async fn catalog_library_identity_filter_reaches_both_authenticated_item_routes() {
+    let expected_user_id = USER_ID.to_string();
+    for path in ["/Items".to_owned(), format!("/Users/{USER_ID}/Items")] {
+        let uri = format!(
+            "{path}?Recursive=true&IncludeItemTypes=Movie&Fields=ProviderIds\
+             &AnyProviderIdEquals=Tmdb.603,Imdb.tt0133093&StartIndex=60&Limit=60"
+        );
+        let (status, query) = capture_items_filter_query(&uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        let query = query.expect("the authenticated query ran");
+        assert_eq!(
+            query.any_provider_id_equals,
+            [
+                ("Tmdb".to_owned(), "603".to_owned()),
+                ("Imdb".to_owned(), "tt0133093".to_owned())
+            ],
+            "dropping this filter returns unrelated library rows"
+        );
+        assert_eq!(query.include_item_types, [BaseItemKind::Movie]);
+        assert_eq!(query.start_index, Some(60));
+        assert_eq!(query.limit, Some(60));
+        assert_eq!(
+            query.user.as_deref().map(|user| user.id.as_str()),
+            Some(expected_user_id.as_str())
+        );
+    }
+}
+
+/// A present but unusable exact filter must never turn into a broad library query.
+#[tokio::test]
+async fn catalog_library_identity_filter_rejects_malformed_and_unbounded_queries() {
+    let mut invalid = vec![
+        "".to_owned(),
+        "%20%09".to_owned(),
+        "Tmdb".to_owned(),
+        "Tmdb.".to_owned(),
+        "Tmdb.%20".to_owned(),
+        ".603".to_owned(),
+        "Tmdb:603".to_owned(),
+        "Tmdb.603,".to_owned(),
+        "T%20mdb.603".to_owned(),
+        "Tmdb.6%0A03".to_owned(),
+        format!("{}.603", "p".repeat(65)),
+        format!("Custom.{}", "v".repeat(257)),
+        (0..33)
+            .map(|n| format!("Tmdb.{n}"))
+            .collect::<Vec<_>>()
+            .join(","),
+    ];
+    invalid.push(
+        (0..32)
+            .map(|_| format!("{}.{}", "p".repeat(64), "v".repeat(256)))
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+    for path in ["/Items".to_owned(), format!("/Users/{USER_ID}/Items")] {
+        let (status, query) = capture_items_filter_query(&path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(query.unwrap().any_provider_id_equals.is_empty());
+
+        for raw in &invalid {
+            let uri = format!("{path}?AnyProviderIdEquals={raw}");
+            let (status, query) = capture_items_filter_query(&uri).await;
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "{path}: invalid exact filter {raw:?}"
+            );
+            assert!(query.is_none(), "invalid identity reached the library");
+        }
+    }
+}
+
+/// The endpoint remains provider-extensible and keeps OR semantics, including
+/// distinct values for one provider. Single-subject conflict checks are client policy.
+#[tokio::test]
+async fn catalog_library_identity_filter_preserves_provider_extensibility() {
+    let (status, query) =
+        items_query("anyProviderIdEquals=Custom_Provider.record.v2,Tmdb.603,Tmdb.604").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        query.unwrap().any_provider_id_equals,
+        [
+            ("Custom_Provider".to_owned(), "record.v2".to_owned()),
+            ("Tmdb".to_owned(), "603".to_owned()),
+            ("Tmdb".to_owned(), "604".to_owned()),
+        ]
+    );
+}
+
+/// With grouping enabled, a provider lookup must keep the matching movie instead
+/// of replacing it with the collection container that the native client cannot play.
+#[tokio::test]
+async fn catalog_library_exact_movie_is_not_replaced_by_its_grouped_collection() {
+    for path in ["/Items".to_owned(), format!("/Users/{USER_ID}/Items")] {
+        for collapse in [
+            "",
+            "&CollapseBoxSetItems=true",
+            "&CollapseBoxSetItems=false",
+        ] {
+            let movie = Uuid::from_u128(0xCA7A106);
+            let library = OkLibrary {
+                item_id: movie,
+                grouped_movie: true,
+                ..Default::default()
+            };
+            let seen = Arc::clone(&library.last_query);
+            let response = create_router(ok_state_with(library))
+                .oneshot(Request::builder()
+                    .uri(format!("{path}?Recursive=true&IncludeItemTypes=Movie&AnyProviderIdEquals=Tmdb.603{collapse}"))
+                    .header("X-Emby-Token", "valid").body(Body::empty()).unwrap())
+                .await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let value = json_body(response).await;
+            assert_eq!(value["Items"][0]["Id"], movie.simple().to_string());
+            let query = seen.lock().unwrap().take().expect("the exact query ran");
+            assert_eq!(query.collapse_box_set_items, Some(false));
+            assert_eq!(
+                query.any_provider_id_equals,
+                [("Tmdb".to_owned(), "603".to_owned())]
+            );
+        }
     }
 }

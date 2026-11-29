@@ -1,0 +1,35 @@
+[package]
+name = "bluefin-karaoke-engine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Server-private, bounded CPU source separation using the official Spleeter 2-stem model"
+
+[features]
+qualification = ["dep:reqwest", "dep:libloading", "dep:zip", "dep:prost"]
+
+[dependencies]
+candle-core = { workspace = true, default-features = false }
+rustfft = { workspace = true, default-features = true }
+sha2-010 = { workspace = true, default-features = true }
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json = { workspace = true, default-features = true }
+thiserror = { workspace = true, default-features = true }
+flate2 = { workspace = true, default-features = false, features = ["rust_backend"] }
+tar = { workspace = true, default-features = true }
+rustix = { workspace = true, default-features = true, features = ["fs", "process"] }
+getrandom = { workspace = true, default-features = true }
+rayon = { workspace = true, default-features = true }
+crc32c = { workspace = true, default-features = true }
+reqwest = { workspace = true, default-features = false, features = ["blocking", "rustls", "json"], optional = true }
+libloading = { workspace = true, default-features = true, optional = true }
+zip = { workspace = true, default-features = false, features = ["deflate"], optional = true }
+prost = { workspace = true, default-features = true, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true, default-features = true }
+
+[[bin]]
+name = "qualify"
+required-features = ["qualification"]
+

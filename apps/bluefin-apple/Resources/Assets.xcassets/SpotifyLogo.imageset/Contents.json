@@ -1,0 +1,22 @@
+{
+  "images": [
+    {
+      "filename": "Spotify-light.png",
+      "idiom": "universal"
+    },
+    {
+      "filename": "Spotify-dark.png",
+      "idiom": "universal",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

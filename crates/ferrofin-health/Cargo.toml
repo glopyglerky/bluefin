@@ -10,14 +10,14 @@ description = "Lean health-check router for Ferrofin (liveness/readiness endpoin
 workspace = true
 
 [dependencies]
-axum.workspace = true
+axum = { workspace = true, default-features = true }
 utoipa.workspace = true
-serde.workspace = true
-async-trait.workspace = true
-tokio = { workspace = true }
+serde = { workspace = true, default-features = true, features = ["derive"] }
+async-trait = { workspace = true, default-features = true }
+tokio = { workspace = true, default-features = true, features = ["full"] }
 tracing.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt"] }
-tower = { workspace = true }
-serde_json.workspace = true
+tokio = { workspace = true, default-features = true, features = ["full", "macros", "rt"] }
+tower = { workspace = true, default-features = true }
+serde_json = { workspace = true, default-features = true }

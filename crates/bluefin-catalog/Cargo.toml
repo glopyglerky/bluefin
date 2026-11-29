@@ -1,0 +1,20 @@
+[package]
+name = "bluefin-catalog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Portable catalog identity and regional access offers with optional hosted adapters"
+
+[features]
+default = []
+http = ["dep:reqwest", "dep:tokio", "serde/std", "serde_json/std", "url/std"]
+
+[dependencies]
+serde = { workspace = true, default-features = false, features = ["derive", "alloc"] }
+serde_json = { workspace = true, default-features = false, features = ["alloc"] }
+url = { workspace = true, default-features = false }
+sha2-010 = { workspace = true, default-features = false }
+reqwest = { workspace = true, default-features = false, features = ["json", "query", "rustls", "stream"], optional = true }
+tokio = { workspace = true, default-features = true, features = ["full"], optional = true }
+base64-022 = { workspace = true, default-features = false, features = ["alloc"] }

@@ -237,6 +237,20 @@ pub struct PlaylistItemsWithAccess {
 /// `BaseItem` return type becomes [`BaseItemEntity`].
 #[async_trait]
 pub trait ItemRepository: Send + Sync {
+    /// Capture a consistent database source generation and its owned input.
+    /// Custom stores without atomic capture support fail closed. The media
+    /// manager must still validate version membership and live authorization.
+    async fn capture_local_source(
+        &self,
+        _item_id: Uuid,
+        _source_id: Uuid,
+        _expected_path: &str,
+    ) -> Result<ferrofin_db::source_pin::OpenedSourceGeneration, ServiceError> {
+        Err(ServiceError::unavailable(
+            "local source capture is unsupported",
+        ))
+    }
+
     /// Retrieves a single item row by id, or `None` if it does not exist.
     async fn retrieve_item(&self, id: Uuid) -> Result<Option<BaseItemEntity>, ServiceError>;
 
@@ -754,6 +768,38 @@ pub trait ItemRepository: Send + Sync {
 
 fn _assert_object_safe_item_repository(_: &dyn ItemRepository) {}
 
+/// A user's parental restrictions as SQL over `BaseItems`, for a statement the
+/// item repository does not build: the Live TV guide reads its own cache, where
+/// upstream's `LiveTvManager.GetPrograms` queries the programme items with
+/// `new InternalItemsQuery(user)`. The predicate is the repository's own, so
+/// the guide and `GET /Items` hide the same rows.
+#[async_trait]
+pub trait ParentalRestrictions: Send + Sync {
+    /// `query` with the restrictions `SetUser` reads from its user's
+    /// preferences (blocked unrated kinds, blocked and allowed tags) loaded,
+    /// or `None` when it has no user or nothing restricts what that user sees.
+    ///
+    /// # Errors
+    ///
+    /// A failed read of the user's preferences.
+    async fn resolve(
+        &self,
+        query: &InternalItemsQuery,
+    ) -> Result<Option<InternalItemsQuery>, ServiceError>;
+
+    /// Pushes the ` AND …` clauses that keep the `BaseItems` rows under
+    /// `alias` a query from [`resolve`](Self::resolve) may list: its maximum
+    /// rating, blocked unrated kinds and inherited tags.
+    fn push_restrictions(
+        &self,
+        qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+        query: &InternalItemsQuery,
+        alias: &str,
+    );
+}
+
+fn _assert_object_safe_parental_restrictions(_: &dyn ParentalRestrictions) {}
+
 /// Writes item rows and their derived data.
 ///
 /// Port of `IItemPersistenceService`. The C# `BaseItem` arguments become
@@ -1178,6 +1224,25 @@ pub trait ItemPersistenceService: Send + Sync {
     ) -> Result<(), ServiceError> {
         let _ = (item_id, images);
         Ok(())
+    }
+
+    /// Adds `image` to the item only while it has no image of that type,
+    /// leaving every other row alone: upstream's `if (!item.HasImage(type))
+    /// item.SetImage(image, 0)`, decided by the write itself so an image
+    /// stored meanwhile is never replaced. Returns whether it was added.
+    ///
+    /// The default adds nothing (stub/fake services).
+    ///
+    /// # Errors
+    ///
+    /// [`ServiceError::Backend`] on a storage failure.
+    async fn add_item_image_if_absent(
+        &self,
+        item_id: Uuid,
+        image: &ItemImageInfo,
+    ) -> Result<bool, ServiceError> {
+        let _ = (item_id, image);
+        Ok(false)
     }
 
     /// [`Self::save_item_images`] for many items, each with its own image
@@ -2627,7 +2692,7 @@ pub struct ItemChildLink {
 /// Returned by
 /// [`ItemPersistenceService::image_metadata_for_items`] and consumed by the
 /// scan's port of C#'s `LibraryManager.ImageNeedsRefresh`, and by its credited
-/// people's image write, which compares each person's whole row set.
+/// people's image write, which looks only for a stored `Primary`.
 #[derive(Debug, Clone)]
 pub struct StoredImageMetadata {
     /// The item the row belongs to.
@@ -2653,11 +2718,11 @@ pub struct StoredImageMetadata {
 pub struct WrittenPerson {
     /// The materialized `Person` item id.
     pub id: Uuid,
-    /// Whether the person's item still lacks a biography — the caller fetches
-    /// details only for these, so a re-scan backfills people scanned before the
-    /// biography feature and never re-fetches an already-enriched person.
+    /// Whether the person's item still lacks a biography. The caller fetches
+    /// details only for these, and only while the person was never refreshed.
     pub needs_details: bool,
-    /// The remote profile-image URL to download, when present.
+    /// The credit's remote profile-image URL, when present: the caller gives
+    /// it to a person that has no `Primary` yet.
     pub image_url: Option<String>,
     /// The remote provider id (TMDB person id) for a biography lookup.
     pub provider_id: Option<i64>,
@@ -2727,8 +2792,7 @@ pub trait PeopleRepository: Send + Sync {
     ///
     /// Returns a [`WrittenPerson`] per credited person so the caller (which has
     /// the HTTP/filesystem access the repository lacks) can download artwork and
-    /// fetch biographies — the `is_new` flag lets it enrich only freshly-created
-    /// people, keeping re-scans cheap.
+    /// fetch biographies for the people still lacking them.
     async fn update_people(
         &self,
         item_id: Uuid,

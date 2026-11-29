@@ -12,19 +12,19 @@ workspace = true
 [dependencies]
 # Live task lifecycle snapshots for WebSocket subscribers; `rt` for the
 # transcode-directory preparation that runs on the blocking pool.
-tokio = { workspace = true, features = ["sync", "rt"] }
+tokio = { workspace = true, default-features = true, features = ["full", "rt", "sync"] }
 ferrofin-model.workspace = true
 ferrofin-db.workspace = true
 ferrofin-common.workspace = true
 ferrofin-util.workspace = true
 ferrofin-keyframes.workspace = true
-async-trait.workspace = true
-thiserror.workspace = true
-uuid.workspace = true
+async-trait = { workspace = true, default-features = true }
+thiserror = { workspace = true, default-features = true }
+uuid = { workspace = true, default-features = true, features = ["serde", "v4"] }
 chrono.workspace = true
-serde.workspace = true
-serde_json.workspace = true
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json = { workspace = true, default-features = true }
 sqlx.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, default-features = true, features = ["full", "macros", "rt"] }

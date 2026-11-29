@@ -1,0 +1,28 @@
+[package]
+name = "bluefin-tv-playback"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = ["server"]
+server = ["dep:axum", "dep:async-trait", "dep:tokio", "dep:futures-util", "dep:tower", "dep:uuid", "dep:url", "dep:subtle"]
+
+[dependencies]
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json = { workspace = true, default-features = true }
+axum = { workspace = true, default-features = true, optional = true }
+async-trait = { workspace = true, default-features = true, optional = true }
+tokio = { workspace = true, default-features = true, features = ["sync", "time", "rt", "macros"], optional = true }
+futures-util = { workspace = true, default-features = true, optional = true }
+tower = { workspace = true, default-features = true, features = ["util"], optional = true }
+uuid = { workspace = true, default-features = true, features = ["v4"], optional = true }
+url = { workspace = true, default-features = true, optional = true }
+subtle = { workspace = true, default-features = true, optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, default-features = true, features = ["test-util", "rt-multi-thread"] }

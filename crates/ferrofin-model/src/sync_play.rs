@@ -341,13 +341,30 @@ pub struct GroupInfoDto {
     /// Gets the group state.
     pub state: GroupStateType,
 
-    /// Gets the participants.
-    pub participants: Vec<String>,
+    /// Gets the participants: each member session's user name, null for an API
+    /// key's session (it has no user). Documented as the contract's string
+    /// items, which Jellyfin's spec also declares while it sends that null.
+    #[schema(value_type = Vec<String>)]
+    pub participants: Vec<Option<String>>,
 
     /// Gets the date when this DTO has been created.
     #[schema(value_type = String, format = "date-time")]
     #[serde(with = "crate::json::datetime")]
     pub last_updated_at: DateTime<Utc>,
+}
+
+/// This session's current room, with a timeline tied to the server clock.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct CurrentRoomPlayback {
+    #[serde(with = "crate::json::guid")]
+    pub group_id: Uuid,
+    pub state: GroupStateType,
+    pub item: Option<SyncPlayQueueItem>,
+    /// Media position as of the anchor. It advances only while Playing.
+    pub position_ticks: i64,
+    #[serde(with = "crate::json::datetime")]
+    pub anchor_time: DateTime<Utc>,
 }
 
 /// A response carrying the server's UTC time (for clock synchronization).
@@ -609,7 +626,8 @@ pub struct UserJoinedUpdate {
     pub group_id: Uuid,
 
     /// Gets the update data (the joining user's name).
-    pub data: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
 }
 
 /// The `UserLeft` variant payload (`SyncPlayUserLeftUpdate`).
@@ -621,8 +639,10 @@ pub struct UserLeftUpdate {
     #[serde(with = "crate::json::guid")]
     pub group_id: Uuid,
 
-    /// Gets the update data (the leaving user's name).
-    pub data: String,
+    /// Gets the update data (the leaving user's name); omitted for an API key's
+    /// session, whose name is null.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
 }
 
 /// The `GroupJoined` variant payload (`SyncPlayGroupJoinedUpdate`).

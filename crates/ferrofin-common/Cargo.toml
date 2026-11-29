@@ -10,12 +10,12 @@ description = "Common infra for Ferrofin (port of MediaBrowser.Common): config, 
 workspace = true
 
 [dependencies]
-thiserror.workspace = true
+thiserror = { workspace = true, default-features = true }
 regex.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, default-features = true, features = ["serde", "v4"] }
 pbkdf2.workspace = true
 rand.workspace = true
-sha2.workspace = true
+sha2 = { workspace = true, default-features = true }
 sha1.workspace = true
 
 [dev-dependencies]
