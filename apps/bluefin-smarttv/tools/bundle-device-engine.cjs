@@ -108,7 +108,8 @@ async function bundle(bindings,vegaDependencies,work,out){
  const config=configuration.mergeConfig(defaults,{
   projectRoot:work,watchFolders:[work,vegaDependencies],maxWorkers:2,resetCache:true,
   cacheStores:[],fileMapCacheDirectory:path.join(work,'.metro-cache'),
-  resolver:{sourceExts:['js'],assetExts:[],platforms:['web'],useWatchman:false},
+  resolver:{sourceExts:['js'],assetExts:[],platforms:['web'],useWatchman:false,
+   nodeModulesPaths:[path.join(vegaDependencies,'node_modules')]},
   transformer:{babelTransformerPath:runtime.resolve('metro-babel-transformer'),enableBabelRCLookup:false},
   serializer:{getModulesRunBeforeMainModule:()=>[]},
  });
