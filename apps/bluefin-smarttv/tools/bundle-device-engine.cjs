@@ -103,9 +103,10 @@ async function bundle(bindings,vegaDependencies,work,out){
   "if (Object.prototype.hasOwnProperty.call(globalThis,'BluefinTVDeviceEngineModule')) throw Error('The TV device engine is already installed.');\n"+
   "Object.defineProperty(globalThis,'BluefinTVDeviceEngineModule',{value:api,writable:false,configurable:false});\n";
  fs.writeFileSync(path.join(work,'entry.js'),entry,{flag:'wx',mode:0o600});
+ fs.mkdirSync(path.join(work,'.metro-cache'),{mode:0o700});
  const defaults=await configuration.getDefaultConfig(work);
  const config=configuration.mergeConfig(defaults,{
-  projectRoot:work,watchFolders:[vegaDependencies],maxWorkers:2,resetCache:true,
+  projectRoot:work,watchFolders:[work,vegaDependencies],maxWorkers:2,resetCache:true,
   cacheStores:[],fileMapCacheDirectory:path.join(work,'.metro-cache'),
   resolver:{sourceExts:['js'],assetExts:[],platforms:['web'],useWatchman:false},
   transformer:{babelTransformerPath:runtime.resolve('metro-babel-transformer'),enableBabelRCLookup:false},
