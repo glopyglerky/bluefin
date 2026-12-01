@@ -1,0 +1,1 @@
+{"$ref":"http://sports.core.api.espn.com/v2/sports/soccer/leagues/esp.1?lang=en&region=us","id":"740","name":"Spanish LALIGA","abbreviation":"LALIGA","slug":"esp.1","season":{"type":{"hasStandings":true,"hasStats":true}},"teams":{"$ref":"http://sports.core.api.espn.com/v2/sports/soccer/leagues/esp.1/seasons/2026/teams?lang=en&region=us"}}

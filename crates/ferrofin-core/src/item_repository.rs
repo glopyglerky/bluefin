@@ -37,8 +37,8 @@ use uuid::Uuid;
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::options::{DescendantQueryRoots, InternalItemsQuery};
 use ferrofin_traits::persistence::{
-    FolderChild, ItemRepository, ItemTypeLookup, ItemWithCounts, PlaylistAccessColumns,
-    PlaylistItemsWithAccess,
+    FolderChild, ItemRepository, ItemTypeLookup, ItemWithCounts, ParentalRestrictions,
+    PlaylistAccessColumns, PlaylistItemsWithAccess,
 };
 
 use crate::aggregate_folder::RootFolderIds;
@@ -589,6 +589,11 @@ impl FerrofinItemRepository {
         }
         if rows.is_empty() || filter.order_by.is_empty() {
             return Ok(rows);
+        }
+        if filter.search_order_by_requested {
+            // Bluefin's explicit ordering includes the same identity tie-break
+            // for materialized folder children as for a direct Items query.
+            return self.sql_ordered_folder_children(rows, filter).await;
         }
         if filter.order_by.iter().all(|(by, _)| {
             matches!(
@@ -2731,6 +2736,7 @@ fn folder_sql_order_query(
             .filter_map(|row| Uuid::parse_str(&row.id).ok())
             .collect(),
         order_by: filter.order_by.clone(),
+        search_order_by_requested: filter.search_order_by_requested,
         group_by_presentation_unique_key: false,
         include_owned_items: true,
         ..Default::default()
@@ -3741,6 +3747,18 @@ fn is_remote_image_path(path: &str) -> bool {
 
 #[async_trait]
 impl ItemRepository for FerrofinItemRepository {
+    async fn capture_local_source(
+        &self,
+        item_id: Uuid,
+        source_id: Uuid,
+        expected_path: &str,
+    ) -> Result<ferrofin_db::source_pin::OpenedSourceGeneration, ServiceError> {
+        self.db
+            .capture_local_source(item_id, source_id, expected_path)
+            .await
+            .map_err(ServiceError::from)
+    }
+
     async fn filter_folder_children(
         &self,
         rows: Vec<BaseItemEntity>,
@@ -4646,6 +4664,32 @@ impl ItemRepository for FerrofinItemRepository {
     }
 }
 
+/// The parental half of [`append_predicates`], for the Live TV guide.
+#[async_trait]
+impl ParentalRestrictions for FerrofinItemRepository {
+    async fn resolve(
+        &self,
+        query: &InternalItemsQuery,
+    ) -> Result<Option<InternalItemsQuery>, ServiceError> {
+        if query.user.is_none() {
+            return Ok(None);
+        }
+        let resolved = crate::query_restrictions::resolve(&self.db, query)
+            .await?
+            .unwrap_or_else(|| query.clone());
+        Ok(crate::translate_query::has_parental_restrictions(&resolved).then_some(resolved))
+    }
+
+    fn push_restrictions(
+        &self,
+        qb: &mut QueryBuilder<Sqlite>,
+        query: &InternalItemsQuery,
+        alias: &str,
+    ) {
+        crate::translate_query::append_parental_restrictions(qb, query, alias);
+    }
+}
+
 /// The distinct `(StreamType, Language)` pairs of the streams of `discs` on the
 /// items `filter` matches (v12.2 `BaseItemRepository.ByName.cs:110-115`).
 ///
@@ -4801,33 +4845,29 @@ fn years_and_ratings_statement(filter: &InternalItemsQuery) -> QueryBuilder<Sqli
     qb
 }
 
-/// The statement [`FerrofinItemRepository::distinct_item_values`] runs: one
-/// `MIN("Value")` per `CleanValue` of `value_type`, over the items `filter`
-/// matches, ordered by that value.
+/// Distinct values over matching items, preserving display spelling per value row.
 ///
-/// `CROSS JOIN` pins the join order to iv → ivm → bi: the values of the type,
-/// their map rows by the map's primary key, the item by its own. Left to
-/// itself the planner — with no `sqlite_stat1` to tell it the user-scope
-/// `TopParentId IN (…)` matches every item there is — pairs every value with
-/// every item under the user's libraries and probes the map for each pair:
-/// 38 genres × 21k items ≈ 800k probes, 820 ms for the genre facet of
-/// `/Items/Filters` on the bench library; pinned, it is one probe per map row
-/// of the type. `item_values_statement_walks_values_then_map_then_items` pins it.
+/// Eligibility belongs to each ItemValueId before MIN(Value) collapses its
+/// CleanValue group: a hidden spelling cannot supply the displayed name.
+/// EXISTS stops at the first visible mapped item instead of evaluating every
+/// item's policy for a widely shared tag. Keep ivm -> bi pinned inside it so a
+/// library scope cannot turn a point lookup into a library-wide scan.
 fn item_values_statement(
     filter: &InternalItemsQuery,
     value_type: ItemValueType,
 ) -> QueryBuilder<Sqlite> {
-    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-        r#"SELECT MIN(iv."Value") FROM "ItemValues" AS iv
-           CROSS JOIN "ItemValuesMap" ivm ON ivm."ItemValueId" = iv."ItemValueId"
-           CROSS JOIN "BaseItems" AS bi ON bi."Id" = ivm."ItemId"
-           WHERE iv."Type" = "#,
-    );
+    let mut qb: QueryBuilder<Sqlite> =
+        QueryBuilder::new(r#"SELECT MIN(iv."Value") FROM "ItemValues" AS iv WHERE iv."Type" = "#);
     qb.push_bind(i64::from(i32::from(value_type)));
-    qb.push(r#" AND bi."Id" <> "#);
+    qb.push(
+        r#" AND EXISTS (
+           SELECT 1 FROM "ItemValuesMap" ivm
+           CROSS JOIN "BaseItems" AS bi ON bi."Id" = ivm."ItemId"
+           WHERE ivm."ItemValueId" = iv."ItemValueId" AND bi."Id" <> "#,
+    );
     qb.push_bind(PLACEHOLDER_ID);
     append_predicates(&mut qb, filter);
-    qb.push(r#" GROUP BY iv."CleanValue" ORDER BY MIN(iv."Value")"#);
+    qb.push(r#") GROUP BY iv."CleanValue" ORDER BY MIN(iv."Value")"#);
     qb
 }
 
@@ -5603,21 +5643,65 @@ mod tests {
                     has_parental_rating: Some(true),
                     ..query.clone()
                 };
+                let selected = repository.get_items(&selector).await.unwrap();
                 assert_eq!(
-                    repository
-                        .get_items(&selector)
-                        .await
-                        .unwrap()
-                        .total_record_count,
-                    2,
-                    "TranslateQuery's explicit HasParentalRating selector skips BlockUnratedItems"
+                    selected.total_record_count, 1,
+                    "hasParentalRating=true keeps the user's BlockUnratedItems, where \
+                     TranslateQuery's selector arm skips it"
                 );
+                assert_eq!(selected.items[0].id, guid_to_db(rated));
             }
             assert!(
                 result.items.iter().any(|item| item.id == guid_to_db(rated)),
                 "a score of zero is rated"
             );
         }
+    }
+
+    /// The guide's seam over [`append_parental_restrictions`]: no user, or a
+    /// user nothing restricts, needs nothing; a saved preference is loaded onto
+    /// the query, a loaded query keeps what it carries, and the clause pushed
+    /// is the repository's own.
+    #[tokio::test]
+    async fn parental_restrictions_load_the_users_saved_preferences() {
+        use ferrofin_db::enums::PreferenceKind;
+        use ferrofin_model::data::UnratedItem;
+        use ferrofin_traits::persistence::ParentalRestrictions as _;
+        let db = test_db().await;
+        let repository = repo(&db);
+        let none = repository.resolve(&InternalItemsQuery::default()).await;
+        assert!(none.unwrap().is_none(), "no user");
+        let user = Arc::new(seed_user_with_defaults(&db, Uuid::new_v4()).await);
+        let query = InternalItemsQuery {
+            user: Some(Arc::clone(&user)),
+            ..Default::default()
+        };
+        let free = repository.resolve(&query).await;
+        assert!(free.unwrap().is_none(), "nothing restricts");
+        crate::user_entity_ext::set_preference(
+            &db,
+            &user.id,
+            PreferenceKind::BlockUnratedItems,
+            &["LiveTvProgram".to_owned()],
+        )
+        .await
+        .unwrap();
+        let resolved = repository
+            .resolve(&query)
+            .await
+            .unwrap()
+            .expect("restricted");
+        assert_eq!(resolved.block_unrated_items, [UnratedItem::LiveTvProgram]);
+        let again = repository.resolve(&resolved).await.unwrap().expect("kept");
+        assert_eq!(again.block_unrated_items, [UnratedItem::LiveTvProgram]);
+        let mut qb = QueryBuilder::<Sqlite>::new("");
+        repository.push_restrictions(&mut qb, &resolved, "bi");
+        let sql = qb.sql();
+        let sql = sql.as_str();
+        assert!(
+            sql.contains(r#"bi."InheritedParentalRatingValue" IS NOT NULL"#),
+            "{sql}"
+        );
     }
 
     #[tokio::test]
@@ -9221,6 +9305,109 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bluefin_explicit_search_order_precedes_paging_without_changing_relevance_default() {
+        use ferrofin_model::dto::SortOrder;
+        use ferrofin_model::live_tv::ItemSortBy;
+        let db = test_db().await;
+        let names = ["Blade Alpha", "Blade Bravo", "Blade", "Blade Charlie"];
+        for (n, name) in (0xA301_u128..).zip(names) {
+            seed_named_item(&db, Uuid::from_u128(n), BaseItemKind::Movie, name).await;
+        }
+        date_rows_by_name(&db, &names).await;
+        let base = InternalItemsQuery {
+            include_item_types: vec![BaseItemKind::Movie],
+            search_term: Some("blade".into()),
+            order_by: vec![(ItemSortBy::DateCreated, SortOrder::Descending)],
+            limit: Some(2),
+            ..Default::default()
+        };
+        let repository = repo(&db);
+        let legacy = repository
+            .get_item_list(&base)
+            .await
+            .expect("default search");
+        assert_eq!(
+            legacy
+                .iter()
+                .filter_map(|row| row.name.as_deref())
+                .collect::<Vec<_>>(),
+            ["Blade", "Blade Charlie"]
+        );
+        let first = repository
+            .get_item_list(&InternalItemsQuery {
+                search_order_by_requested: true,
+                ..base.clone()
+            })
+            .await
+            .expect("first sorted page");
+        let second = repository
+            .get_item_list(&InternalItemsQuery {
+                search_order_by_requested: true,
+                start_index: Some(2),
+                ..base
+            })
+            .await
+            .expect("second sorted page");
+        assert_eq!(
+            first
+                .iter()
+                .filter_map(|row| row.name.as_deref())
+                .collect::<Vec<_>>(),
+            ["Blade Charlie", "Blade"]
+        );
+        assert_eq!(
+            second
+                .iter()
+                .filter_map(|row| row.name.as_deref())
+                .collect::<Vec<_>>(),
+            ["Blade Bravo", "Blade Alpha"]
+        );
+        assert!(
+            first
+                .iter()
+                .all(|left| second.iter().all(|right| left.id != right.id))
+        );
+    }
+
+    #[tokio::test]
+    async fn bluefin_explicit_search_sort_breaks_page_boundary_ties_by_identity() {
+        use ferrofin_model::dto::SortOrder;
+        use ferrofin_model::live_tv::ItemSortBy;
+        let db = test_db().await;
+        for (id, name) in [(0xA40F, "Blade Alpha"), (0xA401, "Blade Zebra")] {
+            seed_named_item(&db, Uuid::from_u128(id), BaseItemKind::Movie, name).await;
+        }
+        sqlx::query(
+            r#"UPDATE "BaseItems" SET "SortName" = lower("Name"),
+            "CleanName" = lower("Name"), "DateCreated" = '2020-01-01 00:00:00'"#,
+        )
+        .execute(db.writer())
+        .await
+        .expect("equal dates");
+        let mut query = InternalItemsQuery {
+            include_item_types: vec![BaseItemKind::Movie],
+            search_term: Some("blade".into()),
+            search_order_by_requested: true,
+            order_by: vec![(ItemSortBy::DateCreated, SortOrder::Descending)],
+            limit: Some(1),
+            ..Default::default()
+        };
+        let repository = repo(&db);
+        let first = repository
+            .get_item_list(&query)
+            .await
+            .expect("first tied page");
+        query.start_index = Some(1);
+        let second = repository
+            .get_item_list(&query)
+            .await
+            .expect("second tied page");
+        assert_eq!(first[0].name.as_deref(), Some("Blade Zebra"));
+        assert_eq!(second[0].name.as_deref(), Some("Blade Alpha"));
+        assert_ne!(first[0].id, second[0].id);
+    }
+
+    #[tokio::test]
     async fn is_liked_uses_upstreams_min_like_value_of_six_point_five() {
         // `UserItemData.MinLikeValue` is 6.5, so a 6.5 rating is liked and a 6 is
         // not; a whole-number threshold of 7 would drop 6.5 and 6.9.
@@ -9961,9 +10148,80 @@ mod tests {
         }
     }
 
+    /// A display spelling is eligible only through its own visible mapping,
+    /// before CleanValue grouping. A hidden earlier mapping must neither leak
+    /// its spelling nor suppress a later visible mapping of a shared value.
+    #[rstest::rstest]
+    #[case(ItemValueType::Tags)]
+    #[case(ItemValueType::Genre)]
+    #[tokio::test]
+    async fn item_value_facets_keep_only_visible_spellings(#[case] value_type: ItemValueType) {
+        let db = test_db().await;
+        let repository = repo(&db);
+        let library_a = Uuid::from_u128(0xAF01);
+        let library_b = Uuid::from_u128(0xAF02);
+        let other_library = Uuid::from_u128(0xAF10);
+        let blocked = Uuid::from_u128(0xAF11);
+        let untagged = Uuid::from_u128(0xAF12);
+        let visible = Uuid::from_u128(0xAF20);
+        for (id, library) in [
+            (other_library, library_b),
+            (blocked, library_a),
+            (untagged, library_a),
+            (visible, library_a),
+        ] {
+            seed_top_parented_item(&db, id, BaseItemKind::Movie, "Fixture", library).await;
+        }
+        for id in [other_library, blocked, visible] {
+            seed_item_value(&db, id, ItemValueType::Tags, "safe").await;
+        }
+        seed_item_value(&db, blocked, ItemValueType::Tags, "blocked").await;
+        for (item, value) in [
+            (other_library, "SCI-FI"),
+            (visible, "Sci-Fi"),
+            (other_library, "shared"),
+            (visible, "shared"),
+            (blocked, "BlockedOnly"),
+            (untagged, "UntaggedOnly"),
+        ] {
+            seed_item_value(&db, item, value_type, value).await;
+        }
+        for (library, spelling) in [(library_a, "Sci-Fi"), (library_b, "SCI-FI")] {
+            let filter = InternalItemsQuery {
+                include_item_types: vec![BaseItemKind::Movie],
+                top_parent_ids: vec![library],
+                include_inherited_tags: vec!["safe".to_owned()],
+                exclude_inherited_tags: vec!["blocked".to_owned()],
+                ..InternalItemsQuery::default()
+            };
+            let actual = repository
+                .distinct_item_values(&filter, value_type)
+                .await
+                .expect("scoped facets");
+            let mut expected = vec![spelling.to_owned(), "shared".to_owned()];
+            if value_type == ItemValueType::Tags {
+                expected.push("safe".to_owned());
+            }
+            expected.sort();
+            assert_eq!(actual, expected);
+        }
+        let denied = InternalItemsQuery {
+            top_parent_ids: vec![library_a],
+            include_inherited_tags: vec!["no matching grant".to_owned()],
+            ..InternalItemsQuery::default()
+        };
+        assert_eq!(
+            repository
+                .distinct_item_values(&denied, value_type)
+                .await
+                .expect("denied facets"),
+            Vec::<String>::new()
+        );
+    }
+
     /// Plan pin for the tag facet (`/Items/Filters2`; the legacy facet set's
-    /// genres and tags run the same statement): the `CROSS JOIN` order holds,
-    /// the type's values first, then their map rows, then each item by a point
+    /// genres and tags run the same statement): the value seek and inner
+    /// `CROSS JOIN` order hold, followed by each mapped item through a point
     /// probe on its `Id` (the primary key, or under a user scope
     /// `IX_BaseItems_Type_TopParentId_Id` ending in `Id=?`).
     #[tokio::test]
@@ -16290,3 +16548,82 @@ mod folder_sort_key_tests;
 #[cfg(test)]
 #[path = "item_repository/folder_sql_order_tests.rs"]
 mod folder_sql_order_tests;
+
+#[cfg(test)]
+mod home_favorite_or_liked_tests {
+    use super::*;
+    use crate::test_support::{
+        seed_library_over, seed_named_item, seed_user_data, seed_user_with_defaults, test_db,
+    };
+
+    #[tokio::test]
+    async fn home_liked_baselines_include_rating_only_and_are_scoped_to_the_viewer() {
+        let db = test_db().await;
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let user_a = Arc::new(seed_user_with_defaults(&db, a).await);
+        let user_b =
+            Arc::new(crate::test_support::seed_named_user(&db, b, "other-home-user").await);
+        crate::test_support::grant_default_permissions(&db, b).await;
+        let liked = Uuid::new_v4();
+        let favorite = Uuid::new_v4();
+        let low = Uuid::new_v4();
+        for (id, name) in [
+            (liked, "Liked"),
+            (favorite, "Favorite"),
+            (low, "Below threshold"),
+        ] {
+            seed_named_item(&db, id, BaseItemKind::Movie, name).await;
+            seed_user_data(&db, a, id, false, None).await;
+        }
+        let library = seed_library_over(&db, &[liked, favorite, low]).await;
+        sqlx::query(r#"UPDATE "UserData" SET "Rating" = 6.5, "Likes" = 0 WHERE "UserId" = ? AND "ItemId" = ?"#)
+            .bind(guid_to_db(a)).bind(guid_to_db(liked)).execute(db.writer()).await.unwrap();
+        sqlx::query(
+            r#"UPDATE "UserData" SET "IsFavorite" = 1 WHERE "UserId" = ? AND "ItemId" = ?"#,
+        )
+        .bind(guid_to_db(a))
+        .bind(guid_to_db(favorite))
+        .execute(db.writer())
+        .await
+        .unwrap();
+        sqlx::query(r#"UPDATE "UserData" SET "Rating" = 6.4, "Likes" = 1 WHERE "UserId" = ? AND "ItemId" = ?"#)
+            .bind(guid_to_db(a)).bind(guid_to_db(low)).execute(db.writer()).await.unwrap();
+        let repo = FerrofinItemRepository::new(
+            db.clone(),
+            Arc::new(crate::item_type_lookup::ItemTypeLookup::new()),
+        );
+        let query = |user, wanted| InternalItemsQuery {
+            parent_id: library,
+            recursive: true,
+            user: Some(user),
+            is_favorite_or_liked: Some(wanted),
+            include_item_types: vec![BaseItemKind::Movie],
+            ..Default::default()
+        };
+        let as_ids = |rows: Vec<BaseItemEntity>| {
+            rows.into_iter()
+                .map(|row| Uuid::parse_str(&row.id).unwrap())
+                .collect::<std::collections::HashSet<_>>()
+        };
+        assert_eq!(
+            as_ids(
+                repo.get_item_list(&query(user_a.clone(), true))
+                    .await
+                    .unwrap()
+            ),
+            std::collections::HashSet::from([liked, favorite])
+        );
+        assert_eq!(
+            as_ids(repo.get_item_list(&query(user_a, false)).await.unwrap()),
+            std::collections::HashSet::from([low])
+        );
+        assert!(
+            repo.get_item_list(&query(user_b, true))
+                .await
+                .unwrap()
+                .is_empty(),
+            "one account's ratings must never seed another account's Home"
+        );
+    }
+}

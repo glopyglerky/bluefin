@@ -93,6 +93,28 @@ pub trait TranscodeChild: Send + Sync {
     async fn kill(&self) -> Result<(), String>;
 }
 
+#[async_trait]
+impl<T: TranscodeChild + ?Sized> TranscodeChild for Arc<T> {
+    fn has_exited(&self) -> bool {
+        (**self).has_exited()
+    }
+    fn exit_code(&self) -> Option<i32> {
+        (**self).exit_code()
+    }
+    async fn wait(&self) -> i32 {
+        (**self).wait().await
+    }
+    fn progress(&self) -> Option<super::progress::FfmpegProgress> {
+        (**self).progress()
+    }
+    async fn write_stdin(&self, bytes: &[u8]) -> Result<(), String> {
+        (**self).write_stdin(bytes).await
+    }
+    async fn kill(&self) -> Result<(), String> {
+        (**self).kill().await
+    }
+}
+
 /// Compile-time assertion that [`TranscodeChild`] is object-safe.
 fn _assert_object_safe_transcode_child(_: &dyn TranscodeChild) {}
 
@@ -109,6 +131,24 @@ pub trait SegmentTranscoder: Send + Sync {
     ///
     /// Returns an error string if the process cannot be spawned.
     async fn start_transcode(&self, req: &SpawnRequest) -> Result<Box<dyn TranscodeChild>, String>;
+
+    /// Publish process ownership before any post-spawn suspension or failure.
+    /// Implementors that suspend after spawning must override this method and
+    /// call `register` immediately after acquiring the actual child. The default
+    /// covers synchronous/fake spawns without a post-spawn await.
+    async fn start_registered(
+        &self,
+        req: &SpawnRequest,
+        register: &(dyn Fn(Arc<dyn TranscodeChild>) + Send + Sync),
+    ) -> Result<(), String> {
+        register(Arc::from(self.start_transcode(req).await?));
+        Ok(())
+    }
+
+    /// A private source binding cannot be controlled through generic legacy stop.
+    fn has_private_input(&self) -> bool {
+        false
+    }
 }
 
 /// Compile-time assertion that [`SegmentTranscoder`] is object-safe.
@@ -134,6 +174,9 @@ pub struct FakeScript {
     /// Whether the child has already exited when handed back. When `false`, the
     /// child stays running until [`FakeTranscodeChild::finish`] is called.
     pub exits_immediately: bool,
+    /// Files to write when a still-running child is killed: what ffmpeg's
+    /// graceful `q` exit finalises, cut short.
+    pub kill_files: Vec<String>,
 }
 
 /// A [`SegmentTranscoder`] that writes fake segment files instead of spawning
@@ -275,7 +318,12 @@ impl TranscodeChild for FakeTranscodeChild {
 
     async fn kill(&self) -> Result<(), String> {
         self.killed.store(true, Ordering::SeqCst);
-        self.exited.store(true, Ordering::SeqCst);
+        if !self.exited.swap(true, Ordering::SeqCst) {
+            for name in &self.fake.script.kill_files {
+                std::fs::write(self.output_dir.join(name), b"cut short\n")
+                    .map_err(|e| format!("fake write {name}: {e}"))?;
+            }
+        }
         Ok(())
     }
 }

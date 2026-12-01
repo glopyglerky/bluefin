@@ -1,0 +1,25 @@
+[package]
+name = "bluefin-iroh-server"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum = { workspace = true, default-features = true }
+futures-util = { workspace = true, default-features = true }
+httparse = { workspace = true, default-features = true }
+iroh = { workspace = true, default-features = false, features = ["tls-ring"] }
+libc = { workspace = true, default-features = true }
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json = { workspace = true, default-features = true }
+tokio = { workspace = true, default-features = true, features = ["full"] }
+tower = { workspace = true, default-features = true, features = ["util"] }
+
+[dev-dependencies]
+tempfile = { workspace = true, default-features = true }
+sha2 = { workspace = true, default-features = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,31 @@
+Original source legal comments for androidx.loader:loader:1.1.0
+Source archive: https://dl.google.com/dl/android/maven2/androidx/loader/loader/1.1.0/loader-1.1.0-sources.jar
+Source archive SHA-256: ea3e81a92ae95c9e268d7ded9716b795643e3fa99ce03e13c88775083fb466ed
+
+The headings and member lists below are generated. Each comment block is retained verbatim. This archive-wide attribution does not assert that every source file is linked.
+
+Comment SHA-256: 768f8c7388691bf175d55d8107d3bb9cd7c64ac1f74411309d0b138fa9895cb0
+Members:
+- androidx/loader/app/LoaderManager.java
+- androidx/loader/app/LoaderManagerImpl.java
+- androidx/loader/content/AsyncTaskLoader.java
+- androidx/loader/content/CursorLoader.java
+- androidx/loader/content/Loader.java
+- androidx/loader/content/ModernAsyncTask.java
+
+/*
+ * Copyright 2018 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+

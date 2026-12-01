@@ -1,0 +1,113 @@
+Original source legal comments for androidx.appcompat:appcompat-resources:1.2.0
+Source archive: https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat-resources/1.2.0/appcompat-resources-1.2.0-sources.jar
+Source archive SHA-256: 2deb19e61f184904d1880f67a355da562516b5e5251dc55156eab94039244f09
+
+The headings and member lists below are generated. Each comment block is retained verbatim. This archive-wide attribution does not assert that every source file is linked.
+
+Comment SHA-256: 53082e800843aed238b7aade7fd4d9927b641988d2db1e66c112c4f5f6074781
+Members:
+- androidx/appcompat/content/res/AppCompatResources.java
+
+/*
+ * Copyright 2016 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 9d0f46e29c70c3c5e1bf9827a8b6f89dd4633da52ce437ab334a833487c84e14
+Members:
+- androidx/appcompat/graphics/drawable/AnimatedStateListDrawableCompat.java
+- androidx/appcompat/graphics/drawable/DrawableContainer.java
+- androidx/appcompat/graphics/drawable/StateListDrawable.java
+
+/*
+ * Copyright (C) 2018 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 112331fa20ed11a2311644f2b9cef74da0274eac198f18ec6b16bac4e6f82613
+Members:
+- androidx/appcompat/graphics/drawable/DrawableWrapper.java
+- androidx/appcompat/widget/DrawableUtils.java
+- androidx/appcompat/widget/TintInfo.java
+
+/*
+ * Copyright (C) 2014 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: f522a5228a4efd49ff1fba81fa2fba84dd5864ae3a85ed3af016abb700aa49f9
+Members:
+- androidx/appcompat/widget/ResourceManagerInternal.java
+
+/*
+ * Copyright (C) 2019 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 3eef9d928917c18427704cbdf31a57e9548a88a918cbb3924a2cfbff04a86ffd
+Members:
+- androidx/appcompat/widget/ResourcesWrapper.java
+- androidx/appcompat/widget/TintContextWrapper.java
+- androidx/appcompat/widget/TintResources.java
+- androidx/appcompat/widget/VectorEnabledTintResources.java
+
+/*
+ * Copyright (C) 2015 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+

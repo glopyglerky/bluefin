@@ -13,21 +13,21 @@ workspace = true
 if-addrs.workspace = true
 ferrofin-model.workspace = true
 ferrofin-util.workspace = true
-serde.workspace = true
-thiserror.workspace = true
+serde = { workspace = true, default-features = true, features = ["derive"] }
+thiserror = { workspace = true, default-features = true }
 fancy-regex.workspace = true
 percent-encoding.workspace = true
 tracing.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, default-features = true, features = ["full"] }
 
 [dev-dependencies]
 # Paused-clock tests of the network-change wait (tokio::time::pause).
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, default-features = true, features = ["full", "test-util"] }
 rstest.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, default-features = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-libc.workspace = true
+libc = { workspace = true, default-features = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

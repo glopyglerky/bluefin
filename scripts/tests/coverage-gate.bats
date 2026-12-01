@@ -77,3 +77,13 @@ gated() { awk '{print $4}' "$BATS_TEST_TMPDIR/calls" | sort | paste -sd' '; }
   run "$SCRIPT" bogus
   [ "$status" -eq 2 ]
 }
+
+@test "local-assist uses its Cargo package name and keeps folder-based exclusions" {
+  mkdir "$TREE/crates/local-assist"
+  run "$SCRIPT" rest
+  [ "$status" -eq 0 ]
+  [ "$(gated)" = "bluefin-local-assist ferrofin-db ferrofin-util" ]
+  grep -- '-p bluefin-local-assist --locked --fail-under-lines 80' "$BATS_TEST_TMPDIR/calls" |
+    grep -q -- '--ignore-filename-regex (crates/(ferrofin-api|ferrofin-core|ferrofin-db|ferrofin-extensions|ferrofin-livetv|ferrofin-traits|ferrofin-util|ferrofin-wasm)|apps)/'
+  grep -- '-p ferrofin-db ' "$BATS_TEST_TMPDIR/calls" | grep -q 'local-assist'
+}

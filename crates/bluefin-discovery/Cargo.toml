@@ -1,0 +1,22 @@
+[package]
+name = "bluefin-discovery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Server-owned optional catalog discovery and request adapters"
+
+[dependencies]
+bluefin-catalog = { workspace = true, default-features = false, features = ["http"] }
+bluefin-contract = { workspace = true, default-features = true }
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json = { workspace = true, default-features = true }
+uuid = { workspace = true, default-features = true, features = ["serde", "v4"] }
+tokio = { workspace = true, default-features = true, features = ["full"] }
+reqwest = { workspace = true, default-features = false, features = ["json", "query", "rustls", "stream"] }
+url = { workspace = true, default-features = true }
+thiserror = { workspace = true, default-features = true }
+
+[dev-dependencies]
+axum = { workspace = true, default-features = true }
+tempfile = { workspace = true, default-features = true }

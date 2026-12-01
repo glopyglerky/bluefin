@@ -1,0 +1,20 @@
+[
+  {
+    "id": "public-live-ebs",
+    "name": "EBS",
+    "description": "European Union news, public events and recorded coverage. Audio languages vary by programme.",
+    "streamUrl": "https://streams.prd.commavservices.eu/live/ebs/index.m3u8",
+    "sourceUrl": "https://audiovisual.ec.europa.eu/en/ebs/live/1",
+    "licenseUrl": "https://audiovisual.ec.europa.eu/en/conditions-of-use",
+    "credit": "Source: European Union audiovisual service. CC BY 4.0 unless the broadcaster marks an exception. Presented unchanged; no endorsement implied."
+  },
+  {
+    "id": "public-live-ebsplus",
+    "name": "EBS+",
+    "description": "Additional European Union event coverage. The broadcaster may show a holding screen between events.",
+    "streamUrl": "https://streams.prd.commavservices.eu/live/ebsplus/index.m3u8",
+    "sourceUrl": "https://audiovisual.ec.europa.eu/en/ebs/live/2",
+    "licenseUrl": "https://audiovisual.ec.europa.eu/en/conditions-of-use",
+    "credit": "Source: European Union audiovisual service. CC BY 4.0 unless the broadcaster marks an exception. Presented unchanged; no endorsement implied."
+  }
+]

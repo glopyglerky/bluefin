@@ -838,14 +838,12 @@ fn push_rating_limit(qb: &mut QueryBuilder<Sqlite>, alias: &str, score: i64, sub
 /// Split out so [`build_query`] and the count path share the exact same WHERE.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn append_predicates(qb: &mut QueryBuilder<Sqlite>, filter: &InternalItemsQuery) {
-    // TranslateQuery's explicit rating selector bypasses the unrated-kind
-    // clause. Access-only queries (counts and related media) retain it.
-    if filter.has_parental_rating == Some(true) {
-        append_max_parental_rating(qb, filter, "bi");
-        append_inherited_tags(qb, filter, "bi");
-    } else {
-        append_parental_restrictions(qb, filter, "bi");
-    }
+    // Divergence (owner decision 2026-10-31, gl-954): upstream's
+    // `HasParentalRating == true` arm (`TranslateQuery.cs:709-720`) skips
+    // `BlockUnratedItems`, so one request parameter switched a user's unrated
+    // block off. A request may narrow a parental restriction, never widen it
+    // (as `max_parental_limit` clamps `maxOfficialRating`), so every arm keeps it.
+    append_parental_restrictions(qb, filter, "bi");
     // Every arm of the chain applies the minimum. The last one
     // (`TranslateQuery.cs:755-759`) keeps only the unrated items for
     // `hasParentalRating=false`, and only when no bound and no unrated-kind
@@ -2226,7 +2224,14 @@ fn append_user_data_predicates(qb: &mut QueryBuilder<Sqlite>, filter: &InternalI
         push_user_data_exists(qb, &uid, r#"ud."IsFavorite" = 1"#, want);
     }
     if let Some(want) = filter.is_favorite_or_liked {
-        push_user_data_exists(qb, &uid, r#"ud."IsFavorite" = 1"#, want);
+        // Likes is derived from the numeric rating, just as the folder path
+        // does. A nullable persisted Likes column is not the source property.
+        push_user_data_exists(
+            qb,
+            &uid,
+            r#"(ud."IsFavorite" = 1 OR ud."Rating" >= 6.5)"#,
+            want,
+        );
     }
     if let Some(want) = filter.is_liked {
         // `UserItemData.MinLikeValue` is 6.5 on the 0-10 rating scale, not 7 — a
@@ -3272,6 +3277,14 @@ pub(crate) fn append_order_by(qb: &mut QueryBuilder<Sqlite>, filter: &InternalIt
         qb.push(r#"(CASE WHEN bi."ParentId" = "#)
             .push_bind(guid_to_db(aggregate))
             .push(" THEN 1 ELSE 0 END), ");
+    }
+
+    if filter.search_order_by_requested && !ordered.is_empty() {
+        // Bluefin's explicit opt-in sorts the entire filtered result before
+        // LIMIT/OFFSET. The identity tie-break keeps adjacent pages disjoint.
+        push_caller_keys(qb, &ordered, filter, false);
+        qb.push(r#", bi."Id" ASC"#);
+        return;
     }
 
     if let Some(term) = search_term {

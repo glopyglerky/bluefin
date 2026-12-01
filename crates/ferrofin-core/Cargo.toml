@@ -19,18 +19,18 @@ ferrofin-naming.workspace = true
 ferrofin-providers.workspace = true
 ferrofin-keyframes.workspace = true
 ferrofin-networking.workspace = true
-async-trait.workspace = true
+async-trait = { workspace = true, default-features = true }
 # `catch_unwind` on a future: a served lane refresh or a scheduled task that
 # panics fails alone.
-futures-util.workspace = true
-tokio = { workspace = true }
+futures-util = { workspace = true, default-features = true }
+tokio = { workspace = true, default-features = true, features = ["full"] }
 notify.workspace = true
 sqlx.workspace = true
-serde.workspace = true
-serde_json.workspace = true
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json = { workspace = true, default-features = true }
 quick-xml.workspace = true
-thiserror.workspace = true
-uuid.workspace = true
+thiserror = { workspace = true, default-features = true }
+uuid = { workspace = true, default-features = true, features = ["serde", "v4"] }
 chrono.workspace = true
 # Root linguistic comparison for UserViewBuilder literal name filters.
 icu_collator.workspace = true
@@ -41,25 +41,25 @@ tracing.workspace = true
 # Deep-internal scan metrics (docs/conventions/METRICS.md rule 8): the OTel API
 # only; the pipeline lives in ferrofin-metrics.
 opentelemetry.workspace = true
-reqwest.workspace = true
-sha2.workspace = true
+reqwest = { workspace = true, default-features = false, features = ["json", "query", "rustls", "stream"] }
+sha2 = { workspace = true, default-features = true }
 # The photo embedded-information provider (EXIF) runs during the scan.
 ferrofin-drawing.workspace = true
 # Embedded lyrics (SYLT, file order) for the scan's lyric pick.
 lofty.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-libc.workspace = true
+libc = { workspace = true, default-features = true }
 
 [dev-dependencies]
 # Paused-clock debounce tests (tokio::time::pause / start_paused).
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, default-features = true, features = ["full", "test-util"] }
 # `rate_limit::test_support::skip_backoff`, for tests whose fake provider fails.
 ferrofin-providers = { workspace = true, features = ["test-util"] }
 ferrofin-drawing.workspace = true
-image.workspace = true
+image = { workspace = true, default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
 rstest.workspace = true
-tempfile.workspace = true
+tempfile = { workspace = true, default-features = true }
 # Span-coverage smoke tests: in-memory OTel span exporter + a scoped subscriber.
 opentelemetry.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }

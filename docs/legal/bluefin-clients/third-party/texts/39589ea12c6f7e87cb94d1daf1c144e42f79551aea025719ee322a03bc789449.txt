@@ -1,0 +1,77 @@
+Original source legal comments for androidx.biometric:biometric:1.1.0
+Source archive: https://dl.google.com/dl/android/maven2/androidx/biometric/biometric/1.1.0/biometric-1.1.0-sources.jar
+Source archive SHA-256: a34841717766cd97c36f708763ead26c79a9721129ffd87c57c99fea10a8f9e0
+
+The headings and member lists below are generated. Each comment block is retained verbatim. This archive-wide attribution does not assert that every source file is linked.
+
+Comment SHA-256: 575ee5739171b0a546eb044c10ef188f605a1e8c975a728a6072f61ed2658e94
+Members:
+- androidx/biometric/AuthenticationCallbackProvider.java
+- androidx/biometric/AuthenticatorUtils.java
+- androidx/biometric/BiometricErrorData.java
+- androidx/biometric/BiometricViewModel.java
+- androidx/biometric/CancellationSignalProvider.java
+- androidx/biometric/CryptoObjectUtils.java
+- androidx/biometric/KeyguardUtils.java
+- androidx/biometric/PackageUtils.java
+
+/*
+ * Copyright 2020 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 768f8c7388691bf175d55d8107d3bb9cd7c64ac1f74411309d0b138fa9895cb0
+Members:
+- androidx/biometric/BiometricFragment.java
+- androidx/biometric/BiometricPrompt.java
+- androidx/biometric/FingerprintDialogFragment.java
+
+/*
+ * Copyright 2018 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 0fb76639cf65ffb51bcc4bdf5c15623ef6cd1c4ae400c99fcf32187123bbc35c
+Members:
+- androidx/biometric/BiometricManager.java
+- androidx/biometric/DeviceUtils.java
+- androidx/biometric/ErrorUtils.java
+
+/*
+ * Copyright 2019 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+

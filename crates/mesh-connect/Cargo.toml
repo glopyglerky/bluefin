@@ -1,0 +1,56 @@
+[package]
+name = "mesh-connect"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "Bounded one-use mesh invitation codecs and pinned post-quantum native connections"
+
+[features]
+default = ["images"]
+images = ["dep:image", "dep:qrcode", "dep:rqrr"]
+pqc = ["dep:iroh", "dep:tokio", "dep:rustls", "dep:tokio-rustls", "dep:rustls-provider-rustcrypto-pq", "dep:ml-dsa", "dep:getrandom", "dep:zeroize", "dep:yasna", "dep:time", "dep:x509-parser", "dep:hkdf"]
+native = ["pqc"]
+# Native account journal, pooled PQ control/media, and bounded loopback decoder bridge.
+native-account = ["native", "images", "dep:base64-022", "dep:httparse", "tokio/rt-multi-thread", "tokio/macros"]
+browser = ["pqc", "dep:n0-future"]
+
+[dependencies]
+base64-022 = { workspace = true, default-features = true, optional = true }
+httparse = { workspace = true, default-features = true, optional = true }
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json = { workspace = true, default-features = true }
+sha2 = { workspace = true, default-features = true }
+subtle = { workspace = true, default-features = false }
+thiserror = { workspace = true, default-features = true }
+url = { workspace = true, default-features = true }
+image = { workspace = true, default-features = false, features = ["png", "jpeg"], optional = true }
+qrcode = { workspace = true, default-features = false, optional = true }
+rqrr = { workspace = true, default-features = false, optional = true }
+iroh = { workspace = true, default-features = false, features = ["tls-ring"], optional = true }
+tokio = { workspace = true, default-features = true, features = ["io-util", "sync"], optional = true }
+rustls = { workspace = true, default-features = false, features = ["std"], optional = true }
+tokio-rustls = { workspace = true, default-features = false, optional = true }
+rustls-provider-rustcrypto-pq = { workspace = true, default-features = true, optional = true }
+ml-dsa = { workspace = true, default-features = true, features = ["zeroize"], optional = true }
+getrandom = { workspace = true, default-features = true, features = ["sys_rng"], optional = true }
+zeroize = { workspace = true, default-features = true, features = ["derive"], optional = true }
+yasna = { workspace = true, default-features = true, features = ["time"], optional = true }
+time = { workspace = true, default-features = true, optional = true }
+x509-parser = { workspace = true, default-features = false, optional = true }
+hkdf = { workspace = true, default-features = true, optional = true }
+
+n0-future = { workspace = true, default-features = true, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true, default-features = true, features = ["io-util", "time", "net", "rt", "sync"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { workspace = true, default-features = true, features = ["sys_rng", "wasm_js"], optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, default-features = true, features = ["macros", "rt-multi-thread"] }
+
+[[example]]
+name = "device-public-identity"
+required-features = ["native"]

@@ -341,13 +341,180 @@ pub struct GroupInfoDto {
     /// Gets the group state.
     pub state: GroupStateType,
 
-    /// Gets the participants.
-    pub participants: Vec<String>,
+    /// Gets the participants: each member session's user name, null for an API
+    /// key's session (it has no user). Documented as the contract's string
+    /// items, which Jellyfin's spec also declares while it sends that null.
+    #[schema(value_type = Vec<String>)]
+    pub participants: Vec<Option<String>>,
 
     /// Gets the date when this DTO has been created.
     #[schema(value_type = String, format = "date-time")]
     #[serde(with = "crate::json::datetime")]
     pub last_updated_at: DateTime<Utc>,
+}
+
+/// This session's current room, with a timeline tied to the server clock.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct CurrentRoomPlayback {
+    /// The authenticated session's current SyncPlay group.
+    #[serde(with = "crate::json::guid")]
+    pub group_id: Uuid,
+    /// The room's current playback or buffering state.
+    pub state: GroupStateType,
+    /// The active queue occurrence, if the room has one.
+    pub item: Option<SyncPlayQueueItem>,
+    /// Media position as of the anchor. It advances only while Playing.
+    pub position_ticks: i64,
+    /// Server UTC time at which `position_ticks` was measured.
+    #[serde(with = "crate::json::datetime")]
+    pub anchor_time: DateTime<Utc>,
+    /// Versioned, bounded queue for independently authenticated music clients.
+    /// Older or oversized queues can still use the ordinary video timeline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<RoomQueueSnapshot>,
+}
+
+/// The queue and its playback turn are read under the same room lock.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct RoomQueueSnapshot {
+    /// Version of this queue snapshot contract.
+    pub version: u32,
+    /// Revision used to reject edits based on an obsolete queue.
+    pub revision: Uuid,
+    /// Identity of the current playback turn, including repeated occurrences.
+    pub playback_id: Uuid,
+    /// Ordered queue occurrences, with independent playlist item identities.
+    pub playlist: Vec<SyncPlayQueueItem>,
+    /// Index of the active occurrence, or a negative value when none is active.
+    pub playing_item_index: i32,
+    /// Current room repeat policy.
+    pub repeat_mode: GroupRepeatMode,
+    /// Current room shuffle policy.
+    pub shuffle_mode: GroupShuffleMode,
+}
+
+/// A duplicate media UUID is not a queue occurrence; repeating the same queue
+/// occurrence is a new playback turn. Both identities must survive the request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct RoomQueueExpectation {
+    /// Queue revision the caller observed.
+    pub revision: Uuid,
+    /// Playback turn the caller observed.
+    pub playback_id: Uuid,
+    /// Active playlist occurrence the caller observed, if any.
+    pub playlist_item_id: Option<Uuid>,
+}
+
+/// An authenticated queue command conditional on the caller's observed state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+pub struct RoomQueueRequest {
+    /// Queue and playback identities that must still match the room.
+    pub expected: RoomQueueExpectation,
+    /// The requested queue or playback change.
+    pub command: RoomQueueCommand,
+}
+
+/// Bluefin's observed queue controls use the existing SyncPlay reducer. The
+/// legacy Jellyfin request and response contracts remain unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "Kind",
+    rename_all = "PascalCase",
+    rename_all_fields = "PascalCase",
+    deny_unknown_fields
+)]
+pub enum RoomQueueCommand {
+    /// Replace the room queue and select its initial playback position.
+    Replace {
+        /// Media identities to enqueue in order; duplicates are separate occurrences.
+        items: Vec<Uuid>,
+        /// Initial queue index.
+        index: u32,
+        /// Initial media position in server ticks.
+        position_ticks: i64,
+        /// Optional replacement repeat policy.
+        repeat_mode: Option<GroupRepeatMode>,
+        /// Optional replacement shuffle policy.
+        shuffle_mode: Option<GroupShuffleMode>,
+    },
+    /// Insert media into the current queue.
+    Enqueue {
+        /// Media identities to insert in order.
+        items: Vec<Uuid>,
+        /// Whether to insert after the active occurrence instead of at the end.
+        next: bool,
+    },
+    /// Select an exact queue occurrence.
+    Select {
+        /// Playlist occurrence to make active.
+        playlist_item_id: Uuid,
+    },
+    /// Move an exact queue occurrence.
+    Move {
+        /// Playlist occurrence to move.
+        playlist_item_id: Uuid,
+        /// Destination queue index.
+        index: u32,
+    },
+    /// Remove selected queue occurrences.
+    Remove {
+        /// Exact playlist occurrences to remove.
+        playlist_item_ids: Vec<Uuid>,
+    },
+    /// Replace the order of the existing queue occurrences.
+    Reorder {
+        /// Existing playlist occurrences in the requested order.
+        playlist_item_ids: Vec<Uuid>,
+    },
+    /// Empty the room queue.
+    Clear,
+    /// Advance to the next occurrence using the room's playback policy.
+    Next,
+    /// Return to the previous occurrence using the room's playback policy.
+    Previous,
+    /// Report completion of the expected playback turn.
+    Ended,
+    /// Report that this member can play the current turn.
+    Ready {
+        /// Member's media position in server ticks.
+        position_ticks: i64,
+        /// Timestamp associated with the reported position.
+        when: DateTime<Utc>,
+        /// Whether this member is currently playing.
+        playing: bool,
+    },
+    /// Report that this member is buffering the current turn.
+    Buffering {
+        /// Member's media position in server ticks.
+        position_ticks: i64,
+        /// Timestamp associated with the reported position.
+        when: DateTime<Utc>,
+        /// Whether this member is currently playing.
+        playing: bool,
+    },
+    /// Change the room repeat policy.
+    Repeat {
+        /// Requested repeat mode.
+        mode: GroupRepeatMode,
+    },
+    /// Change the room shuffle policy.
+    Shuffle {
+        /// Requested shuffle mode.
+        mode: GroupShuffleMode,
+    },
+    /// Seek the active playback turn.
+    Seek {
+        /// Requested media position in server ticks.
+        position_ticks: i64,
+    },
+    /// Pause the active playback turn.
+    Pause,
+    /// Resume the active playback turn.
+    Resume,
 }
 
 /// A response carrying the server's UTC time (for clock synchronization).
@@ -609,7 +776,8 @@ pub struct UserJoinedUpdate {
     pub group_id: Uuid,
 
     /// Gets the update data (the joining user's name).
-    pub data: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
 }
 
 /// The `UserLeft` variant payload (`SyncPlayUserLeftUpdate`).
@@ -621,8 +789,10 @@ pub struct UserLeftUpdate {
     #[serde(with = "crate::json::guid")]
     pub group_id: Uuid,
 
-    /// Gets the update data (the leaving user's name).
-    pub data: String,
+    /// Gets the update data (the leaving user's name); omitted for an API key's
+    /// session, whose name is null.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
 }
 
 /// The `GroupJoined` variant payload (`SyncPlayGroupJoinedUpdate`).

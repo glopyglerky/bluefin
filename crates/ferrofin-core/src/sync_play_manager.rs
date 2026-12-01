@@ -28,7 +28,8 @@ use ferrofin_model::sync_play::{
     GroupDoesNotExistUpdate, GroupInfoDto, GroupJoinedUpdate, GroupLeftUpdate, GroupQueueMode,
     GroupRepeatMode, GroupShuffleMode, GroupStateType, GroupStateUpdate, GroupUpdate,
     LibraryAccessDeniedUpdate, NotInGroupUpdate, PlayQueueGroupUpdate, PlayQueueUpdate,
-    PlayQueueUpdateReason, PlaybackRequestType, SendCommand, SendCommandType, StateUpdate,
+    PlayQueueUpdateReason, PlaybackRequestType, RoomQueueCommand, RoomQueueExpectation,
+    RoomQueueRequest, RoomQueueSnapshot, SendCommand, SendCommandType, StateUpdate,
     SyncPlayQueueItem, UserJoinedUpdate, UserLeftUpdate,
 };
 use ferrofin_traits::error::ServiceError;
@@ -39,6 +40,8 @@ use ferrofin_traits::stubs::{
     PlaybackRequest, SyncPlayManager, SyncPlayNowPlaying, SyncPlaySession,
 };
 use ferrofin_util::shuffle_extensions::shuffle;
+
+use crate::collection_manager::require_user;
 
 /// .NET tick resolution: 100-nanosecond units, so 10_000 ticks per millisecond.
 /// Clients expect `PositionTicks`/`When` on the wire in these units.
@@ -172,7 +175,8 @@ struct GroupMember {
     /// The signed-in user behind the session — the grain the library-access
     /// checks and the `active_users` counter work at.
     user_id: Uuid,
-    user_name: String,
+    /// Null for an API key's session (C# `GroupMember.UserName`).
+    user_name: Option<String>,
     ping_ms: i64,
     is_buffering: bool,
     ignore_wait: bool,
@@ -280,10 +284,8 @@ impl PlayQueue {
 
     /// The queue's item ids, for the library-access checks.
     ///
-    /// Read from `sorted`, which holds the same items as the active list but
-    /// keeps its order through a shuffle: `join_group` compares this list
-    /// before and after its off-lock access check, and a reshuffle in between
-    /// changes no item a member can or cannot see.
+    /// Read from `sorted`, which holds the same items as the active list and
+    /// keeps its order through a shuffle.
     fn item_ids(&self) -> Vec<Uuid> {
         self.sorted.iter().map(|i| i.item_id).collect()
     }
@@ -546,12 +548,22 @@ impl PlayQueue {
 }
 
 /// A live SyncPlay group (port of `Group` + `IGroupStateContext`).
+struct ObservedQueueControl {
+    expected: RoomQueueExpectation,
+    ended: bool,
+    reorder: Option<Vec<Uuid>>,
+    repeat_mode: Option<GroupRepeatMode>,
+    shuffle_mode: Option<GroupShuffleMode>,
+}
+
 struct Group {
     id: Uuid,
     name: String,
     state: GroupStateType,
     members: Vec<GroupMember>,
     queue: PlayQueue,
+    queue_revision: Uuid,
+    playback_id: Uuid,
     position_ticks: i64,
     last_activity: DateTime<Utc>,
     /// Whether playback should resume once every member reports Ready — the
@@ -590,6 +602,8 @@ impl Group {
             state: GroupStateType::Idle,
             members: Vec::new(),
             queue: PlayQueue::default(),
+            queue_revision: Uuid::new_v4(),
+            playback_id: Uuid::new_v4(),
             position_ticks: 0,
             last_activity: now,
             resume_playing: false,
@@ -602,6 +616,36 @@ impl Group {
         }
     }
 
+    fn queue_snapshot(&self) -> Option<RoomQueueSnapshot> {
+        (self.queue.playlist().len() <= 500
+            && matches!(
+                self.queue.repeat,
+                GroupRepeatMode::RepeatNone
+                    | GroupRepeatMode::RepeatOne
+                    | GroupRepeatMode::RepeatAll
+            )
+            && matches!(
+                self.queue.shuffle,
+                GroupShuffleMode::Sorted | GroupShuffleMode::Shuffle
+            ))
+        .then(|| RoomQueueSnapshot {
+            version: 1,
+            revision: self.queue_revision,
+            playback_id: self.playback_id,
+            playlist: self.queue.playlist().to_vec(),
+            playing_item_index: self.queue.playing_index,
+            repeat_mode: self.queue.repeat,
+            shuffle_mode: self.queue.shuffle,
+        })
+    }
+
+    fn matches_queue(&self, expected: &RoomQueueExpectation) -> bool {
+        self.queue_revision == expected.revision
+            && self.playback_id == expected.playback_id
+            && self.queue.current().map(|item| item.playlist_item_id) == expected.playlist_item_id
+            && self.queue.playlist().len() <= 500
+    }
+
     /// Port of `Group.GetInfo()`.
     ///
     /// `LastUpdatedAt` is the instant the DTO is BUILT — upstream passes
@@ -611,7 +655,7 @@ impl Group {
     /// not sorted.
     fn info(&self, now: DateTime<Utc>) -> GroupInfoDto {
         let mut seen = std::collections::HashSet::new();
-        let participants: Vec<String> = self
+        let participants: Vec<Option<String>> = self
             .members
             .iter()
             .filter(|m| seen.insert(m.user_name.clone()))
@@ -1019,6 +1063,48 @@ impl Group {
         request: &PlaybackRequest,
         now: DateTime<Utc>,
     ) -> Vec<Outbound> {
+        let previous_item = self.queue.current().copied();
+        let previous_state = self.state;
+        let output = self.handle_inner(session_id, request, now);
+        let queue_command = matches!(
+            request,
+            PlaybackRequest::Play { .. }
+                | PlaybackRequest::SetPlaylistItem { .. }
+                | PlaybackRequest::RemoveFromPlaylist { .. }
+                | PlaybackRequest::MovePlaylistItem { .. }
+                | PlaybackRequest::Queue { .. }
+                | PlaybackRequest::NextItem { .. }
+                | PlaybackRequest::PreviousItem { .. }
+                | PlaybackRequest::SetRepeatMode { .. }
+                | PlaybackRequest::SetShuffleMode { .. }
+        );
+        if queue_command && !output.is_empty() {
+            self.queue_revision = Uuid::new_v4();
+        }
+        let restart = !output.is_empty()
+            && (matches!(
+                request,
+                PlaybackRequest::Play { .. }
+                    | PlaybackRequest::SetPlaylistItem { .. }
+                    | PlaybackRequest::NextItem { .. }
+                    | PlaybackRequest::PreviousItem { .. }
+                    | PlaybackRequest::Seek { .. }
+            ) || previous_state == GroupStateType::Idle
+                && matches!(request, PlaybackRequest::Unpause));
+        if previous_item != self.queue.current().copied()
+            || restart && self.queue.current().is_some()
+        {
+            self.playback_id = Uuid::new_v4();
+        }
+        output
+    }
+
+    fn handle_inner(
+        &mut self,
+        session_id: &str,
+        request: &PlaybackRequest,
+        now: DateTime<Utc>,
+    ) -> Vec<Outbound> {
         let prev = self.state;
         match request {
             PlaybackRequest::Play {
@@ -1194,19 +1280,15 @@ impl Group {
         start_position_ticks: i64,
         now: DateTime<Utc>,
     ) -> Vec<Outbound> {
-        self.enter_waiting(prev);
-        self.resume_playing = true;
-        // `Group.SetPlayQueue` (Group.cs:489-512) refuses an empty queue or an
-        // out-of-range position; the state machine then broadcasts nothing and
-        // settles per `restore_after_failed_queue_change` — which is NOT `prev`
-        // when `prev` was `Waiting` (WaitingGroupState.cs:139-152).
-        let out_of_range =
-            usize::try_from(position).map_or(true, |p| queue.is_empty() || p >= queue.len());
-        self.position_jumped = !out_of_range;
-        if out_of_range {
-            self.restore_after_failed_queue_change(prev);
+        // `Group.SetPlayQueue` (Group.cs:543-566) refuses an empty queue or an
+        // out-of-range position first.
+        if usize::try_from(position).map_or(true, |p| queue.is_empty() || p >= queue.len()) {
+            self.refuse_play(prev);
             return Vec::new();
         }
+        self.enter_waiting(prev);
+        self.resume_playing = true;
+        self.position_jumped = true;
         self.queue.set(queue, position);
         self.position_ticks = start_position_ticks;
         self.last_activity = now;
@@ -1217,6 +1299,19 @@ impl Group {
         // update is `AllGroup`, so the order is only visible to `AllReady` peers.
         self.set_all_buffering(true);
         out
+    }
+
+    /// A `SetNewQueue` that `Group.SetPlayQueue` refuses: an out-of-range
+    /// position ([`Group::handle_play`]) or a queue a member cannot see (the
+    /// manager's `handle_request` checks that off the registry lock).
+    /// The `WaitingGroupState` every state hands the Play to broadcasts nothing
+    /// and settles per `restore_after_failed_queue_change`, which is NOT `prev`
+    /// when `prev` was `Waiting` (WaitingGroupState.cs:132-160).
+    fn refuse_play(&mut self, prev: GroupStateType) {
+        self.enter_waiting(prev);
+        self.resume_playing = true;
+        self.position_jumped = false;
+        self.restore_after_failed_queue_change(prev);
     }
 
     /// `POST /SyncPlay/SetPlaylistItem` — `AbstractGroupState.cs:61-66` delegates
@@ -1804,6 +1899,18 @@ pub struct FerrofinSyncPlayManager {
     /// affected member's access to the queued items. Absent (unit tests), every
     /// queue is treated as accessible.
     access: Option<LibraryAccess>,
+    /// When set, the next off-lock access check waits here, so a test can
+    /// change the group while it runs.
+    #[cfg(test)]
+    access_check_pause: Mutex<Option<Arc<AccessCheckPause>>>,
+}
+
+/// Holds one access check open: it signals `entered`, then waits for `release`.
+#[cfg(test)]
+#[derive(Default)]
+struct AccessCheckPause {
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
 }
 
 impl std::fmt::Debug for FerrofinSyncPlayManager {
@@ -1823,6 +1930,8 @@ impl FerrofinSyncPlayManager {
             group_wait_timeout: DEFAULT_GROUP_WAIT_TIMEOUT,
             group_wait_sweep: Some(GROUP_WAIT_SWEEP_INTERVAL),
             access: None,
+            #[cfg(test)]
+            access_check_pause: Mutex::default(),
         }
     }
 
@@ -1847,6 +1956,14 @@ impl FerrofinSyncPlayManager {
     /// Uses the same standalone policy as by-ID endpoints. Explicit-ID browse
     /// queries intentionally have different semantics and cannot authorize queues.
     async fn has_access_to_queue(&self, user_id: Uuid, items: &[Uuid]) -> bool {
+        #[cfg(test)]
+        {
+            let pause = self.access_check_pause.lock().unwrap().take();
+            if let Some(pause) = pause {
+                pause.entered.notify_one();
+                pause.release.notified().await;
+            }
+        }
         match self.visible_subset(user_id, items).await {
             None => true,
             Some(visible) => items.iter().all(|id| visible.contains(id)),
@@ -1900,15 +2017,38 @@ impl FerrofinSyncPlayManager {
         }
     }
 
+    /// Tells a joiner it may not see what the group plays
+    /// (`SyncPlayLibraryAccessDeniedUpdate`).
+    fn send_access_denied(&self, session_id: &str, group_id: Uuid) {
+        let env = render_update(GroupUpdate::LibraryAccessDenied(
+            LibraryAccessDeniedUpdate {
+                group_id,
+                data: String::new(),
+            },
+        ));
+        self.bus.send(session_id, env);
+    }
+
     /// Whether every member of the group may see `items` (C#
     /// `Group.AllUsersHaveAccessToQueue`), used to gate queue changes.
-    async fn all_members_have_access(&self, members: &[Uuid], items: &[Uuid]) -> bool {
+    ///
+    /// Upstream looks each member up with `GetUserById`, which throws for an
+    /// API key's session: the request then fails with a 400. `members` comes
+    /// sorted, so that nil id is checked first, as upstream checks the key's
+    /// session first (it can only be in the group it created, as its first
+    /// member).
+    async fn all_members_have_access(
+        &self,
+        members: &[Uuid],
+        items: &[Uuid],
+    ) -> Result<bool, ServiceError> {
         for user_id in members {
+            require_user(*user_id)?;
             if !self.has_access_to_queue(*user_id, items).await {
-                return false;
+                return Ok(false);
             }
         }
-        true
+        Ok(true)
     }
 
     /// The run time of each of `ids`, in ONE query — the values behind
@@ -2182,6 +2322,9 @@ impl SyncPlayManager for FerrofinSyncPlayManager {
         session: &SyncPlaySession,
         group_id: Uuid,
     ) -> Result<(), ServiceError> {
+        // `JoinGroup` looks the user up before anything else, and that throws
+        // for an API key's session (no user).
+        require_user(session.user_id)?;
         let now = Utc::now();
         let joined_env;
         let user_joined_env;
@@ -2189,57 +2332,43 @@ impl SyncPlayManager for FerrofinSyncPlayManager {
         let targets: Vec<(String, bool)>;
         let outbound: Vec<Outbound>;
         let left: Option<LeaveNotices>;
-        // The joiner must be able to see what the group is already playing (C#
-        // `JoinGroup` -> `HasAccessToPlayQueue`). Read the queue under the lock,
-        // then check without holding it.
-        let checked_queue = self
-            .lock()
-            .groups
-            .get(&group_id)
-            .map(|g| g.queue.item_ids());
-        if let Some(queue) = &checked_queue
-            && !self.has_access_to_queue(session.user_id, queue).await
+        // The joiner must be able to see what the group is playing when it joins
+        // (C# `JoinGroup` -> `HasAccessToPlayQueue`, under the group lock). The
+        // check hits the database, so it runs off the registry lock, on the items
+        // not checked yet; anything queued meanwhile is checked in another round.
+        // Every round needs an item not checked before, so the rounds end.
+        let mut checked = std::collections::HashSet::new();
         {
-            let env = render_update(GroupUpdate::LibraryAccessDenied(
-                LibraryAccessDeniedUpdate {
-                    group_id,
-                    data: String::new(),
-                },
-            ));
-            self.bus.send(&session.session_id, env);
-            return Ok(());
-        }
-        {
-            let mut reg = self.lock();
+            let mut reg = loop {
+                let unchecked: Vec<Uuid> = {
+                    let reg = self.lock();
+                    let unchecked: Vec<Uuid> =
+                        reg.groups.get(&group_id).map_or_else(Vec::new, |g| {
+                            g.queue
+                                .item_ids()
+                                .into_iter()
+                                .filter(|id| !checked.contains(id))
+                                .collect()
+                        });
+                    if unchecked.is_empty() {
+                        break reg;
+                    }
+                    unchecked
+                };
+                if !self.has_access_to_queue(session.user_id, &unchecked).await {
+                    self.send_access_denied(&session.session_id, group_id);
+                    return Ok(());
+                }
+                checked.extend(unchecked);
+            };
             if !reg.groups.contains_key(&group_id) {
+                // Upstream's `JoinGroup` sends `Guid.Empty` and `string.Empty`,
+                // not the id the caller asked for.
                 let env = render_update(GroupUpdate::GroupDoesNotExist(GroupDoesNotExistUpdate {
-                    group_id,
-                    data: group_id.to_string(),
+                    group_id: Uuid::nil(),
+                    data: String::new(),
                 }));
                 drop(reg);
-                self.bus.send(&session.session_id, env);
-                return Ok(());
-            }
-            // The access check above ran off-lock; if the queue moved on since,
-            // it was never checked against what the group is playing now.
-            // Refusing here (rather than joining) keeps the gate closed.
-            if reg
-                .groups
-                .get(&group_id)
-                .is_some_and(|g| Some(g.queue.item_ids()) != checked_queue)
-            {
-                drop(reg);
-                tracing::warn!(
-                    session_id = %session.session_id,
-                    %group_id,
-                    "sync-play join refused: the queue changed during the access check"
-                );
-                let env = render_update(GroupUpdate::LibraryAccessDenied(
-                    LibraryAccessDeniedUpdate {
-                        group_id,
-                        data: String::new(),
-                    },
-                ));
                 self.bus.send(&session.session_id, env);
                 return Ok(());
             }
@@ -2323,6 +2452,8 @@ impl SyncPlayManager for FerrofinSyncPlayManager {
         &self,
         session: &SyncPlaySession,
     ) -> Result<Vec<GroupInfoDto>, ServiceError> {
+        // As in `JoinGroup`, the user lookup comes first.
+        require_user(session.user_id)?;
         // A group is only listed when the caller could actually join it — C#
         // `ListGroups` filters on `HasAccessToPlayQueue`.
         let now = Utc::now();
@@ -2362,6 +2493,8 @@ impl SyncPlayManager for FerrofinSyncPlayManager {
         session: &SyncPlaySession,
         group_id: Uuid,
     ) -> Result<GroupInfoDto, ServiceError> {
+        // As in `JoinGroup`, the user lookup comes first.
+        require_user(session.user_id)?;
         let now = Utc::now();
         let found = {
             let reg = self.lock();
@@ -2380,54 +2513,435 @@ impl SyncPlayManager for FerrofinSyncPlayManager {
         }
     }
 
+    async fn current_playback(
+        &self,
+        session: &SyncPlaySession,
+    ) -> Result<Option<ferrofin_model::sync_play::CurrentRoomPlayback>, ServiceError> {
+        use ferrofin_model::sync_play::CurrentRoomPlayback;
+
+        require_user(session.user_id)?;
+        let snapshot = || {
+            let reg = self.lock();
+            let group_id = *reg.session_to_group.get(&session.session_id)?;
+            let group = reg.groups.get(&group_id)?;
+            if !group.members.iter().any(|member| {
+                member.session_id == session.session_id && member.user_id == session.user_id
+            }) {
+                return None;
+            }
+            Some(CurrentRoomPlayback {
+                group_id,
+                state: group.state,
+                item: group.queue.current().copied(),
+                position_ticks: group.position_ticks,
+                anchor_time: group.last_activity,
+                queue: group.queue_snapshot(),
+            })
+        };
+        for attempt in 0..3 {
+            let Some(previous) = snapshot() else {
+                return Ok(None);
+            };
+            let visible_items: Vec<Uuid> = match &previous.queue {
+                Some(queue) => queue.playlist.iter().map(|item| item.item_id).collect(),
+                None => previous.item.iter().map(|item| item.item_id).collect(),
+            };
+            if !self
+                .has_access_to_queue(session.user_id, &visible_items)
+                .await
+            {
+                return Ok(None);
+            }
+            let Some(current) = snapshot().filter(|current| current.group_id == previous.group_id)
+            else {
+                return Ok(None);
+            };
+            // Queue reordering and turn changes do not invalidate authorization
+            // of these same items. Never splice old authorization into new IDs.
+            let admitted: std::collections::HashSet<Uuid> = visible_items.into_iter().collect();
+            let current_ids: Vec<Uuid> = match &current.queue {
+                Some(queue) => queue.playlist.iter().map(|item| item.item_id).collect(),
+                None => current.item.iter().map(|item| item.item_id).collect(),
+            };
+            if current_ids.iter().all(|id| admitted.contains(id)) {
+                return Ok(Some(current));
+            }
+            if attempt == 2 {
+                // Constant additions must not masquerade as lost membership.
+                // This whole snapshot was authorized; retain its old revision,
+                // turn and cursor. Observed commands cannot apply it to a new one.
+                return Ok(Some(previous));
+            }
+        }
+        unreachable!("bounded room snapshot attempts")
+    }
+
     async fn handle_request(
         &self,
         session: &SyncPlaySession,
         request: PlaybackRequest,
     ) -> Result<(), ServiceError> {
+        self.apply_request(session, request, None, None).await
+    }
+
+    async fn handle_room_request(
+        &self,
+        session: &SyncPlaySession,
+        room: Uuid,
+        request: PlaybackRequest,
+    ) -> Result<(), ServiceError> {
+        self.apply_request(session, request, Some(room), None).await
+    }
+
+    async fn handle_room_queue_request(
+        &self,
+        session: &SyncPlaySession,
+        room: Uuid,
+        request: RoomQueueRequest,
+    ) -> Result<(), ServiceError> {
+        let RoomQueueRequest { expected, command } = request;
+        if room.is_nil()
+            || expected.revision.is_nil()
+            || expected.playback_id.is_nil()
+            || expected.playlist_item_id.is_some_and(|id| id.is_nil())
+        {
+            return Err(ServiceError::conflict("Invalid room queue observation."));
+        }
+        let mut observed = ObservedQueueControl {
+            expected,
+            ended: matches!(command, RoomQueueCommand::Ended),
+            reorder: None,
+            repeat_mode: None,
+            shuffle_mode: None,
+        };
+        let playback = room_queue_playback(command, &mut observed)?;
+        self.apply_request(session, playback, Some(room), Some(observed))
+            .await
+    }
+
+    async fn leave_room(&self, session: &SyncPlaySession, room: Uuid) -> Result<(), ServiceError> {
+        let notices = {
+            let mut reg = self.lock();
+            if reg.session_to_group.get(&session.session_id) != Some(&room) {
+                return Err(ServiceError::conflict("Room membership changed."));
+            }
+            leave_locked_with_notices(&mut reg, session, Utc::now())
+        };
+        if let Some(notices) = notices {
+            self.deliver_leave(&session.session_id, notices);
+        }
+        Ok(())
+    }
+
+    async fn is_user_active(&self, user_id: Uuid) -> Result<bool, ServiceError> {
+        Ok(self.lock().active_users.get(&user_id).copied().unwrap_or(0) > 0)
+    }
+}
+
+fn invalid_room_queue_command() -> ServiceError {
+    ServiceError::conflict("Invalid room queue command.")
+}
+
+fn valid_room_queue_items(items: &[Uuid]) -> bool {
+    !items.is_empty() && items.len() <= 500 && items.iter().all(|id| !id.is_nil())
+}
+
+fn valid_room_repeat_mode(mode: GroupRepeatMode) -> bool {
+    matches!(
+        mode,
+        GroupRepeatMode::RepeatNone | GroupRepeatMode::RepeatOne | GroupRepeatMode::RepeatAll
+    )
+}
+
+fn valid_room_shuffle_mode(mode: GroupShuffleMode) -> bool {
+    matches!(mode, GroupShuffleMode::Sorted | GroupShuffleMode::Shuffle)
+}
+
+fn replacement_playback(
+    items: Vec<Uuid>,
+    index: u32,
+    position_ticks: i64,
+    repeat_mode: Option<GroupRepeatMode>,
+    shuffle_mode: Option<GroupShuffleMode>,
+    observed: &mut ObservedQueueControl,
+) -> Result<PlaybackRequest, ServiceError> {
+    if !valid_room_queue_items(&items)
+        || index as usize >= items.len()
+        || position_ticks < 0
+        || repeat_mode.is_some_and(|mode| !valid_room_repeat_mode(mode))
+        || shuffle_mode.is_some_and(|mode| !valid_room_shuffle_mode(mode))
+    {
+        return Err(invalid_room_queue_command());
+    }
+    observed.repeat_mode = repeat_mode;
+    observed.shuffle_mode = shuffle_mode;
+    Ok(PlaybackRequest::Play {
+        playing_queue: items,
+        playing_item_position: i32::try_from(index).map_err(|_| invalid_room_queue_command())?,
+        start_position_ticks: position_ticks,
+    })
+}
+
+fn room_queue_playback(
+    command: RoomQueueCommand,
+    observed: &mut ObservedQueueControl,
+) -> Result<PlaybackRequest, ServiceError> {
+    Ok(match command {
+        RoomQueueCommand::Replace {
+            items,
+            index,
+            position_ticks,
+            repeat_mode,
+            shuffle_mode,
+        } => {
+            return replacement_playback(
+                items,
+                index,
+                position_ticks,
+                repeat_mode,
+                shuffle_mode,
+                observed,
+            );
+        }
+        RoomQueueCommand::Enqueue { items, next } => {
+            if !valid_room_queue_items(&items) {
+                return Err(invalid_room_queue_command());
+            }
+            PlaybackRequest::Queue {
+                item_ids: items,
+                mode: if next {
+                    GroupQueueMode::QueueNext
+                } else {
+                    GroupQueueMode::Queue
+                },
+            }
+        }
+        RoomQueueCommand::Select { playlist_item_id } => {
+            if playlist_item_id.is_nil() {
+                return Err(invalid_room_queue_command());
+            }
+            PlaybackRequest::SetPlaylistItem { playlist_item_id }
+        }
+        RoomQueueCommand::Move {
+            playlist_item_id,
+            index,
+        } => {
+            if playlist_item_id.is_nil() || index >= 500 {
+                return Err(invalid_room_queue_command());
+            }
+            PlaybackRequest::MovePlaylistItem {
+                playlist_item_id,
+                new_index: i32::try_from(index).map_err(|_| invalid_room_queue_command())?,
+            }
+        }
+        RoomQueueCommand::Reorder { playlist_item_ids } => {
+            if !valid_room_queue_items(&playlist_item_ids)
+                || playlist_item_ids
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+                    != playlist_item_ids.len()
+            {
+                return Err(invalid_room_queue_command());
+            }
+            let first = playlist_item_ids[0];
+            observed.reorder = Some(playlist_item_ids);
+            PlaybackRequest::MovePlaylistItem {
+                playlist_item_id: first,
+                new_index: 0,
+            }
+        }
+        RoomQueueCommand::Remove { playlist_item_ids } => {
+            if !valid_room_queue_items(&playlist_item_ids) {
+                return Err(invalid_room_queue_command());
+            }
+            PlaybackRequest::RemoveFromPlaylist {
+                playlist_item_ids,
+                clear_playlist: false,
+                clear_playing_item: false,
+            }
+        }
+        RoomQueueCommand::Clear => PlaybackRequest::RemoveFromPlaylist {
+            playlist_item_ids: Vec::new(),
+            clear_playlist: true,
+            clear_playing_item: false,
+        },
+        control => return room_playback_control(&control, &observed.expected),
+    })
+}
+
+fn room_playback_control(
+    command: &RoomQueueCommand,
+    expected: &RoomQueueExpectation,
+) -> Result<PlaybackRequest, ServiceError> {
+    let item = || {
+        expected
+            .playlist_item_id
+            .ok_or_else(|| ServiceError::conflict("The room has no playing queue entry."))
+    };
+    Ok(match command {
+        RoomQueueCommand::Next | RoomQueueCommand::Ended => PlaybackRequest::NextItem {
+            playlist_item_id: item()?,
+        },
+        RoomQueueCommand::Previous => PlaybackRequest::PreviousItem {
+            playlist_item_id: item()?,
+        },
+        RoomQueueCommand::Ready {
+            position_ticks,
+            when,
+            playing,
+        }
+        | RoomQueueCommand::Buffering {
+            position_ticks,
+            when,
+            playing,
+        } => {
+            let playlist_item_id = item()?;
+            if *position_ticks < 0 {
+                return Err(invalid_room_queue_command());
+            }
+            if matches!(command, RoomQueueCommand::Ready { .. }) {
+                PlaybackRequest::Ready {
+                    position_ticks: *position_ticks,
+                    when: *when,
+                    is_playing: *playing,
+                    playlist_item_id,
+                }
+            } else {
+                PlaybackRequest::Buffer {
+                    position_ticks: *position_ticks,
+                    when: *when,
+                    is_playing: *playing,
+                    playlist_item_id,
+                }
+            }
+        }
+        RoomQueueCommand::Repeat { mode } => {
+            if !valid_room_repeat_mode(*mode) {
+                return Err(invalid_room_queue_command());
+            }
+            PlaybackRequest::SetRepeatMode { mode: *mode }
+        }
+        RoomQueueCommand::Shuffle { mode } => {
+            if !valid_room_shuffle_mode(*mode) {
+                return Err(invalid_room_queue_command());
+            }
+            PlaybackRequest::SetShuffleMode { mode: *mode }
+        }
+        RoomQueueCommand::Seek { position_ticks } => {
+            item()?;
+            if *position_ticks < 0 {
+                return Err(invalid_room_queue_command());
+            }
+            PlaybackRequest::Seek {
+                position_ticks: *position_ticks,
+            }
+        }
+        RoomQueueCommand::Pause => PlaybackRequest::Pause,
+        RoomQueueCommand::Resume => PlaybackRequest::Unpause,
+        _ => return Err(invalid_room_queue_command()),
+    })
+}
+
+impl FerrofinSyncPlayManager {
+    async fn apply_request(
+        &self,
+        session: &SyncPlaySession,
+        request: PlaybackRequest,
+        expected_room: Option<Uuid>,
+        observed: Option<ObservedQueueControl>,
+    ) -> Result<(), ServiceError> {
+        let expected_queue = observed.as_ref().map(|value| &value.expected);
         let now = Utc::now();
         // A request that puts new items in the queue is refused unless *every*
-        // member can see them (C# `SetPlayQueue`/`Queue` ->
+        // member can see them (C# `SetPlayQueue`/`AddToPlayQueue` ->
         // `AllUsersHaveAccessToQueue`, which return false and broadcast nothing).
+        // `SetPlayQueue` refuses an out-of-range position before that check, so
+        // such a request skips it (and reaches the state machine's refusal).
         let incoming: &[Uuid] = match &request {
-            PlaybackRequest::Play { playing_queue, .. } => playing_queue,
+            PlaybackRequest::Play {
+                playing_queue,
+                playing_item_position,
+                ..
+            } if usize::try_from(*playing_item_position).is_ok_and(|p| p < playing_queue.len()) => {
+                playing_queue
+            }
             PlaybackRequest::Queue { item_ids, .. } => item_ids,
             _ => &[],
         };
-        // The set of members the access check below was made against. The check
-        // itself hits the database, so it cannot run under the registry lock;
-        // the mutation re-verifies this snapshot while holding that lock, which
-        // is what stops a member who joined in between from being skipped.
-        let mut checked_members: Option<Vec<Uuid>> = None;
-        if !incoming.is_empty() {
-            let members = {
-                let reg = self.lock();
-                reg.session_to_group
-                    .get(&session.session_id)
-                    .and_then(|id| reg.groups.get(id))
-                    .map(Group::member_user_ids)
-                    .unwrap_or_default()
-            };
-            if !members.is_empty() && !self.all_members_have_access(&members, incoming).await {
-                // Upstream logs and returns to the previous state without
-                // broadcasting (`WaitingGroupState.HandleRequest` on a failed
-                // `SetPlayQueue`), so the refusal is only visible in the log.
-                tracing::warn!(
-                    session_id = %session.session_id,
-                    items = incoming.len(),
-                    "sync-play queue change refused: a member cannot access the items"
-                );
-                return Ok(());
-            }
-            checked_members = Some(members);
-        }
         // `Group.RunTimeTicks` is what `SanitizePositionTicks` clamps a Seek or a
         // Ready position against, and upstream refreshes it from the library
         // every time the playing item changes. Resolved here, off the registry
         // lock, for the items this request is about to put in the queue.
         let runtimes = self.item_run_times(incoming).await;
+        // Upstream checks whoever is a member when it applies the queue (under
+        // the group lock). The check hits the database, so it runs off the
+        // registry lock, on the members not checked yet; whoever joins meanwhile
+        // is checked in another round. Every round needs a member not checked
+        // before, so the rounds end.
+        let mut checked = std::collections::HashSet::new();
         let plan = {
-            let mut reg = self.lock();
+            let mut reg = loop {
+                let (group_id, unchecked) = {
+                    let reg = self.lock();
+                    let group_id = validate_observed_queue_request(
+                        &reg,
+                        &session.session_id,
+                        expected_room,
+                        observed.as_ref(),
+                        &request,
+                    )?;
+                    let unchecked: Vec<Uuid> = if incoming.is_empty() {
+                        Vec::new()
+                    } else {
+                        group_id
+                            .and_then(|id| reg.groups.get(&id))
+                            .map(Group::member_user_ids)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|id| !checked.contains(id))
+                            .collect()
+                    };
+                    if unchecked.is_empty() {
+                        break reg;
+                    }
+                    (group_id, unchecked)
+                };
+                // For a member with no user (an API key's session) this is a 400.
+                // For a Play, upstream throws it after an Idle, Playing or Paused
+                // group has switched to Waiting, and leaves it there; that half-made
+                // state change is a Jellyfin bug, not ported: the group keeps its
+                // state.
+                if !self.all_members_have_access(&unchecked, incoming).await? {
+                    if expected_queue.is_some() {
+                        return Err(ServiceError::conflict(
+                            "Every room member must be able to play the queued items.",
+                        ));
+                    }
+                    // Upstream broadcasts nothing, so the refusal is only
+                    // visible in the log.
+                    tracing::warn!(
+                        session_id = %session.session_id,
+                        items = incoming.len(),
+                        "sync-play queue change refused: a member cannot access the items"
+                    );
+                    // A Play still changes the state of the group whose members
+                    // were checked; a Queue changes nothing
+                    // (`AbstractGroupState.cs:114-122`). A session that left or
+                    // moved meanwhile is dropped, as upstream drops a request
+                    // whose session left its group while it waited for the lock.
+                    if matches!(request, PlaybackRequest::Play { .. }) {
+                        let mut reg = self.lock();
+                        if reg.session_to_group.get(&session.session_id).copied() == group_id
+                            && let Some(group) = group_id.and_then(|id| reg.groups.get_mut(&id))
+                        {
+                            group.refuse_play(group.state);
+                        }
+                    }
+                    return Ok(());
+                }
+                checked.extend(unchecked);
+            };
             let Some(&group_id) = reg.session_to_group.get(&session.session_id) else {
                 drop(reg);
                 let env = envelope(
@@ -2445,53 +2959,162 @@ impl SyncPlayManager for FerrofinSyncPlayManager {
                 // Unreachable: a group is only dropped once it has no members.
                 return Err(ServiceError::backend("sync-play mapped group missing"));
             };
-            // Closes the window between the off-lock access check and this
-            // mutation: if the membership changed, the items were not checked
-            // against whoever is in the group *now*, so refuse rather than
-            // apply a queue nobody vouched for.
-            if let Some(checked) = &checked_members
-                && group.member_user_ids() != *checked
-            {
-                tracing::warn!(
-                    session_id = %session.session_id,
-                    "sync-play queue change refused: membership changed during the access check"
-                );
-                return Ok(());
-            }
-            // Member-scoped requests mutate the requesting member, not the group.
-            match &request {
-                PlaybackRequest::Ping { ping } => {
-                    if let Some(m) = group.member_mut(&session.session_id) {
-                        m.ping_ms = (*ping).clamp(0, MAX_PING_MS);
-                    }
-                }
-                PlaybackRequest::IgnoreWait { ignore_wait } => {
-                    if let Some(m) = group.member_mut(&session.session_id) {
-                        m.ignore_wait = *ignore_wait;
-                    }
-                    // `Group.SetIgnoreGroupWait` (12.1).
-                    group.update_group_wait_deadline(false);
-                }
-                _ => {}
-            }
-            // Buffer/Ready do NOT set the member's flag here: upstream sets it
-            // inside the per-state arms, and the states that answer "you are
-            // lost, here is where the group is" (every Idle arm, and the
-            // wrong-playlist-item early returns) deliberately do not touch it.
-            group
-                .item_runtimes
-                .extend(runtimes.iter().map(|(k, v)| (*k, *v)));
-            let outbound = group.handle(&session.session_id, &request, now);
+            // Keep the validated registry lock through all queue mutations.
+            let outbound = apply_observed_queue_request(
+                group,
+                &session.session_id,
+                request,
+                observed.as_ref(),
+                &runtimes,
+                now,
+            )?;
             (member_targets(group), outbound)
         };
         let (targets, outbound) = plan;
         self.deliver(&targets, &session.session_id, &outbound);
         Ok(())
     }
+}
 
-    async fn is_user_active(&self, user_id: Uuid) -> Result<bool, ServiceError> {
-        Ok(self.lock().active_users.get(&user_id).copied().unwrap_or(0) > 0)
+fn validate_observed_queue_request(
+    reg: &Registry,
+    session_id: &str,
+    expected_room: Option<Uuid>,
+    observed: Option<&ObservedQueueControl>,
+    request: &PlaybackRequest,
+) -> Result<Option<Uuid>, ServiceError> {
+    let group_id = reg.session_to_group.get(session_id).copied();
+    if expected_room.is_some() && group_id != expected_room {
+        return Err(ServiceError::conflict("Room membership changed."));
     }
+    if let Some(observed) = observed {
+        let expected = &observed.expected;
+        let reorder = observed.reorder.as_ref();
+        let group = group_id
+            .and_then(|id| reg.groups.get(&id))
+            .filter(|group| group.matches_queue(expected))
+            .ok_or_else(|| ServiceError::conflict("The room queue changed."))?;
+        if let Some(order) = reorder
+            && (order.len() != group.queue.playlist().len()
+                || !group
+                    .queue
+                    .playlist()
+                    .iter()
+                    .all(|item| order.contains(&item.playlist_item_id)))
+        {
+            return Err(ServiceError::conflict("The room queue changed."));
+        }
+        if let PlaybackRequest::Queue { item_ids, .. } = request
+            && group.queue.playlist().len().saturating_add(item_ids.len()) > 500
+        {
+            return Err(ServiceError::conflict(
+                "The room queue is limited to 500 tracks.",
+            ));
+        }
+        match request {
+            PlaybackRequest::SetPlaylistItem { playlist_item_id }
+            | PlaybackRequest::MovePlaylistItem {
+                playlist_item_id, ..
+            } if !group
+                .queue
+                .playlist()
+                .iter()
+                .any(|item| item.playlist_item_id == *playlist_item_id) =>
+            {
+                return Err(ServiceError::conflict(
+                    "That queue entry is no longer present.",
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(group_id)
+}
+
+fn apply_observed_queue_request(
+    group: &mut Group,
+    session_id: &str,
+    mut request: PlaybackRequest,
+    observed: Option<&ObservedQueueControl>,
+    runtimes: &HashMap<Uuid, i64>,
+    now: DateTime<Utc>,
+) -> Result<Vec<Outbound>, ServiceError> {
+    let reorder = observed.and_then(|value| value.reorder.as_ref());
+    let ended = observed.is_some_and(|value| value.ended);
+    // This lock is still the one whose expected room/revision/turn was
+    // checked above, including after every off-lock authorization lookup.
+    if ended {
+        if group.state != GroupStateType::Playing {
+            return Err(ServiceError::conflict(
+                "The observed playback turn is no longer playing.",
+            ));
+        }
+        if group.queue.repeat != GroupRepeatMode::RepeatOne
+            && group.queue.repeat != GroupRepeatMode::RepeatAll
+            && group.queue.playing_index + 1 >= group.queue.playlist_len()
+        {
+            request = PlaybackRequest::Stop;
+        }
+    }
+    // Member-scoped requests mutate the requesting member, not the group.
+    match &request {
+        PlaybackRequest::Ping { ping } => {
+            if let Some(m) = group.member_mut(session_id) {
+                m.ping_ms = (*ping).clamp(0, MAX_PING_MS);
+            }
+        }
+        PlaybackRequest::IgnoreWait { ignore_wait } => {
+            if let Some(m) = group.member_mut(session_id) {
+                m.ignore_wait = *ignore_wait;
+            }
+            // `Group.SetIgnoreGroupWait` (12.1).
+            group.update_group_wait_deadline(false);
+        }
+        _ => {}
+    }
+    // Buffer/Ready do NOT set the member's flag here: upstream sets it
+    // inside the per-state arms, and the states that answer "you are
+    // lost, here is where the group is" (every Idle arm, and the
+    // wrong-playlist-item early returns) deliberately do not touch it.
+    group
+        .item_runtimes
+        .extend(runtimes.iter().map(|(k, v)| (*k, *v)));
+    let mut outbound = if let Some(order) = reorder {
+        let mut output = Vec::new();
+        for (index, id) in order.iter().enumerate() {
+            if group.queue.playlist()[index].playlist_item_id != *id {
+                output.extend(group.handle(
+                    session_id,
+                    &PlaybackRequest::MovePlaylistItem {
+                        playlist_item_id: *id,
+                        new_index:
+                            i32::try_from(index).map_err(|_| invalid_room_queue_command())?,
+                    },
+                    now,
+                ));
+            }
+        }
+        output
+    } else {
+        group.handle(session_id, &request, now)
+    };
+    if let Some(observed) = observed {
+        if let Some(mode) = observed.repeat_mode {
+            outbound.extend(group.handle(
+                session_id,
+                &PlaybackRequest::SetRepeatMode { mode },
+                now,
+            ));
+        }
+        if let Some(mode) = observed.shuffle_mode {
+            outbound.extend(group.handle(
+                session_id,
+                &PlaybackRequest::SetShuffleMode { mode },
+                now,
+            ));
+        }
+    }
+    Ok(outbound)
 }
 
 /// The broadcast plan a leave produces: whatever the group-state `SessionLeaving`
@@ -2624,7 +3247,7 @@ mod tests {
         SyncPlaySession {
             session_id: id.into(),
             user_id: Uuid::new_v4(),
-            user_name: name.into(),
+            user_name: Some(name.into()),
         }
     }
 
@@ -2715,7 +3338,7 @@ mod tests {
         let s = session("s1", "alice");
         let info = m.new_group(&s, "movie night", None).await.unwrap();
         assert_eq!(info.group_name, "movie night");
-        assert_eq!(info.participants, vec!["alice".to_string()]);
+        assert_eq!(info.participants, vec![Some("alice".to_string())]);
         assert_eq!(info.state, GroupStateType::Idle);
         // `Group.CreateGroup`: GroupJoined, then the Idle state's Stop command.
         assert_eq!(bus.count_for("s1"), 2);
@@ -2737,7 +3360,10 @@ mod tests {
         m.join_group(&b, info.group_id).await.unwrap();
 
         let g = m.get_group(&a, info.group_id).await.unwrap();
-        assert_eq!(g.participants, vec!["alice".to_string(), "bob".to_string()]);
+        assert_eq!(
+            g.participants,
+            vec![Some("alice".to_string()), Some("bob".to_string())]
+        );
         // alice: GroupJoined + her own Stop, then UserJoined(bob).
         assert_eq!(bus.count_for("s1"), 3);
         // bob: GroupJoined + the Idle state's Stop.
@@ -3023,7 +3649,7 @@ mod tests {
         let first = m.get_group(&z, info.group_id).await.unwrap();
         assert_eq!(
             first.participants,
-            vec!["zoe".to_string(), "adam".to_string()]
+            vec![Some("zoe".to_string()), Some("adam".to_string())]
         );
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         let second = m.get_group(&z, info.group_id).await.unwrap();
@@ -3040,7 +3666,17 @@ mod tests {
         let (m, bus) = mgr();
         let s = session("s1", "alice");
         m.join_group(&s, Uuid::new_v4()).await.unwrap();
-        assert!(bus.bodies()[0].contains("GroupDoesNotExist"));
+        let body: serde_json::Value = serde_json::from_str(&bus.bodies()[0]).unwrap();
+        // Upstream sends `Guid.Empty` and `string.Empty`, not the requested id.
+        assert_eq!(
+            body["Data"],
+            json!({
+                "GroupId": "00000000000000000000000000000000",
+                "Type": "GroupDoesNotExist",
+                "Data": "",
+            }),
+            "{body}"
+        );
         let groups = m.list_groups(&s).await.unwrap();
         assert!(groups.is_empty(), "{groups:?}");
     }
@@ -3927,6 +4563,87 @@ mod tests {
         assert!(bus.bodies()[0].contains("NotInGroup"));
     }
 
+    fn is_empty_guid(err: &ServiceError) -> bool {
+        matches!(err, ServiceError::InvalidInput(why) if why == "Guid can't be empty")
+    }
+
+    /// An API key's session: `RequestHelpers.GetSession` logs it with no user,
+    /// so its `UserId` is `Guid.Empty` and its `UserName` null.
+    #[tokio::test]
+    async fn an_api_key_session_can_create_and_leave_a_group_but_not_join_list_or_read_one() {
+        let (m, bus) = mgr();
+        let key = SyncPlaySession {
+            session_id: "k1".into(),
+            user_id: Uuid::nil(),
+            user_name: None,
+        };
+        // `JoinGroup`, `ListGroups` and `GetGroup` start with
+        // `GetUserById(session.UserId)`, which throws "Guid can't be empty" (a
+        // 400) before any group is looked at.
+        let missing = Uuid::new_v4();
+        for err in [
+            m.join_group(&key, missing).await.unwrap_err(),
+            m.list_groups(&key).await.unwrap_err(),
+            m.get_group(&key, missing).await.unwrap_err(),
+        ] {
+            assert!(is_empty_guid(&err), "{err:?}");
+        }
+        assert!(bus.bodies().is_empty(), "{:?}", bus.bodies());
+        // `NewGroup` reads no user: the key's session is the one member,
+        // counted under the empty user id, its null `UserName` a participant.
+        let info = m.new_group(&key, "g", None).await.unwrap();
+        assert_eq!(info.participants, vec![None]);
+        assert_eq!(
+            serde_json::to_value(&info).unwrap()["Participants"],
+            json!([null])
+        );
+        assert!(m.is_user_active(Uuid::nil()).await.unwrap());
+        let alice = session("s1", "alice");
+        m.join_group(&alice, info.group_id).await.unwrap();
+        assert_eq!(
+            m.get_group(&alice, info.group_id)
+                .await
+                .unwrap()
+                .participants,
+            vec![None, Some("alice".to_owned())]
+        );
+        // A new queue reaches `AllUsersHaveAccessToQueue`, whose member lookup
+        // throws for the key's empty id, whoever asks...
+        for s in [&key, &alice] {
+            let err = m.handle_request(s, play(1)).await.unwrap_err();
+            assert!(is_empty_guid(&err), "{err:?}");
+        }
+        let queue = |item_ids| PlaybackRequest::Queue {
+            item_ids,
+            mode: GroupQueueMode::Queue,
+        };
+        let err = m.handle_request(&key, queue(vec![Uuid::new_v4()])).await;
+        assert!(is_empty_guid(&err.unwrap_err()));
+        // ...unless `SetPlayQueue` refused the position, or `AddToPlayQueue`
+        // the empty list, first.
+        for position in [1, -1] {
+            let out_of_range = PlaybackRequest::Play {
+                playing_queue: vec![Uuid::new_v4()],
+                playing_item_position: position,
+                start_position_ticks: 0,
+            };
+            m.handle_request(&key, out_of_range).await.unwrap();
+        }
+        m.handle_request(&key, queue(Vec::new())).await.unwrap();
+        // `LeaveGroup` reads no user either; the null name leaves `UserLeft`
+        // without `Data` (`WhenWritingNull`).
+        bus.sent.lock().unwrap().clear();
+        m.leave_group(&key).await.unwrap();
+        assert!(!m.is_user_active(Uuid::nil()).await.unwrap());
+        let left: serde_json::Value = bus
+            .bodies_for("s1")
+            .iter()
+            .map(|b| serde_json::from_str::<serde_json::Value>(b).unwrap())
+            .find(|v| v["Data"]["Type"] == "UserLeft")
+            .expect("alice is told the key's session left");
+        assert!(left["Data"].get("Data").is_none(), "{left}");
+    }
+
     #[tokio::test]
     async fn queue_move_remove_repeat_shuffle_mutate() {
         let (m, bus) = mgr();
@@ -4227,8 +4944,7 @@ mod tests {
         assert!(reordered);
     }
 
-    /// The list the access checks compare does not move with a shuffle, so a
-    /// reshuffle during `join_group`'s off-lock check cannot refuse the join.
+    /// The list the access checks read keeps its order through a shuffle.
     #[test]
     fn shuffling_keeps_the_access_check_list() {
         let mut q = queue_playing(6, 2);
@@ -4985,7 +5701,7 @@ mod tests {
         m.join_group(&a, info.group_id).await.unwrap();
 
         let group = m.get_group(&a, info.group_id).await.unwrap();
-        assert_eq!(group.participants, vec!["alice".to_string()]);
+        assert_eq!(group.participants, vec![Some("alice".to_string())]);
         let after = &bus.bodies_for("s1")[before..];
         assert!(after.iter().any(|x| x.contains("GroupJoined")), "{after:?}");
         assert!(!after.iter().any(|x| x.contains("GroupLeft")), "{after:?}");
@@ -5013,7 +5729,11 @@ mod tests {
         let group = m.get_group(&a, info.group_id).await.unwrap();
         assert_eq!(
             group.participants,
-            vec!["alice".to_string(), "bob".to_string(), "carol".to_string()]
+            vec![
+                Some("alice".to_string()),
+                Some("bob".to_string()),
+                Some("carol".to_string())
+            ]
         );
         let alice_after = &bus.bodies_for("s1")[before..];
         assert!(alice_after.iter().any(|x| x.contains("UserJoined")));
@@ -5138,7 +5858,7 @@ mod tests {
         SyncPlaySession {
             session_id: id.into(),
             user_id,
-            user_name: name.into(),
+            user_name: Some(name.into()),
         }
     }
 
@@ -5300,6 +6020,146 @@ mod tests {
         );
     }
 
+    /// The access refusal settles the state as the out-of-range one does
+    /// (`WaitingGroupState.HandleRequest` on a failed `SetPlayQueue`): a
+    /// `Waiting` group goes `Idle`, and still nobody is told.
+    #[tokio::test]
+    async fn a_queue_change_a_member_cannot_see_takes_a_waiting_group_idle() {
+        let (m, bus, db, _library) = access_mgr().await;
+        let owner = db_session(&db, "s1", "alice").await;
+        let other = db_session(&db, "s2", "bob").await;
+        let movie = seed_movie(&db, "Movie").await;
+        let info = m.new_group(&owner, "movie night", None).await.unwrap();
+        m.join_group(&other, info.group_id).await.unwrap();
+        set_queue(&m, &owner, vec![movie]).await;
+        let state = || async { m.get_group(&owner, info.group_id).await.unwrap().state };
+        assert_eq!(state().await, GroupStateType::Waiting);
+        bus.sent.lock().unwrap().clear();
+
+        m.handle_request(&owner, play(1)).await.unwrap();
+        assert!(
+            bus.sent.lock().unwrap().is_empty(),
+            "a refused queue change broadcasts nothing"
+        );
+        assert_eq!(state().await, GroupStateType::Idle);
+    }
+
+    /// ...while a refused Queue changes no state at all
+    /// (`AbstractGroupState.cs:114-122`).
+    #[tokio::test]
+    async fn a_queue_a_member_cannot_see_leaves_a_waiting_group_waiting() {
+        let (m, bus, db, _library) = access_mgr().await;
+        let owner = db_session(&db, "s1", "alice").await;
+        let other = db_session(&db, "s2", "bob").await;
+        let movie = seed_movie(&db, "Movie").await;
+        let info = m.new_group(&owner, "movie night", None).await.unwrap();
+        m.join_group(&other, info.group_id).await.unwrap();
+        set_queue(&m, &owner, vec![movie]).await;
+        bus.sent.lock().unwrap().clear();
+
+        let unseen = PlaybackRequest::Queue {
+            item_ids: vec![Uuid::new_v4()],
+            mode: GroupQueueMode::Queue,
+        };
+        m.handle_request(&owner, unseen).await.unwrap();
+        assert!(bus.sent.lock().unwrap().is_empty());
+        assert_eq!(
+            m.get_group(&owner, info.group_id).await.unwrap().state,
+            GroupStateType::Waiting
+        );
+        assert_eq!(queue_of(&m, info.group_id), vec![movie]);
+    }
+
+    /// A `Playing` group settles into a FRESH `PlayingGroupState`, so its
+    /// per-state `IgnoreBuffering` is gone.
+    #[tokio::test]
+    async fn a_queue_change_a_member_cannot_see_resets_a_playing_group() {
+        let (m, bus, db, _library) = access_mgr().await;
+        let owner = db_session(&db, "s1", "alice").await;
+        let other = db_session(&db, "s2", "bob").await;
+        let movie = seed_movie(&db, "Movie").await;
+        let info = m.new_group(&owner, "movie night", None).await.unwrap();
+        m.join_group(&other, info.group_id).await.unwrap();
+        set_queue(&m, &owner, vec![movie]).await;
+        let pli = playing_item_id(&bus);
+        for s in [&owner, &other] {
+            m.handle_request(s, ready_at(pli, 0, true)).await.unwrap();
+        }
+        let group = || {
+            let reg = m.lock();
+            let g = &reg.groups[&info.group_id];
+            (g.state, g.ignore_buffering)
+        };
+        assert_eq!(group().0, GroupStateType::Playing);
+        m.lock()
+            .groups
+            .get_mut(&info.group_id)
+            .unwrap()
+            .ignore_buffering = true;
+        bus.sent.lock().unwrap().clear();
+
+        m.handle_request(&owner, play(1)).await.unwrap();
+        assert!(bus.sent.lock().unwrap().is_empty());
+        assert_eq!(group(), (GroupStateType::Playing, false));
+    }
+
+    /// The refusal belongs to the group whose members were checked. A
+    /// requester that moved to another group during the check is dropped, as
+    /// upstream's `SyncPlayManager.HandleRequest` drops it, so the group it
+    /// moved to keeps its state.
+    #[tokio::test]
+    async fn a_refused_queue_change_leaves_the_group_its_requester_moved_to_alone() {
+        let (m, _bus, db, _library) = access_mgr().await;
+        let owner = db_session(&db, "s1", "alice").await;
+        let other = db_session(&db, "s2", "bob").await;
+        let host = db_session(&db, "s3", "carol").await;
+        let movie = seed_movie(&db, "Movie").await;
+        let first = m.new_group(&owner, "first", None).await.unwrap();
+        m.join_group(&other, first.group_id).await.unwrap();
+        let second = m.new_group(&host, "second", None).await.unwrap();
+        set_queue(&m, &host, vec![movie]).await;
+        let state = || async { m.get_group(&host, second.group_id).await.unwrap().state };
+        assert_eq!(state().await, GroupStateType::Waiting);
+
+        during_access_check(
+            &m,
+            async { m.handle_request(&owner, play(1)).await.unwrap() },
+            async { m.join_group(&owner, second.group_id).await.unwrap() },
+        )
+        .await;
+
+        assert_eq!(
+            m.lock().session_to_group.get(&owner.session_id),
+            Some(&second.group_id),
+            "the requester moved during the check"
+        );
+        assert_eq!(state().await, GroupStateType::Waiting);
+    }
+
+    /// `SetPlayQueue` refuses an out-of-range position before it checks
+    /// access, so that refusal settles the state as any refused queue does
+    /// (`WaitingGroupState.HandleRequest`: a `Waiting` group goes `Idle`), even
+    /// for items a member cannot see.
+    #[tokio::test]
+    async fn an_out_of_range_queue_is_refused_before_the_access_check() {
+        let (m, _bus, db, _library) = access_mgr().await;
+        let owner = db_session(&db, "s1", "alice").await;
+        let other = db_session(&db, "s2", "bob").await;
+        let movie = seed_movie(&db, "Movie").await;
+        let info = m.new_group(&owner, "movie night", None).await.unwrap();
+        m.join_group(&other, info.group_id).await.unwrap();
+        set_queue(&m, &owner, vec![movie]).await;
+        let state = || async { m.get_group(&owner, info.group_id).await.unwrap().state };
+        assert_eq!(state().await, GroupStateType::Waiting);
+        let unseen = PlaybackRequest::Play {
+            playing_queue: vec![Uuid::new_v4()],
+            playing_item_position: 1,
+            start_position_ticks: 0,
+        };
+        m.handle_request(&owner, unseen).await.unwrap();
+        assert_eq!(state().await, GroupStateType::Idle);
+    }
+
     #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn hidden_library_and_policy_changes_control_queue_access() {
@@ -5410,6 +6270,190 @@ mod tests {
             bus.sent.lock().unwrap().is_empty(),
             "a queue edit inaccessible to a member is refused"
         );
+    }
+
+    /// Seeds a movie that `user` alone cannot see (a tag their policy blocks).
+    async fn seed_movie_hidden_from(
+        db: &ferrofin_db::Database,
+        library: &dyn LibraryManager,
+        user: Uuid,
+    ) -> Uuid {
+        let id = seed_movie(db, "Restricted movie").await;
+        let mut movie = library.get_item_by_id(id).await.unwrap().unwrap();
+        movie.tags = Some("Restricted".into());
+        library.update_items(&[movie], None).await.unwrap();
+        crate::user_manager::FerrofinUserManager::new(db.clone())
+            .update_policy(
+                user,
+                &ferrofin_model::users::UserPolicy {
+                    enable_all_folders: true,
+                    blocked_tags: vec!["restricted".into()],
+                    ..ferrofin_model::users::UserPolicy::default()
+                },
+            )
+            .await
+            .unwrap();
+        id
+    }
+
+    /// Runs `first` until its off-lock access check starts, runs `meanwhile`
+    /// while that check is held open, then lets `first` finish.
+    async fn during_access_check(
+        m: &FerrofinSyncPlayManager,
+        first: impl std::future::Future<Output = ()>,
+        meanwhile: impl std::future::Future<Output = ()>,
+    ) {
+        let pause = Arc::new(AccessCheckPause::default());
+        *m.access_check_pause.lock().unwrap() = Some(Arc::clone(&pause));
+        tokio::join!(first, async {
+            tokio::time::timeout(StdDuration::from_secs(10), pause.entered.notified())
+                .await
+                .expect("the access check started");
+            meanwhile.await;
+            pause.release.notify_one();
+        });
+    }
+
+    fn queue_of(m: &FerrofinSyncPlayManager, group_id: Uuid) -> Vec<Uuid> {
+        m.lock().groups[&group_id].queue.item_ids()
+    }
+
+    /// Upstream checks a new queue against whoever is a member when it applies
+    /// it (`AllUsersHaveAccessToQueue` under the group lock), so a member who
+    /// joins during the check is checked too, never a reason to drop the request.
+    #[tokio::test]
+    async fn a_queue_change_checks_a_member_who_joins_during_its_access_check() {
+        for joiner_sees_it in [true, false] {
+            for set_new_queue in [false, true] {
+                let case =
+                    format!("joiner sees it: {joiner_sees_it}, SetNewQueue: {set_new_queue}");
+                let (m, bus, db, library) = access_mgr().await;
+                let owner = db_session(&db, "s1", "alice").await;
+                let joiner = db_session(&db, "s2", "bob").await;
+                let movie = if joiner_sees_it {
+                    seed_movie(&db, "Movie").await
+                } else {
+                    seed_movie_hidden_from(&db, library.as_ref(), joiner.user_id).await
+                };
+                let info = m.new_group(&owner, "movie night", None).await.unwrap();
+                let request = if set_new_queue {
+                    PlaybackRequest::Play {
+                        playing_queue: vec![movie],
+                        playing_item_position: 0,
+                        start_position_ticks: 0,
+                    }
+                } else {
+                    PlaybackRequest::Queue {
+                        item_ids: vec![movie],
+                        mode: GroupQueueMode::Queue,
+                    }
+                };
+
+                during_access_check(
+                    &m,
+                    async { m.handle_request(&owner, request).await.unwrap() },
+                    async { m.join_group(&joiner, info.group_id).await.unwrap() },
+                )
+                .await;
+
+                assert_eq!(
+                    m.get_group(&owner, info.group_id)
+                        .await
+                        .unwrap()
+                        .participants
+                        .len(),
+                    2,
+                    "{case}: the joiner joined"
+                );
+                if joiner_sees_it {
+                    assert_eq!(queue_of(&m, info.group_id), vec![movie], "{case}");
+                    for sid in ["s1", "s2"] {
+                        assert!(
+                            update_types(&bus, sid).contains(&"PlayQueue".to_owned()),
+                            "{case}: {sid} is sent the new queue"
+                        );
+                    }
+                } else {
+                    assert!(queue_of(&m, info.group_id).is_empty(), "{case}");
+                    assert!(
+                        !update_types(&bus, "s1").contains(&"PlayQueue".to_owned()),
+                        "{case}: a refused queue change broadcasts nothing"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A member who leaves during the check needs no check: the queue applies to
+    /// whoever is left, as upstream (whose leave waits for the group lock).
+    #[tokio::test]
+    async fn a_member_leaving_during_the_access_check_does_not_drop_the_queue_change() {
+        let (m, bus, db, _library) = access_mgr().await;
+        let owner = db_session(&db, "s1", "alice").await;
+        let leaver = db_session(&db, "s2", "bob").await;
+        let movie = seed_movie(&db, "Movie").await;
+        let info = m.new_group(&owner, "movie night", None).await.unwrap();
+        m.join_group(&leaver, info.group_id).await.unwrap();
+        let queue = PlaybackRequest::Queue {
+            item_ids: vec![movie],
+            mode: GroupQueueMode::Queue,
+        };
+
+        during_access_check(
+            &m,
+            async { m.handle_request(&owner, queue).await.unwrap() },
+            async { m.leave_group(&leaver).await.unwrap() },
+        )
+        .await;
+
+        assert_eq!(queue_of(&m, info.group_id), vec![movie]);
+        assert!(update_types(&bus, "s1").contains(&"PlayQueue".to_owned()));
+    }
+
+    /// Upstream checks a joiner against the queue the group has when it joins
+    /// (`HasAccessToPlayQueue` under the group lock), so items queued during the
+    /// check are checked too, never a reason to refuse the join.
+    #[tokio::test]
+    async fn a_join_checks_items_queued_during_its_access_check() {
+        for joiner_sees_it in [true, false] {
+            let (m, bus, db, library) = access_mgr().await;
+            let owner = db_session(&db, "s1", "alice").await;
+            let joiner = db_session(&db, "s2", "bob").await;
+            let first = seed_movie(&db, "First").await;
+            let queued = if joiner_sees_it {
+                seed_movie(&db, "Second").await
+            } else {
+                seed_movie_hidden_from(&db, library.as_ref(), joiner.user_id).await
+            };
+            let info = m.new_group(&owner, "movie night", None).await.unwrap();
+            set_queue(&m, &owner, vec![first]).await;
+            let queue = PlaybackRequest::Queue {
+                item_ids: vec![queued],
+                mode: GroupQueueMode::Queue,
+            };
+
+            during_access_check(
+                &m,
+                async { m.join_group(&joiner, info.group_id).await.unwrap() },
+                async { m.handle_request(&owner, queue).await.unwrap() },
+            )
+            .await;
+
+            assert_eq!(queue_of(&m, info.group_id), vec![first, queued]);
+            let participants = m
+                .get_group(&owner, info.group_id)
+                .await
+                .unwrap()
+                .participants;
+            let denied = update_types(&bus, "s2").contains(&"LibraryAccessDenied".to_owned());
+            if joiner_sees_it {
+                assert_eq!(participants.len(), 2, "the joiner joined");
+                assert!(!denied);
+            } else {
+                assert_eq!(participants.len(), 1, "the joiner stays out");
+                assert!(denied, "and is told why");
+            }
+        }
     }
 
     #[tokio::test]
@@ -5767,6 +6811,444 @@ mod tests {
         assert_eq!(
             state_of(&m, &a, info.group_id).await,
             GroupStateType::Playing
+        );
+    }
+    fn room_music_request(
+        room: &ferrofin_model::sync_play::CurrentRoomPlayback,
+        command: RoomQueueCommand,
+    ) -> RoomQueueRequest {
+        let queue = room.queue.as_ref().unwrap();
+        RoomQueueRequest {
+            expected: RoomQueueExpectation {
+                revision: queue.revision,
+                playback_id: queue.playback_id,
+                playlist_item_id: room.item.map(|item| item.playlist_item_id),
+            },
+            command,
+        }
+    }
+
+    async fn room_music_setup(
+        items: Vec<Uuid>,
+    ) -> (FerrofinSyncPlayManager, SyncPlaySession, Uuid) {
+        let (manager, _) = mgr();
+        let owner = session("music-owner", "listener");
+        let group = manager
+            .new_group(&owner, "Listening test", None)
+            .await
+            .unwrap()
+            .group_id;
+        manager
+            .handle_room_request(
+                &owner,
+                group,
+                PlaybackRequest::Play {
+                    playing_queue: items,
+                    playing_item_position: 0,
+                    start_position_ticks: 0,
+                },
+            )
+            .await
+            .unwrap();
+        (manager, owner, group)
+    }
+
+    async fn room_music_command(
+        manager: &FerrofinSyncPlayManager,
+        owner: &SyncPlaySession,
+        group: Uuid,
+        command: RoomQueueCommand,
+    ) {
+        let room = manager.current_playback(owner).await.unwrap().unwrap();
+        manager
+            .handle_room_queue_request(owner, group, room_music_request(&room, command))
+            .await
+            .unwrap();
+    }
+
+    async fn room_music_ready(
+        manager: &FerrofinSyncPlayManager,
+        owner: &SyncPlaySession,
+        group: Uuid,
+    ) {
+        room_music_command(
+            manager,
+            owner,
+            group,
+            RoomQueueCommand::Ready {
+                position_ticks: 0,
+                when: Utc::now(),
+                playing: false,
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn room_music_duplicate_entries_and_repeat_one_have_distinct_turns() {
+        let item = Uuid::new_v4();
+        let (manager, owner, group) = room_music_setup(vec![item, item, Uuid::new_v4()]).await;
+        let first = manager.current_playback(&owner).await.unwrap().unwrap();
+        room_music_command(&manager, &owner, group, RoomQueueCommand::Next).await;
+        let second = manager.current_playback(&owner).await.unwrap().unwrap();
+        assert_eq!(first.item.unwrap().item_id, second.item.unwrap().item_id);
+        assert_ne!(
+            first.item.unwrap().playlist_item_id,
+            second.item.unwrap().playlist_item_id
+        );
+        assert_ne!(
+            first.queue.unwrap().playback_id,
+            second.queue.unwrap().playback_id
+        );
+        room_music_command(
+            &manager,
+            &owner,
+            group,
+            RoomQueueCommand::Repeat {
+                mode: GroupRepeatMode::RepeatOne,
+            },
+        )
+        .await;
+        let before_ready = manager
+            .current_playback(&owner)
+            .await
+            .unwrap()
+            .unwrap()
+            .queue
+            .unwrap();
+        room_music_ready(&manager, &owner, group).await;
+        let playing = manager.current_playback(&owner).await.unwrap().unwrap();
+        assert_eq!(playing.state, GroupStateType::Playing);
+        assert_eq!(
+            playing.queue.as_ref().unwrap().revision,
+            before_ready.revision
+        );
+        let end = room_music_request(&playing, RoomQueueCommand::Ended);
+        manager
+            .handle_room_queue_request(&owner, group, end.clone())
+            .await
+            .unwrap();
+        let restarted = manager.current_playback(&owner).await.unwrap().unwrap();
+        assert_eq!(restarted.item, playing.item);
+        assert_ne!(
+            restarted.queue.as_ref().unwrap().playback_id,
+            before_ready.playback_id
+        );
+        assert!(
+            manager
+                .handle_room_queue_request(&owner, group, end)
+                .await
+                .is_err()
+        );
+        for command in [
+            RoomQueueCommand::Ready {
+                position_ticks: 0,
+                when: Utc::now(),
+                playing: false,
+            },
+            RoomQueueCommand::Buffering {
+                position_ticks: 0,
+                when: Utc::now(),
+                playing: false,
+            },
+        ] {
+            let mut late = room_music_request(&restarted, command);
+            // Use the NEW revision to prove the playback-turn guard independently.
+            late.expected.playback_id = before_ready.playback_id;
+            assert!(
+                manager
+                    .handle_room_queue_request(&owner, group, late)
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(
+            manager.current_playback(&owner).await.unwrap().unwrap(),
+            restarted
+        );
+    }
+
+    #[tokio::test]
+    async fn room_music_eos_cannot_advance_a_paused_or_finished_turn() {
+        let (manager, owner, group) = room_music_setup(vec![Uuid::new_v4()]).await;
+        room_music_ready(&manager, &owner, group).await;
+        room_music_command(&manager, &owner, group, RoomQueueCommand::Pause).await;
+        let paused = manager.current_playback(&owner).await.unwrap().unwrap();
+        assert_eq!(paused.state, GroupStateType::Paused);
+        assert!(
+            manager
+                .handle_room_queue_request(
+                    &owner,
+                    group,
+                    room_music_request(&paused, RoomQueueCommand::Ended)
+                )
+                .await
+                .is_err()
+        );
+        room_music_command(&manager, &owner, group, RoomQueueCommand::Resume).await;
+        let playing = manager.current_playback(&owner).await.unwrap().unwrap();
+        assert_eq!(playing.state, GroupStateType::Playing);
+        manager
+            .handle_room_queue_request(
+                &owner,
+                group,
+                room_music_request(&playing, RoomQueueCommand::Ended),
+            )
+            .await
+            .unwrap();
+        let stopped = manager.current_playback(&owner).await.unwrap().unwrap();
+        assert_eq!(stopped.state, GroupStateType::Idle);
+        assert_eq!(stopped.item, playing.item);
+        assert!(
+            manager
+                .handle_room_queue_request(
+                    &owner,
+                    group,
+                    room_music_request(&stopped, RoomQueueCommand::Ended)
+                )
+                .await
+                .is_err()
+        );
+        room_music_command(
+            &manager,
+            &owner,
+            group,
+            RoomQueueCommand::Repeat {
+                mode: GroupRepeatMode::RepeatAll,
+            },
+        )
+        .await;
+        room_music_command(&manager, &owner, group, RoomQueueCommand::Resume).await;
+        room_music_ready(&manager, &owner, group).await;
+        let before = manager.current_playback(&owner).await.unwrap().unwrap();
+        room_music_command(&manager, &owner, group, RoomQueueCommand::Ended).await;
+        let after = manager.current_playback(&owner).await.unwrap().unwrap();
+        assert_eq!(after.item, before.item);
+        assert_ne!(
+            after.queue.unwrap().playback_id,
+            before.queue.unwrap().playback_id
+        );
+    }
+
+    #[tokio::test]
+    async fn room_music_reorder_keeps_occurrences_and_rejects_old_intent() {
+        let item = Uuid::new_v4();
+        let (manager, owner, group) = room_music_setup(vec![item, item, Uuid::new_v4()]).await;
+        let before = manager.current_playback(&owner).await.unwrap().unwrap();
+        let queue = before.queue.as_ref().unwrap();
+        let order: Vec<Uuid> = queue
+            .playlist
+            .iter()
+            .rev()
+            .map(|entry| entry.playlist_item_id)
+            .collect();
+        let request = room_music_request(
+            &before,
+            RoomQueueCommand::Reorder {
+                playlist_item_ids: order.clone(),
+            },
+        );
+        manager
+            .handle_room_queue_request(&owner, group, request.clone())
+            .await
+            .unwrap();
+        let after = manager.current_playback(&owner).await.unwrap().unwrap();
+        assert_eq!(after.item, before.item);
+        let new_queue = after.queue.as_ref().unwrap();
+        assert_eq!(new_queue.playback_id, queue.playback_id);
+        assert_ne!(new_queue.revision, queue.revision);
+        assert_eq!(
+            new_queue
+                .playlist
+                .iter()
+                .map(|entry| entry.playlist_item_id)
+                .collect::<Vec<_>>(),
+            order
+        );
+        assert!(
+            manager
+                .handle_room_queue_request(&owner, group, request)
+                .await
+                .is_err()
+        );
+        let bad = room_music_request(
+            &after,
+            RoomQueueCommand::Reorder {
+                playlist_item_ids: vec![order[0]; order.len()],
+            },
+        );
+        assert!(
+            manager
+                .handle_room_queue_request(&owner, group, bad)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            manager.current_playback(&owner).await.unwrap().unwrap(),
+            after
+        );
+    }
+
+    #[tokio::test]
+    async fn room_music_replace_and_modes_are_one_observed_change() {
+        let (manager, owner, group) = room_music_setup(vec![Uuid::new_v4()]).await;
+        let before = manager.current_playback(&owner).await.unwrap().unwrap();
+        let item = Uuid::new_v4();
+        let request = room_music_request(
+            &before,
+            RoomQueueCommand::Replace {
+                items: vec![item, item],
+                index: 1,
+                position_ticks: 0,
+                repeat_mode: Some(GroupRepeatMode::RepeatAll),
+                shuffle_mode: Some(GroupShuffleMode::Shuffle),
+            },
+        );
+        manager
+            .handle_room_queue_request(&owner, group, request.clone())
+            .await
+            .unwrap();
+        let after = manager.current_playback(&owner).await.unwrap().unwrap();
+        let queue = after.queue.as_ref().unwrap();
+        assert_eq!(queue.playlist.len(), 2);
+        assert_ne!(
+            queue.playlist[0].playlist_item_id,
+            queue.playlist[1].playlist_item_id
+        );
+        assert_eq!(queue.repeat_mode, GroupRepeatMode::RepeatAll);
+        assert_eq!(queue.shuffle_mode, GroupShuffleMode::Shuffle);
+        assert_eq!(after.item.unwrap().item_id, item);
+        assert!(
+            manager
+                .handle_room_queue_request(&owner, group, request)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn room_music_rechecks_observation_after_off_lock_authorization() {
+        let (manager, _, db, _) = access_mgr().await;
+        let owner = db_session(&db, "music-owner", "listener").await;
+        let first = seed_movie(&db, "First track fixture").await;
+        let added = seed_movie(&db, "Added track fixture").await;
+        let group = manager
+            .new_group(&owner, "Listening test", None)
+            .await
+            .unwrap()
+            .group_id;
+        set_queue(&manager, &owner, vec![first]).await;
+        let before = manager.current_playback(&owner).await.unwrap().unwrap();
+        let request = room_music_request(
+            &before,
+            RoomQueueCommand::Enqueue {
+                items: vec![added],
+                next: false,
+            },
+        );
+        during_access_check(
+            &manager,
+            async {
+                assert!(
+                    manager
+                        .handle_room_queue_request(&owner, group, request)
+                        .await
+                        .is_err()
+                );
+            },
+            async {
+                manager
+                    .handle_request(
+                        &owner,
+                        PlaybackRequest::SetRepeatMode {
+                            mode: GroupRepeatMode::RepeatAll,
+                        },
+                    )
+                    .await
+                    .unwrap();
+            },
+        )
+        .await;
+        let after = manager.current_playback(&owner).await.unwrap().unwrap();
+        assert_eq!(after.queue.as_ref().unwrap().playlist.len(), 1);
+        assert_eq!(after.queue.unwrap().repeat_mode, GroupRepeatMode::RepeatAll);
+    }
+
+    #[tokio::test]
+    async fn room_music_current_survives_authorized_reorder_during_visibility() {
+        let (manager, _, db, _) = access_mgr().await;
+        let owner = db_session(&db, "music-owner", "listener").await;
+        let first = seed_movie(&db, "First track fixture").await;
+        let second = seed_movie(&db, "Second track fixture").await;
+        let group = manager
+            .new_group(&owner, "Listening test", None)
+            .await
+            .unwrap()
+            .group_id;
+        set_queue(&manager, &owner, vec![first, second]).await;
+        let before = manager.current_playback(&owner).await.unwrap().unwrap();
+        let order: Vec<Uuid> = before
+            .queue
+            .as_ref()
+            .unwrap()
+            .playlist
+            .iter()
+            .rev()
+            .map(|entry| entry.playlist_item_id)
+            .collect();
+        let request = room_music_request(
+            &before,
+            RoomQueueCommand::Reorder {
+                playlist_item_ids: order.clone(),
+            },
+        );
+        during_access_check(
+            &manager,
+            async {
+                let read = manager
+                    .current_playback(&owner)
+                    .await
+                    .unwrap()
+                    .expect("membership survives a reorder");
+                assert_eq!(
+                    read.queue
+                        .unwrap()
+                        .playlist
+                        .iter()
+                        .map(|entry| entry.playlist_item_id)
+                        .collect::<Vec<_>>(),
+                    order
+                );
+            },
+            async {
+                manager
+                    .handle_room_queue_request(&owner, group, request)
+                    .await
+                    .unwrap();
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn room_music_unknown_legacy_modes_preserve_the_video_timeline() {
+        let (manager, owner, group) = room_music_setup(vec![Uuid::new_v4()]).await;
+        let before = manager.current_playback(&owner).await.unwrap().unwrap();
+        manager
+            .handle_room_request(
+                &owner,
+                group,
+                PlaybackRequest::SetRepeatMode {
+                    mode: GroupRepeatMode::Unrecognized(99),
+                },
+            )
+            .await
+            .unwrap();
+        let after = manager.current_playback(&owner).await.unwrap().unwrap();
+        assert_eq!(after.item, before.item);
+        assert!(
+            after.queue.is_none(),
+            "unsupported music modes must not poison video decoding"
         );
     }
 }

@@ -12,42 +12,42 @@ workspace = true
 [dependencies]
 ferrofin-util = { workspace = true, features = ["tokio"] }
 chrono.workspace = true
-sha2.workspace = true
-futures-util.workspace = true
+sha2 = { workspace = true, default-features = true }
+futures-util = { workspace = true, default-features = true }
 fancy-regex.workspace = true
 ferrofin-chromaprint.workspace = true
 ferrofin-common.workspace = true
 ferrofin-traits.workspace = true
-ferrofin-core.workspace = true
+ferrofin-core = { workspace = true, default-features = true }
 ferrofin-model.workspace = true
 ferrofin-naming.workspace = true
 ferrofin-db.workspace = true
 # The Ferrofin plugin's version: the server's release (`build_version`).
 ferrofin-health.workspace = true
-async-trait.workspace = true
+async-trait = { workspace = true, default-features = true }
 regex.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, default-features = false, features = ["json", "query", "rustls", "stream"] }
 # The LDAP-Auth extension's directory client, its TLS configuration and errors.
 ldap3.workspace = true
 # Decoding the DN and filter of the LDAP URLs a referral names.
 percent-encoding.workspace = true
 # LDAP-Auth's profile images: Base64 attributes and avatar hashes, URL attributes.
 base64.workspace = true
-url.workspace = true
-rustls.workspace = true
+url = { workspace = true, default-features = true }
+rustls = { workspace = true, default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
 rustls-native-certs.workspace = true
-thiserror.workspace = true
-x509-parser.workspace = true
-tokio = { workspace = true }
-uuid.workspace = true
-serde.workspace = true
-serde_json.workspace = true
+thiserror = { workspace = true, default-features = true }
+x509-parser = { workspace = true, default-features = true }
+tokio = { workspace = true, default-features = true, features = ["full"] }
+uuid = { workspace = true, default-features = true, features = ["serde", "v4"] }
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json = { workspace = true, default-features = true }
 tracing.workspace = true
-tempfile.workspace = true
+tempfile = { workspace = true, default-features = true }
 
 [dev-dependencies]
 rstest.workspace = true
 tracing-subscriber.workspace = true
 # Certificates and in-process TLS servers for the LDAP-Auth connection tests.
 rcgen.workspace = true
-tokio-rustls.workspace = true
+tokio-rustls = { workspace = true, default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }

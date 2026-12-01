@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Bluefin
+Comment=Connect to your Bluefin library
+Exec=bluefin-universal %u
+Icon=org.bluefin.Bluefin
+Terminal=false
+Categories=AudioVideo;Player;
+MimeType=x-scheme-handler/bluefin;
+StartupNotify=true

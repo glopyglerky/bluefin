@@ -26,6 +26,9 @@ pub mod extract;
 pub mod forwarded_headers;
 pub mod handlers;
 pub mod ip_access;
+pub mod iroh_media;
+pub mod karaoke;
+pub mod mesh_transport;
 pub mod openapi;
 pub mod panic_boundary;
 mod query;
@@ -34,6 +37,7 @@ pub mod response_time;
 pub mod router;
 pub mod routes;
 pub mod state;
+pub mod youtube;
 
 #[cfg(any(test, feature = "test-util"))]
 pub mod test_support;

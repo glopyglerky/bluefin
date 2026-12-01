@@ -1,0 +1,902 @@
+{
+  "books": [
+    {
+      "id": "253",
+      "title": "Pride and Prejudice",
+      "num_sections": "37",
+      "totaltimesecs": 47204,
+      "url_librivox": "https://librivox.org/pride-and-prejudice-by-jane-austen/",
+      "url_iarchive": "https://www.archive.org/details/pride_and_prejudice_librivox",
+      "authors": [
+        {
+          "first_name": "Jane",
+          "last_name": "Austen"
+        }
+      ],
+      "coverart_thumbnail": "https://archive.org/download/pride_and_prejudice_librivox/Pride_Prejudice_1104_thumb.jpg",
+      "sections": [
+        {
+          "id": "124135",
+          "title": "Chapters 1-3",
+          "section_number": "1",
+          "playtime": "1132",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_01-03_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Chris Goringe"
+            }
+          ]
+        },
+        {
+          "id": "124136",
+          "title": "Chapters 4-5",
+          "section_number": "2",
+          "playtime": "865",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_04-05_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Kara Shallenberg (1969-2023)"
+            }
+          ]
+        },
+        {
+          "id": "124137",
+          "title": "Chapter 6",
+          "section_number": "3",
+          "playtime": "777",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_06_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Kristen McQuillin"
+            }
+          ]
+        },
+        {
+          "id": "124138",
+          "title": "Chapter 7",
+          "section_number": "4",
+          "playtime": "638",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_07_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Kristen McQuillin"
+            }
+          ]
+        },
+        {
+          "id": "124139",
+          "title": "Chapter 8",
+          "section_number": "5",
+          "playtime": "819",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_08_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Maureen S. O'Brien"
+            }
+          ]
+        },
+        {
+          "id": "124140",
+          "title": "Chapter 9",
+          "section_number": "6",
+          "playtime": "701",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_09_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Maureen S. O'Brien"
+            }
+          ]
+        },
+        {
+          "id": "124141",
+          "title": "Chapters 10-11",
+          "section_number": "7",
+          "playtime": "1563",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_10-11_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Gord Mackenzie"
+            }
+          ]
+        },
+        {
+          "id": "124142",
+          "title": "Chapters 12-13",
+          "section_number": "8",
+          "playtime": "901",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_12-13_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Chris Goringe"
+            }
+          ]
+        },
+        {
+          "id": "124143",
+          "title": "Chapters 14-15",
+          "section_number": "9",
+          "playtime": "997",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_14-15_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Mark Bradford"
+            }
+          ]
+        },
+        {
+          "id": "124144",
+          "title": "Chapters 16-17",
+          "section_number": "10",
+          "playtime": "1830",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_16-17_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124145",
+          "title": "Chapters 18-19",
+          "section_number": "11",
+          "playtime": "2853",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_18-19_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Kara Shallenberg (1969-2023)"
+            }
+          ]
+        },
+        {
+          "id": "124146",
+          "title": "Chapter 20",
+          "section_number": "12",
+          "playtime": "750",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_20_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Elisabeth Shields"
+            }
+          ]
+        },
+        {
+          "id": "124147",
+          "title": "Chapters 21-22",
+          "section_number": "13",
+          "playtime": "1643",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_21-22_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Elisabeth Shields"
+            }
+          ]
+        },
+        {
+          "id": "124148",
+          "title": "Chapters 23-25",
+          "section_number": "14",
+          "playtime": "2269",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_23-25_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Elisabeth Shields"
+            }
+          ]
+        },
+        {
+          "id": "124149",
+          "title": "Chapter 26",
+          "section_number": "15",
+          "playtime": "740",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_26_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Kristen McQuillin"
+            }
+          ]
+        },
+        {
+          "id": "124150",
+          "title": "Chapter 27",
+          "section_number": "16",
+          "playtime": "419",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_27_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Kristen McQuillin"
+            }
+          ]
+        },
+        {
+          "id": "124151",
+          "title": "Chapters 28-29",
+          "section_number": "17",
+          "playtime": "1590",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_28-29_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Sherry Crowther"
+            }
+          ]
+        },
+        {
+          "id": "124152",
+          "title": "Chapter 30",
+          "section_number": "18",
+          "playtime": "402",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_30_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Kristen McQuillin"
+            }
+          ]
+        },
+        {
+          "id": "124153",
+          "title": "Chapter 31",
+          "section_number": "19",
+          "playtime": "526",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_31_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Kristen McQuillin"
+            }
+          ]
+        },
+        {
+          "id": "124154",
+          "title": "Chapters 32-33",
+          "section_number": "20",
+          "playtime": "1140",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_32-33_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Chris Goringe"
+            }
+          ]
+        },
+        {
+          "id": "124155",
+          "title": "Chapters 34-35",
+          "section_number": "21",
+          "playtime": "2158",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_34-35_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Kara Shallenberg (1969-2023)"
+            }
+          ]
+        },
+        {
+          "id": "124156",
+          "title": "Chapters 36-37",
+          "section_number": "22",
+          "playtime": "1414",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_36-37_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Sherry Crowther"
+            }
+          ]
+        },
+        {
+          "id": "124157",
+          "title": "Chapters 38-39",
+          "section_number": "23",
+          "playtime": "1030",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_38-39_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Sherry Crowther"
+            }
+          ]
+        },
+        {
+          "id": "124158",
+          "title": "Chapters 40-41",
+          "section_number": "24",
+          "playtime": "1677",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_40-41_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Gord Mackenzie"
+            }
+          ]
+        },
+        {
+          "id": "124159",
+          "title": "Chapters 42-43",
+          "section_number": "25",
+          "playtime": "2624",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_42-43_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Kara Shallenberg (1969-2023)"
+            }
+          ]
+        },
+        {
+          "id": "124160",
+          "title": "Chapters 44-45",
+          "section_number": "26",
+          "playtime": "1470",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_44-45_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Mark Bradford"
+            }
+          ]
+        },
+        {
+          "id": "124161",
+          "title": "Chapter 46",
+          "section_number": "27",
+          "playtime": "1191",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_46_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "PenelopePitstop"
+            }
+          ]
+        },
+        {
+          "id": "124162",
+          "title": "Chapters 47-48",
+          "section_number": "28",
+          "playtime": "2320",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_47-48_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124163",
+          "title": "Chapter 49",
+          "section_number": "29",
+          "playtime": "935",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_49_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Gesine"
+            }
+          ]
+        },
+        {
+          "id": "124164",
+          "title": "Chapters 50-51",
+          "section_number": "30",
+          "playtime": "1379",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_50-51_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Eileen aka e"
+            }
+          ]
+        },
+        {
+          "id": "124165",
+          "title": "Chapters 52-53",
+          "section_number": "31",
+          "playtime": "2287",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_52-53f_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Sherry Crowther"
+            }
+          ]
+        },
+        {
+          "id": "124166",
+          "title": "Chapter 54",
+          "section_number": "32",
+          "playtime": "632",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_54_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124167",
+          "title": "Chapter 55",
+          "section_number": "33",
+          "playtime": "956",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_55_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124168",
+          "title": "Chapters 56-57",
+          "section_number": "34",
+          "playtime": "1714",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_56-57_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Susan Hooks"
+            }
+          ]
+        },
+        {
+          "id": "124169",
+          "title": "Chapter 58",
+          "section_number": "35",
+          "playtime": "908",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_58_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124170",
+          "title": "Chapter 59",
+          "section_number": "36",
+          "playtime": "919",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_59_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124171",
+          "title": "Chapters 60-61",
+          "section_number": "37",
+          "playtime": "1034",
+          "listen_url": "https://www.archive.org/download/pride_and_prejudice_librivox/prideandprejudice_60-61_austen_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "254",
+      "title": "Pride and Prejudice (version 2)",
+      "num_sections": "35",
+      "totaltimesecs": 48301,
+      "url_librivox": "https://librivox.org/pride-and-prejudice-by-jane-austen-solo-project/",
+      "url_iarchive": "https://www.archive.org/details/solo_pride_librivox",
+      "authors": [
+        {
+          "first_name": "Jane",
+          "last_name": "Austen"
+        }
+      ],
+      "coverart_thumbnail": "https://archive.org/download/solo_pride_librivox/Pride_Prejudice_Solo_1108_thumb.jpg",
+      "sections": [
+        {
+          "id": "124172",
+          "title": "Chapters 1-4",
+          "section_number": "1",
+          "playtime": "1628",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_01-04_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124173",
+          "title": "Chapters 5-6",
+          "section_number": "2",
+          "playtime": "1206",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_05-06_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124174",
+          "title": "Chapters 7-8",
+          "section_number": "3",
+          "playtime": "1528",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_07-08_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124175",
+          "title": "Chapters 9-10",
+          "section_number": "4",
+          "playtime": "1539",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_09-10_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124176",
+          "title": "Chapters 11-13",
+          "section_number": "5",
+          "playtime": "1635",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_11-13_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124177",
+          "title": "Chapters 14-15",
+          "section_number": "6",
+          "playtime": "1135",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_14-15_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124178",
+          "title": "Chapters 16-17",
+          "section_number": "7",
+          "playtime": "1830",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_16-17_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124179",
+          "title": "Chapter 18",
+          "section_number": "8",
+          "playtime": "2182",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_18_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124180",
+          "title": "Chapters 19-20",
+          "section_number": "9",
+          "playtime": "1426",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_19-20_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124181",
+          "title": "Chapters 21-22",
+          "section_number": "10",
+          "playtime": "1544",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_21-22_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124182",
+          "title": "Chapters 23-24",
+          "section_number": "11",
+          "playtime": "1481",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_23-24_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124183",
+          "title": "Chapters 25-26",
+          "section_number": "12",
+          "playtime": "1588",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_25-26_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124184",
+          "title": "Chapters 27-28",
+          "section_number": "13",
+          "playtime": "1137",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_27-28_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124185",
+          "title": "Chapters 29-30",
+          "section_number": "14",
+          "playtime": "1495",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_29-30_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124186",
+          "title": "Chapters 31-32",
+          "section_number": "15",
+          "playtime": "1193",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_31-32_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124187",
+          "title": "Chapters 33-34",
+          "section_number": "16",
+          "playtime": "1500",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_33-34_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124188",
+          "title": "Chapter 35",
+          "section_number": "17",
+          "playtime": "1339",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_35_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124189",
+          "title": "Chapters 36-37",
+          "section_number": "18",
+          "playtime": "1493",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_36-37_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124190",
+          "title": "Chapters 38-40",
+          "section_number": "19",
+          "playtime": "1658",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_38-40_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124191",
+          "title": "Chapter 41",
+          "section_number": "20",
+          "playtime": "965",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_41_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124192",
+          "title": "Chapter 42",
+          "section_number": "21",
+          "playtime": "783",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_42_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124193",
+          "title": "Chapter 43",
+          "section_number": "22",
+          "playtime": "1989",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_43_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124194",
+          "title": "Chapters 44-45 ",
+          "section_number": "23",
+          "playtime": "1672",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_44-45_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124195",
+          "title": "Chapter 46",
+          "section_number": "24",
+          "playtime": "1180",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_46_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124196",
+          "title": "Chapters 47-48",
+          "section_number": "25",
+          "playtime": "2320",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_47-48_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124197",
+          "title": "Chapter 49",
+          "section_number": "26",
+          "playtime": "849",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_49_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124198",
+          "title": "Chapters 50-51",
+          "section_number": "27",
+          "playtime": "1620",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_50-51_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124199",
+          "title": "Chapter 52",
+          "section_number": "28",
+          "playtime": "1163",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_52_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124200",
+          "title": "Chapters 53-54",
+          "section_number": "29",
+          "playtime": "1751",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_53-54_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124201",
+          "title": "Chapter 55",
+          "section_number": "30",
+          "playtime": "956",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_55_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124202",
+          "title": "Chapter 56",
+          "section_number": "31",
+          "playtime": "1001",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_56_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124203",
+          "title": "Chapter 57",
+          "section_number": "32",
+          "playtime": "639",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_57_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124205",
+          "title": "Chapter 58",
+          "section_number": "33",
+          "playtime": "919",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_58_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124204",
+          "title": "Chapter 59",
+          "section_number": "34",
+          "playtime": "908",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_59_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        },
+        {
+          "id": "124206",
+          "title": "Chapters 60-61",
+          "section_number": "35",
+          "playtime": "1034",
+          "listen_url": "https://www.archive.org/download/solo_pride_librivox/prideandprejudice_60-61_austen_apc_64kb.mp3",
+          "readers": [
+            {
+              "display_name": "Annie Coleman Rothenberg"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,215 @@
+Original source legal comments for androidx.core:core-ktx:1.15.0
+Source archive: https://dl.google.com/dl/android/maven2/androidx/core/core-ktx/1.15.0/core-ktx-1.15.0-sources.jar
+Source archive SHA-256: 5bedb726f4388be868bb5e35d5f726e1c5745d3ea285fd5138288571182860c1
+
+The headings and member lists below are generated. Each comment block is retained verbatim. This archive-wide attribution does not assert that every source file is linked.
+
+Comment SHA-256: 75dbadc0b3159a276c67a0bf4f5e7fb11b02fec4223eae12aa3a64e195a4fca6
+Members:
+- androidx/core/animation/Animator.kt
+- androidx/core/transition/Transition.kt
+- androidx/core/util/AtomicFile.kt
+- androidx/core/util/Half.kt
+- androidx/core/view/View.kt
+- androidx/core/view/ViewGroup.kt
+
+/*
+ * Copyright (C) 2017 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: dc12336bbf298546ef57c053e433668b61d9e2d5bf142d29b0f017a37a0eb151
+Members:
+- androidx/core/content/ContentValues.kt
+- androidx/core/content/res/TypedArray.kt
+- androidx/core/database/Cursor.kt
+- androidx/core/database/sqlite/SQLiteDatabase.kt
+- androidx/core/graphics/ImageDecoder.kt
+- androidx/core/graphics/Matrix.kt
+- androidx/core/graphics/Path.kt
+- androidx/core/graphics/PorterDuff.kt
+- androidx/core/graphics/drawable/BitmapDrawable.kt
+- androidx/core/graphics/drawable/ColorDrawable.kt
+- androidx/core/graphics/drawable/Drawable.kt
+- androidx/core/graphics/drawable/Icon.kt
+- androidx/core/location/Location.kt
+- androidx/core/os/Bundle.kt
+- androidx/core/os/PersistableBundle.kt
+- androidx/core/text/CharSequence.kt
+- androidx/core/text/Html.kt
+- androidx/core/text/SpannableString.kt
+- androidx/core/text/SpannedString.kt
+- androidx/core/text/String.kt
+- androidx/core/util/Range.kt
+- androidx/core/util/Size.kt
+- androidx/core/view/Menu.kt
+- androidx/core/widget/TextView.kt
+
+/*
+ * Copyright (C) 2018 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *       http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 7147d3f75b51ca20ce6e3f5095c0b4ec0193de2804e8daac15749a8ed424f415
+Members:
+- androidx/core/content/Context.kt
+- androidx/core/content/SharedPreferences.kt
+- androidx/core/graphics/Bitmap.kt
+- androidx/core/graphics/Canvas.kt
+- androidx/core/graphics/Color.kt
+- androidx/core/graphics/Point.kt
+- androidx/core/graphics/Rect.kt
+- androidx/core/graphics/Region.kt
+- androidx/core/graphics/Shader.kt
+- androidx/core/net/Uri.kt
+- androidx/core/os/Handler.kt
+- androidx/core/os/Trace.kt
+- androidx/core/text/SpannableStringBuilder.kt
+- androidx/core/util/LongSparseArray.kt
+- androidx/core/util/Pair.kt
+- androidx/core/util/SparseArray.kt
+- androidx/core/util/SparseBooleanArray.kt
+- androidx/core/util/SparseIntArray.kt
+- androidx/core/util/SparseLongArray.kt
+
+/*
+ * Copyright (C) 2017 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *       http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: f522a5228a4efd49ff1fba81fa2fba84dd5864ae3a85ed3af016abb700aa49f9
+Members:
+- androidx/core/graphics/Paint.kt
+
+/*
+ * Copyright (C) 2019 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 60fdc91f1d77dab4e4d2ef9b97fb850b500698c4514f859602e1fbc692de2974
+Members:
+- androidx/core/graphics/Picture.kt
+
+/*
+ * Copyright (C) 20188 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *       http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 098ca21a7be9224c03b2c4966bbec5c1b3c7511f391545373c2b450fae6541e4
+Members:
+- androidx/core/os/OutcomeReceiver.kt
+- androidx/core/util/AndroidXConsumer.kt
+- androidx/core/util/PlatformConsumer.kt
+- androidx/core/util/Runnable.kt
+
+/*
+ * Copyright 2022 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 768f8c7388691bf175d55d8107d3bb9cd7c64ac1f74411309d0b138fa9895cb0
+Members:
+- androidx/core/text/Locale.kt
+
+/*
+ * Copyright 2018 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 9d0f46e29c70c3c5e1bf9827a8b6f89dd4633da52ce437ab334a833487c84e14
+Members:
+- androidx/core/util/LruCache.kt
+
+/*
+ * Copyright (C) 2018 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+

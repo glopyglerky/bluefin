@@ -349,15 +349,15 @@ it changed and under the two full choices, and those two can still download its 
 default) and `POST /Library/Refresh` run **Scan for new and updated files** over every
 library.
 
-### Changes on disk and `*arr` webhooks
+### Changes on disk and external library notifications
 
 With **Enable real time monitoring** ticked in a library's settings, Ferrofin watches the
 library's folders and processes a change once they have been quiet for
 `LibraryMonitorDelay` seconds. That is a server setting, 60 by default, with no field in
-jellyfin-web: it is set through `POST /System/Configuration`. The `*arr` webhooks
+jellyfin-web: it is set through `POST /System/Configuration`. External notifications
 (`POST /Library/Media/Updated`, `/Library/Series/Updated`, `/Library/Movies/Updated`) wait
-for the same delay, with or without real time monitoring. Sonarr and Radarr send camelCase
-keys (`{"updates":[{"path":…}]}`); request bodies bind in any letter case, as Jellyfin's do.
+for the same delay, with or without real time monitoring. Notification bodies can use
+camelCase keys (`{"updates":[{"path":…}]}`); request bodies bind in any letter case, as Jellyfin's do.
 Either way, as Jellyfin's `FileRefresher` does, the scan starts at the nearest item already
 in the library and runs **Scan for new and updated files** on it. For a new episode in a
 season folder that is its season: the episode is added, the season (whose folder changed)

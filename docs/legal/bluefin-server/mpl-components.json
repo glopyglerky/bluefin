@@ -1,0 +1,162 @@
+{
+  "schema": 1,
+  "scope": "Exact MPL components allowed for the Bluefin server; component source supplement, with the complete server source package supplied separately.",
+  "packages": [
+    {
+      "name": "base64urlsafedata",
+      "version": "0.5.5",
+      "license": "MPL-2.0",
+      "archiveSHA256": "b08e33815c87d8cadcddb1e74ac307368a3751fbe40c961538afa21a1899f21c",
+      "archiveURL": "https://static.crates.io/crates/base64urlsafedata/base64urlsafedata-0.5.5.crate",
+      "repository": "https://github.com/kanidm/webauthn-rs",
+      "upstreamCommit": "d2c10d53ca5ef033d37ee6462e936e9eb72ad98c",
+      "licenseFile": "licenses/webauthn-MPL-2.0.txt",
+      "licenseSHA256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85",
+      "licenseURL": "https://github.com/kanidm/webauthn-rs/blob/d2c10d53ca5ef033d37ee6462e936e9eb72ad98c/LICENSE.md"
+    },
+    {
+      "name": "symphonia",
+      "version": "0.5.5",
+      "license": "MPL-2.0",
+      "archiveSHA256": "5773a4c030a19d9bfaa090f49746ff35c75dfddfa700df7a5939d5e076a57039",
+      "archiveURL": "https://static.crates.io/crates/symphonia/symphonia-0.5.5.crate",
+      "repository": "https://github.com/pdeljanov/Symphonia",
+      "upstreamCommit": "6d533f26150953a882a6a111ebd13f0abf7129d5",
+      "licenseFile": "licenses/symphonia-MPL-2.0.txt",
+      "licenseSHA256": "c76f740d1521b9bed9ca7a04ad526c310493c62621b1341d623b431736533b30",
+      "licenseURL": "https://github.com/pdeljanov/Symphonia/blob/6d533f26150953a882a6a111ebd13f0abf7129d5/LICENSE"
+    },
+    {
+      "name": "symphonia-bundle-flac",
+      "version": "0.5.5",
+      "license": "MPL-2.0",
+      "archiveSHA256": "c91565e180aea25d9b80a910c546802526ffd0072d0b8974e3ebe59b686c9976",
+      "archiveURL": "https://static.crates.io/crates/symphonia-bundle-flac/symphonia-bundle-flac-0.5.5.crate",
+      "repository": "https://github.com/pdeljanov/Symphonia",
+      "upstreamCommit": "6d533f26150953a882a6a111ebd13f0abf7129d5",
+      "licenseFile": "licenses/symphonia-MPL-2.0.txt",
+      "licenseSHA256": "c76f740d1521b9bed9ca7a04ad526c310493c62621b1341d623b431736533b30",
+      "licenseURL": "https://github.com/pdeljanov/Symphonia/blob/6d533f26150953a882a6a111ebd13f0abf7129d5/LICENSE"
+    },
+    {
+      "name": "symphonia-bundle-mp3",
+      "version": "0.5.5",
+      "license": "MPL-2.0",
+      "archiveSHA256": "4872dd6bb56bf5eac799e3e957aa1981086c3e613b27e0ac23b176054f7c57ed",
+      "archiveURL": "https://static.crates.io/crates/symphonia-bundle-mp3/symphonia-bundle-mp3-0.5.5.crate",
+      "repository": "https://github.com/pdeljanov/Symphonia",
+      "upstreamCommit": "6d533f26150953a882a6a111ebd13f0abf7129d5",
+      "licenseFile": "licenses/symphonia-MPL-2.0.txt",
+      "licenseSHA256": "c76f740d1521b9bed9ca7a04ad526c310493c62621b1341d623b431736533b30",
+      "licenseURL": "https://github.com/pdeljanov/Symphonia/blob/6d533f26150953a882a6a111ebd13f0abf7129d5/LICENSE"
+    },
+    {
+      "name": "symphonia-codec-pcm",
+      "version": "0.5.5",
+      "license": "MPL-2.0",
+      "archiveSHA256": "4e89d716c01541ad3ebe7c91ce4c8d38a7cf266a3f7b2f090b108fb0cb031d95",
+      "archiveURL": "https://static.crates.io/crates/symphonia-codec-pcm/symphonia-codec-pcm-0.5.5.crate",
+      "repository": "https://github.com/pdeljanov/Symphonia",
+      "upstreamCommit": "6d533f26150953a882a6a111ebd13f0abf7129d5",
+      "licenseFile": "licenses/symphonia-MPL-2.0.txt",
+      "licenseSHA256": "c76f740d1521b9bed9ca7a04ad526c310493c62621b1341d623b431736533b30",
+      "licenseURL": "https://github.com/pdeljanov/Symphonia/blob/6d533f26150953a882a6a111ebd13f0abf7129d5/LICENSE"
+    },
+    {
+      "name": "symphonia-core",
+      "version": "0.5.5",
+      "license": "MPL-2.0",
+      "archiveSHA256": "ea00cc4f79b7f6bb7ff87eddc065a1066f3a43fe1875979056672c9ef948c2af",
+      "archiveURL": "https://static.crates.io/crates/symphonia-core/symphonia-core-0.5.5.crate",
+      "repository": "https://github.com/pdeljanov/Symphonia",
+      "upstreamCommit": "6d533f26150953a882a6a111ebd13f0abf7129d5",
+      "licenseFile": "licenses/symphonia-MPL-2.0.txt",
+      "licenseSHA256": "c76f740d1521b9bed9ca7a04ad526c310493c62621b1341d623b431736533b30",
+      "licenseURL": "https://github.com/pdeljanov/Symphonia/blob/6d533f26150953a882a6a111ebd13f0abf7129d5/LICENSE"
+    },
+    {
+      "name": "symphonia-format-riff",
+      "version": "0.5.5",
+      "license": "MPL-2.0",
+      "archiveSHA256": "c2d7c3df0e7d94efb68401d81906eae73c02b40d5ec1a141962c592d0f11a96f",
+      "archiveURL": "https://static.crates.io/crates/symphonia-format-riff/symphonia-format-riff-0.5.5.crate",
+      "repository": "https://github.com/pdeljanov/Symphonia",
+      "upstreamCommit": "6d533f26150953a882a6a111ebd13f0abf7129d5",
+      "licenseFile": "licenses/symphonia-MPL-2.0.txt",
+      "licenseSHA256": "c76f740d1521b9bed9ca7a04ad526c310493c62621b1341d623b431736533b30",
+      "licenseURL": "https://github.com/pdeljanov/Symphonia/blob/6d533f26150953a882a6a111ebd13f0abf7129d5/LICENSE"
+    },
+    {
+      "name": "symphonia-metadata",
+      "version": "0.5.5",
+      "license": "MPL-2.0",
+      "archiveSHA256": "36306ff42b9ffe6e5afc99d49e121e0bd62fe79b9db7b9681d48e29fa19e6b16",
+      "archiveURL": "https://static.crates.io/crates/symphonia-metadata/symphonia-metadata-0.5.5.crate",
+      "repository": "https://github.com/pdeljanov/Symphonia",
+      "upstreamCommit": "6d533f26150953a882a6a111ebd13f0abf7129d5",
+      "licenseFile": "licenses/symphonia-MPL-2.0.txt",
+      "licenseSHA256": "c76f740d1521b9bed9ca7a04ad526c310493c62621b1341d623b431736533b30",
+      "licenseURL": "https://github.com/pdeljanov/Symphonia/blob/6d533f26150953a882a6a111ebd13f0abf7129d5/LICENSE"
+    },
+    {
+      "name": "symphonia-utils-xiph",
+      "version": "0.5.5",
+      "license": "MPL-2.0",
+      "archiveSHA256": "ee27c85ab799a338446b68eec77abf42e1a6f1bb490656e121c6e27bfbab9f16",
+      "archiveURL": "https://static.crates.io/crates/symphonia-utils-xiph/symphonia-utils-xiph-0.5.5.crate",
+      "repository": "https://github.com/pdeljanov/Symphonia",
+      "upstreamCommit": "6d533f26150953a882a6a111ebd13f0abf7129d5",
+      "licenseFile": "licenses/symphonia-MPL-2.0.txt",
+      "licenseSHA256": "c76f740d1521b9bed9ca7a04ad526c310493c62621b1341d623b431736533b30",
+      "licenseURL": "https://github.com/pdeljanov/Symphonia/blob/6d533f26150953a882a6a111ebd13f0abf7129d5/LICENSE"
+    },
+    {
+      "name": "webauthn-attestation-ca",
+      "version": "0.5.5",
+      "license": "MPL-2.0",
+      "archiveSHA256": "6475c0bbd1a3f04afaa3e98880408c5be61680c5e6bd3c6f8c250990d5d3e18e",
+      "archiveURL": "https://static.crates.io/crates/webauthn-attestation-ca/webauthn-attestation-ca-0.5.5.crate",
+      "repository": "https://github.com/kanidm/webauthn-rs",
+      "upstreamCommit": "d2c10d53ca5ef033d37ee6462e936e9eb72ad98c",
+      "licenseFile": "licenses/webauthn-MPL-2.0.txt",
+      "licenseSHA256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85",
+      "licenseURL": "https://github.com/kanidm/webauthn-rs/blob/d2c10d53ca5ef033d37ee6462e936e9eb72ad98c/LICENSE.md"
+    },
+    {
+      "name": "webauthn-rs",
+      "version": "0.5.5",
+      "license": "MPL-2.0",
+      "archiveSHA256": "6c548915e0e92ee946bbf2aecf01ea21bef53d974b0793cc6732ba81a03fc422",
+      "archiveURL": "https://static.crates.io/crates/webauthn-rs/webauthn-rs-0.5.5.crate",
+      "repository": "https://github.com/kanidm/webauthn-rs",
+      "upstreamCommit": "d2c10d53ca5ef033d37ee6462e936e9eb72ad98c",
+      "licenseFile": "licenses/webauthn-MPL-2.0.txt",
+      "licenseSHA256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85",
+      "licenseURL": "https://github.com/kanidm/webauthn-rs/blob/d2c10d53ca5ef033d37ee6462e936e9eb72ad98c/LICENSE.md"
+    },
+    {
+      "name": "webauthn-rs-core",
+      "version": "0.5.5",
+      "license": "MPL-2.0",
+      "archiveSHA256": "296d2d501feb715d80b8e186fb88bab1073bca17f460303a1013d17b673bea6a",
+      "archiveURL": "https://static.crates.io/crates/webauthn-rs-core/webauthn-rs-core-0.5.5.crate",
+      "repository": "https://github.com/kanidm/webauthn-rs",
+      "upstreamCommit": "d2c10d53ca5ef033d37ee6462e936e9eb72ad98c",
+      "licenseFile": "licenses/webauthn-MPL-2.0.txt",
+      "licenseSHA256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85",
+      "licenseURL": "https://github.com/kanidm/webauthn-rs/blob/d2c10d53ca5ef033d37ee6462e936e9eb72ad98c/LICENSE.md"
+    },
+    {
+      "name": "webauthn-rs-proto",
+      "version": "0.5.5",
+      "license": "MPL-2.0",
+      "archiveSHA256": "c37393beac9c1ed1ca6dbb30b1e01783fb316ab3a45d90ecd48c99052dd7ef1e",
+      "archiveURL": "https://static.crates.io/crates/webauthn-rs-proto/webauthn-rs-proto-0.5.5.crate",
+      "repository": "https://github.com/kanidm/webauthn-rs",
+      "upstreamCommit": "d2c10d53ca5ef033d37ee6462e936e9eb72ad98c",
+      "licenseFile": "licenses/webauthn-MPL-2.0.txt",
+      "licenseSHA256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85",
+      "licenseURL": "https://github.com/kanidm/webauthn-rs/blob/d2c10d53ca5ef033d37ee6462e936e9eb72ad98c/LICENSE.md"
+    }
+  ]
+}

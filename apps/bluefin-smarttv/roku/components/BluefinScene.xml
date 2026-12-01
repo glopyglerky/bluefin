@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="BluefinScene" extends="Scene"><script type="text/brightscript" uri="BluefinScene.brs"/><script type="text/brightscript" uri="pkg:/source/public-policy.brs"/><script type="text/brightscript" uri="PublicCatalog.brs"/><script type="text/brightscript" uri="PublicPlayback.brs"/><script type="text/brightscript" uri="PublicSports.brs"/><script type="text/brightscript" uri="PublicSportsDiscovery.brs"/><script type="text/brightscript" uri="pkg:/source/sports-discovery-policy.brs"/><script type="text/brightscript" uri="PublicBooks.brs"/><script type="text/brightscript" uri="PublicDirectory.brs"/><script type="text/brightscript" uri="pkg:/source/youtube-policy.brs"/><script type="text/brightscript" uri="PublicYouTube.brs"/><children>
+<Poster id="brandMark" translation="[45,42]" width="44" height="44" loadWidth="44" loadHeight="44" loadDisplayMode="limitSize" uri="pkg:/images/bluefin-mark.png"/><Label id="brand" text="Bluefin" translation="[105,40]" width="1100" height="55" color="0xCCD0D3FF"><Font role="font" size="32"/></Label>
+<LabelList id="categories" translation="[45,130]" itemSize="[240,56]" numRows="6" visible="false"/>
+<LabelList id="utilities" translation="[45,500]" itemSize="[240,46]" numRows="3" visible="false"/>
+<Label id="title" text="Bluefin" color="0xCCD0D3FF" translation="[70,115]" width="1130" height="80"><Font role="font" size="38"/></Label>
+<LabelList id="list" translation="[70,215]" itemSize="[1120,64]" numRows="6"/><Label id="status" text="" color="0xCCD0D3FF" translation="[70,650]" width="1130" height="55" wrap="true"/>
+<Group id="artPreview" translation="[920,215]" visible="false">
+<Rectangle id="artPanel" width="280" height="420" color="0x061727FF"/>
+<Poster id="artPoster" width="280" height="420" loadWidth="280" loadHeight="420" loadDisplayMode="limitSize" loadSync="false"/>
+<Rectangle id="artCaption" translation="[0,310]" width="280" height="110" color="0x061727FF"/>
+<Label id="artTitle" translation="[14,322]" width="252" height="82" color="0xCCD0D3FF" wrap="true" maxLines="3"><Font role="font" size="22"/></Label>
+<Rectangle id="artProgress" translation="[0,416]" width="0" height="4" color="0x8289A5FF"/>
+</Group><Timer id="artDebounce" duration="0.12" repeat="false"/>
+<Poster id="accountQr" translation="[860,240]" width="320" height="320" loadDisplayMode="scaleToFit" visible="false"/><Timer id="accountPoll" duration="3" repeat="true"/>
+<TimeGrid id="guide" translation="[70,210]" itemSize="[1120,63]" numRows="6" duration="7200" channelInfoWidth="220" fillProgramGaps="true" visible="false"/>
+<Video id="video" width="1280" height="720" visible="false"/><Audio id="audio"/><Timer id="progress" duration="10" repeat="true"/>
+<Group id="g3Visual" translation="[330,215]" visible="false"/><Timer id="g3NameTimer" duration="0.15" repeat="false"/><Timer id="publicSportsRefresh" duration="30" repeat="true"/><Timer id="publicAudioProgress" duration="1" repeat="true"/><Group id="bookReader" visible="false">
+<Rectangle id="bookBackground" width="1280" height="720" color="0x061727FF"/>
+<Label id="bookTitle" translation="[70,55]" width="1140" height="65" color="0xCCD0D3FF"><Font role="font" size="32"/></Label>
+<Label id="bookCredit" translation="[70,125]" width="1140" height="85" wrap="true" color="0xCCD0D3FF"><Font role="font" size="18"/></Label>
+<Poster id="resourceImage" translation="[70,220]" width="1140" height="390" loadWidth="1140" loadHeight="390" loadDisplayMode="scaleToFit" visible="false"/>
+<ScrollableText id="bookText" translation="[70,220]" width="1140" height="390" color="0xCCD0D3FF" lineSpacing="10" scrollbarTrackBitmapUri="pkg:/images/theme-clear.png" scrollbarThumbBitmapUri="pkg:/images/theme-accent.png"><Font role="font" size="25"/></ScrollableText>
+<Label id="bookPosition" translation="[70,630]" width="1140" height="65" wrap="true" color="0xCCD0D3FF"><Font role="font" size="20"/></Label>
+</Group></children></component>

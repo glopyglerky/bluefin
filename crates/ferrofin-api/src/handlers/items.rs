@@ -38,7 +38,7 @@ use uuid::Uuid;
 
 use crate::auth::RequireAuth;
 use crate::error::ApiError;
-use crate::extract::Query;
+use crate::extract::{DotnetGuid, Query};
 use crate::handlers::query_parse::{
     parse_csv_enums_lenient, parse_csv_strings, parse_csv_uuids, parse_pipe_strings,
 };
@@ -309,6 +309,22 @@ pub(crate) async fn resolve_user_opt(
     Ok(state.users.get_user_by_id(effective).await?.map(Arc::new))
 }
 
+/// Bluefin's optional search-order extension. Omission keeps Jellyfin behavior.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+enum SearchResultOrder {
+    #[serde(rename = "SortBy", alias = "sortBy", alias = "sortby")]
+    SortBy,
+}
+
+fn present_provider_id_filter<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    // The shared optional binder treats blank strings as absent. An explicitly
+    // empty identity filter must reach validation so it cannot widen a lookup.
+    serde::Deserialize::deserialize(deserializer).map(Some)
+}
+
 /// The query parameters honoured by `GET /Items`.
 ///
 /// Every field is optional. Comma/pipe-delimited multi-value parameters arrive as
@@ -339,6 +355,9 @@ struct ItemsQuery {
     /// A free-text search term.
     #[serde(default)]
     search_term: Option<String>,
+    /// Exact provider.id alternatives, applied by the library before pagination.
+    #[serde(default, deserialize_with = "present_provider_id_filter")]
+    any_provider_id_equals: Option<String>,
     /// Localizes the query to a specific parent item/folder.
     #[serde(
         default,
@@ -360,6 +379,9 @@ struct ItemsQuery {
     /// Comma-delimited [`SortOrder`](ferrofin_model::dto::SortOrder) directions.
     #[serde(default)]
     sort_order: Option<String>,
+    /// Bluefin extension: SortBy makes the requested order lead over relevance.
+    #[serde(default)]
+    search_order: Option<SearchResultOrder>,
     /// Comma-delimited [`ItemFilter`](ferrofin_model::querying::ItemFilter) flags.
     #[serde(default)]
     filters: Option<String>,
@@ -726,8 +748,9 @@ async fn get_items(
     // parent really is the user root (an ABSENT `parentId` is, per
     // `LibraryManager.GetParentItem(null, userId)`).
     internal.user_root_children = !internal.recursive && internal.item_ids.is_empty();
-    // Explicit ids and text searches always return the requested titles.
+    // Exact identities and text searches always return the requested titles.
     if !internal.item_ids.is_empty()
+        || !internal.any_provider_id_equals.is_empty()
         || internal
             .search_term
             .as_ref()
@@ -962,6 +985,9 @@ fn apply_albums_by_artist_order(internal: &mut InternalItemsQuery) {
 pub(crate) fn order_search_by_sort_name(internal: &mut InternalItemsQuery) {
     use ferrofin_model::dto::SortOrder;
     use ferrofin_model::live_tv::ItemSortBy;
+    if internal.search_order_by_requested {
+        return;
+    }
     if internal
         .search_term
         .as_deref()
@@ -1033,11 +1059,45 @@ fn official_rating_score(
         .and_then(|rating| state.localization.get_rating_score(rating, None))
 }
 
+fn requested_search_order(query: &ItemsQuery) -> Result<bool, ApiError> {
+    let search_order_by_requested = query.search_order.is_some();
+    if search_order_by_requested {
+        let allowed_sort = query.sort_by.as_deref().is_some_and(|keys| {
+            !keys.trim().is_empty()
+                && keys.split(',').all(|key| {
+                    [
+                        "SortName",
+                        "Name",
+                        "DateCreated",
+                        "PremiereDate",
+                        "ProductionYear",
+                    ]
+                    .iter()
+                    .any(|allowed| key.trim().eq_ignore_ascii_case(allowed))
+                })
+        });
+        let allowed_order = query.sort_order.as_deref().is_none_or(|orders| {
+            !orders.trim().is_empty()
+                && orders.split(',').all(|order| {
+                    order.trim().eq_ignore_ascii_case("Ascending")
+                        || order.trim().eq_ignore_ascii_case("Descending")
+                })
+        });
+        if !allowed_sort || !allowed_order {
+            return Err(ApiError::BadRequest(
+                "SearchOrder=SortBy requires a supported SortBy and SortOrder".into(),
+            ));
+        }
+    }
+    Ok(search_order_by_requested)
+}
+
 /// Convert HTTP query fields once, retaining the resolved user for DTO projection.
 fn items_query_options(
     query: &ItemsQuery,
     user: Option<Arc<UserEntity>>,
 ) -> Result<InternalItemsQuery, ApiError> {
+    let search_order_by_requested = requested_search_order(query)?;
     Ok(InternalItemsQuery {
         user,
         parent_id: query.parent_id.unwrap_or_default(),
@@ -1047,6 +1107,14 @@ fn items_query_options(
         collapse_box_set_items: query.collapse_box_set_items,
         apply_folder_display_options: true,
         search_term: query.search_term.clone(),
+        any_provider_id_equals: query
+            .any_provider_id_equals
+            .as_deref()
+            .map(bluefin_contract::library_identity::parse_provider_id_equals)
+            .transpose()
+            .map_err(|message| ApiError::BadRequest(message.into()))?
+            .unwrap_or_default(),
+        search_order_by_requested,
         include_item_types: parse_csv_enums_lenient(query.include_item_types.as_deref()),
         exclude_item_types: parse_csv_enums_lenient(query.exclude_item_types.as_deref()),
         media_types: parse_csv_enums_lenient(query.media_types.as_deref()),
@@ -1178,7 +1246,7 @@ struct ItemQuery {
 async fn get_item(
     State(state): State<AppState>,
     RequireAuth(auth): RequireAuth,
-    Path(item_id): Path<Uuid>,
+    Path(DotnetGuid(item_id)): Path<DotnetGuid>,
     Query(query): Query<ItemQuery>,
 ) -> Result<Json<BaseItemDto>, ApiError> {
     let user = resolve_user(&state, &auth, query.user_id).await?;
@@ -1454,7 +1522,7 @@ where
 async fn delete_item(
     State(state): State<AppState>,
     RequireAuth(auth): RequireAuth,
-    Path(item_id): Path<Uuid>,
+    Path(DotnetGuid(item_id)): Path<DotnetGuid>,
 ) -> Result<StatusCode, ApiError> {
     // `if (user is null && !isApiKey) return NotFound();`
     if auth.user.is_none() && !auth.is_api_key {
@@ -1668,7 +1736,7 @@ async fn translate_parent_item(
 async fn get_ancestors(
     State(state): State<AppState>,
     RequireAuth(auth): RequireAuth,
-    Path(item_id): Path<Uuid>,
+    Path(DotnetGuid(item_id)): Path<DotnetGuid>,
     Query(query): Query<AncestorsQuery>,
 ) -> Result<Json<Vec<BaseItemDto>>, ApiError> {
     let user = resolve_user_opt(&state, &auth, query.user_id).await?;
@@ -2346,7 +2414,7 @@ fn reroot_to_user_root(internal: &mut ferrofin_traits::options::InternalItemsQue
 async fn get_items_for_user(
     state: State<AppState>,
     auth: RequireAuth,
-    Path(user_id): Path<Uuid>,
+    Path(DotnetGuid(user_id)): Path<DotnetGuid>,
     Query(mut query): Query<ItemsQuery>,
 ) -> Result<Json<QueryResult<BaseItemDto>>, ApiError> {
     query.user_id = Some(user_id);
@@ -2363,7 +2431,7 @@ async fn get_items_for_user(
 async fn get_resume_items_for_user(
     state: State<AppState>,
     auth: RequireAuth,
-    Path(user_id): Path<Uuid>,
+    Path(DotnetGuid(user_id)): Path<DotnetGuid>,
     Query(mut query): Query<ResumeQuery>,
 ) -> Result<Json<QueryResult<BaseItemDto>>, ApiError> {
     query.user_id = Some(user_id);
@@ -2375,11 +2443,11 @@ async fn get_resume_items_for_user(
 async fn get_item_for_user(
     state: State<AppState>,
     auth: RequireAuth,
-    Path((user_id, item_id)): Path<(Uuid, Uuid)>,
+    Path((DotnetGuid(user_id), DotnetGuid(item_id))): Path<(DotnetGuid, DotnetGuid)>,
     Query(mut query): Query<ItemQuery>,
 ) -> Result<Json<BaseItemDto>, ApiError> {
     query.user_id = Some(user_id);
-    get_item(state, auth, Path(item_id), Query(query)).await
+    get_item(state, auth, Path(DotnetGuid(item_id)), Query(query)).await
 }
 
 /// Registers this controller's real routes onto `router`.
@@ -2455,6 +2523,52 @@ crate::query::query_parameters! {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn bluefin_search_sort_is_opt_in_and_rejects_unsupported_orders() {
+        use ferrofin_model::dto::SortOrder;
+        use ferrofin_model::live_tv::ItemSortBy;
+        let query: super::ItemsQuery = serde_json::from_value(serde_json::json!({
+            "searchTerm": "blade", "searchOrder": "SortBy",
+            "sortBy": "DateCreated", "sortOrder": "Descending"
+        }))
+        .expect("valid Bluefin order");
+        let mut explicit = super::items_query_options(&query, None).expect("query");
+        super::order_search_by_sort_name(&mut explicit);
+        assert!(explicit.search_order_by_requested);
+        assert_eq!(
+            explicit.order_by,
+            [(ItemSortBy::DateCreated, SortOrder::Descending)]
+        );
+
+        let legacy: super::ItemsQuery = serde_json::from_value(serde_json::json!({
+            "searchTerm": "blade", "sortBy": "DateCreated", "sortOrder": "Descending"
+        }))
+        .expect("legacy order");
+        let mut legacy = super::items_query_options(&legacy, None).expect("legacy query");
+        super::order_search_by_sort_name(&mut legacy);
+        assert!(!legacy.search_order_by_requested);
+        assert_eq!(
+            legacy.order_by[0],
+            (ItemSortBy::SortName, SortOrder::Ascending)
+        );
+
+        for value in [
+            serde_json::json!({"searchOrder":"SortBy"}),
+            serde_json::json!({"searchOrder":"SortBy","sortBy":"Random"}),
+            serde_json::json!({"searchOrder":"SortBy","sortBy":"SortName","sortOrder":"Unknown"}),
+        ] {
+            let query: super::ItemsQuery = serde_json::from_value(value).expect("shape");
+            assert!(super::items_query_options(&query, None).is_err());
+        }
+        assert!(
+            serde_json::from_value::<super::ItemsQuery>(
+                serde_json::json!({"searchOrder":"AnythingElse","sortBy":"SortName"})
+            )
+            .is_err()
+        );
+    }
+
     use std::collections::BTreeSet;
 
     use super::*;

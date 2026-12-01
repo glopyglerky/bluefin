@@ -1,0 +1,61 @@
+Bluefin Iroh relay recovery modification, 2026-11-28
+
+Upstream: https://github.com/n0-computer/iroh, package iroh 1.4.1.
+Published crate archive SHA-256:
+e3689cab508af9bcef7816c1201b403595ec6aa20e7d15e1f9683bb4be4a5b17
+Published .cargo_vcs_info.json commit:
+d6c6963b9602d1b8dd2ba53b6519e7eb19cc7940, path_in_vcs=iroh.
+This is modified upstream source, not a new upstream release. Upstream
+copyright notices and the retained MIT, Apache-2.0 and BSD-3-Clause texts
+remain unchanged.
+
+This source already contains the additive fixed-path extension documented in
+BLUEFIN-SERVER-PATCH.txt. Its selection remains opt-in. Sharing this source
+with the Apple, Android and universal graphs does not enable fixed-path
+behavior for their normal Iroh transport. The existing Noq source and all
+dependency versions remain unchanged.
+
+The 2026-11-28 changes are confined to:
+- src/socket.rs: an explicit Endpoint::network_change notification also asks
+  the relay transport to check its connection, even if the interface rescan
+  finds the same local addresses.
+- src/socket/transports/relay/actor.rs: a coalescing watch signal wakes relay
+  backoff or cancels an obsolete pending dial. The existing actor resets its
+  backoff and starts a fresh dial on the same endpoint. Connected relays keep
+  their existing local-address and ping checks. Browser transports, whose
+  local socket address is unavailable, use the ping check. A queued local-IP
+  snapshot predating the current dial cannot invalidate its fresh connection.
+- src/socket/transports/relay/actor/retry_signal.rs: the signal acknowledges
+  hints already covered by a fresh dial, coalesces duplicate hints and keeps
+  an intervening change observable when a waiting future is cancelled.
+
+These changes do not replace endpoint identities, established healthy QUIC
+connections or application channels. They do not replay application requests,
+add relay destinations, enable public discovery, change certificate pins or
+relax independent client relay policy. Existing stop and ownership paths remain
+responsible for closing resources.
+
+Regression coverage uses the public Endpoint API with a loopback HTTP relay
+fixture that never carries application data. It observes cancellation of an
+obsolete pending socket, wakeup from real relay backoff, and bounded handling
+of a notification burst. Separate tests exercise this exact production watch
+helper's coalescing, stale-hint and cancellation semantics. The normal native
+suite checks established pinned-PQ channel liveness after notification.
+These are transport/source tests, not a claim of physical cellular roaming
+qualification or unrestricted Apple background execution.
+
+Client source selection is explicit in the Apple Rust, Apple iroh-modern,
+Android Rust and universal Cargo manifests. Their locks keep Iroh 1.4.1 and
+every dependency version; only Iroh's registry source/checksum is replaced
+by this reviewed path. The client boundary admits this exact path only.
+No global registry or cache content is modified.
+
+Maintenance: preserve the fixed-path policy and Noq boundary documented in
+BLUEFIN-SERVER-PATCH.txt. On future Iroh changes, recheck actor stop handling,
+watch cancellation, completed-dial ordering, snapshot age, connected native
+and browser behavior, and the public recovery regressions. Keep the full
+source, modification notices, upstream origin and original license texts in
+each source and binary notice closure.
+
+Modification author: GPT-6 Astra Pro, ChatGPT using Marvin.
+No upstream publication or independent review is claimed by this notice.

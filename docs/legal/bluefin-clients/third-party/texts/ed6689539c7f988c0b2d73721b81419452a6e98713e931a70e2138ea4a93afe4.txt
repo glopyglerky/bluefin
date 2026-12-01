@@ -1,0 +1,319 @@
+Original source legal comments for androidx.credentials:credentials:1.6.0
+Source archive: https://dl.google.com/dl/android/maven2/androidx/credentials/credentials/1.6.0/credentials-1.6.0-sources.jar
+Source archive SHA-256: 8a7c14ff4fef351ea737072c74d8e837954bbb1082b55113ef44364d469ea1d7
+
+The headings and member lists below are generated. Each comment block is retained verbatim. This archive-wide attribution does not assert that every source file is linked.
+
+Comment SHA-256: 85d89e90bd56722f8d3a5386d12bacfc7eb6c0bb83e87d1f8e29d7f0ea871bf5
+Members:
+- androidx/credentials/ClearCredentialRequestTypes.kt
+- androidx/credentials/CreateRestoreCredentialRequest.kt
+- androidx/credentials/CreateRestoreCredentialResponse.kt
+- androidx/credentials/CredentialManagerViewHandler.kt
+- androidx/credentials/DigitalCredential.kt
+- androidx/credentials/ExperimentalDigitalCredentialApi.kt
+- androidx/credentials/GetDigitalCredentialOption.kt
+- androidx/credentials/GetRestoreCredentialOption.kt
+- androidx/credentials/PendingGetCredentialRequest.kt
+- androidx/credentials/RestoreCredential.kt
+- androidx/credentials/exceptions/restorecredential/CreateRestoreCredentialDomException.kt
+- androidx/credentials/exceptions/restorecredential/E2eeUnavailableException.kt
+- androidx/credentials/internal/ConversionUtils.kt
+- androidx/credentials/internal/FormFactorHelper.kt
+- androidx/credentials/provider/AuthenticationError.kt
+- androidx/credentials/provider/AuthenticationErrorTypes.kt
+- androidx/credentials/provider/AuthenticationResult.kt
+- androidx/credentials/provider/AuthenticationResultTypes.kt
+- androidx/credentials/provider/AuthenticatorTypes.kt
+- androidx/credentials/provider/BiometricPromptData.kt
+- androidx/credentials/provider/BiometricPromptResult.kt
+- androidx/credentials/provider/utils/CryptoObjectUtils.kt
+
+/*
+ * Copyright 2024 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 098ca21a7be9224c03b2c4966bbec5c1b3c7511f391545373c2b450fae6541e4
+Members:
+- androidx/credentials/ClearCredentialStateRequest.kt
+- androidx/credentials/CreateCredentialRequest.kt
+- androidx/credentials/CreateCredentialResponse.kt
+- androidx/credentials/CreateCustomCredentialRequest.kt
+- androidx/credentials/CreateCustomCredentialResponse.kt
+- androidx/credentials/CreatePasswordRequest.kt
+- androidx/credentials/CreatePasswordResponse.kt
+- androidx/credentials/CreatePublicKeyCredentialRequest.kt
+- androidx/credentials/CreatePublicKeyCredentialResponse.kt
+- androidx/credentials/Credential.kt
+- androidx/credentials/CredentialManager.kt
+- androidx/credentials/CredentialManagerCallback.kt
+- androidx/credentials/CredentialManagerImpl.kt
+- androidx/credentials/CredentialOption.kt
+- androidx/credentials/CredentialProvider.kt
+- androidx/credentials/CredentialProviderFactory.kt
+- androidx/credentials/CredentialProviderFrameworkImpl.kt
+- androidx/credentials/CustomCredential.kt
+- androidx/credentials/FederatedCredential.kt
+- androidx/credentials/GetCredentialRequest.kt
+- androidx/credentials/GetCredentialResponse.kt
+- androidx/credentials/GetCustomCredentialOption.kt
+- androidx/credentials/GetPasswordOption.kt
+- androidx/credentials/GetPublicKeyCredentialOption.kt
+- androidx/credentials/PasswordCredential.kt
+- androidx/credentials/PrepareGetCredentialResponse.kt
+- androidx/credentials/PublicKeyCredential.kt
+- androidx/credentials/exceptions/ClearCredentialCustomException.kt
+- androidx/credentials/exceptions/ClearCredentialException.kt
+- androidx/credentials/exceptions/ClearCredentialInterruptedException.kt
+- androidx/credentials/exceptions/ClearCredentialProviderConfigurationException.kt
+- androidx/credentials/exceptions/ClearCredentialUnknownException.kt
+- androidx/credentials/exceptions/CreateCredentialCancellationException.kt
+- androidx/credentials/exceptions/CreateCredentialCustomException.kt
+- androidx/credentials/exceptions/CreateCredentialException.kt
+- androidx/credentials/exceptions/CreateCredentialInterruptedException.kt
+- androidx/credentials/exceptions/CreateCredentialNoCreateOptionException.kt
+- androidx/credentials/exceptions/CreateCredentialProviderConfigurationException.kt
+- androidx/credentials/exceptions/CreateCredentialUnknownException.kt
+- androidx/credentials/exceptions/GetCredentialCancellationException.kt
+- androidx/credentials/exceptions/GetCredentialCustomException.kt
+- androidx/credentials/exceptions/GetCredentialException.kt
+- androidx/credentials/exceptions/GetCredentialInterruptedException.kt
+- androidx/credentials/exceptions/GetCredentialProviderConfigurationException.kt
+- androidx/credentials/exceptions/GetCredentialUnknownException.kt
+- androidx/credentials/exceptions/NoCredentialException.kt
+- androidx/credentials/exceptions/domerrors/AbortError.kt
+- androidx/credentials/exceptions/domerrors/ConstraintError.kt
+- androidx/credentials/exceptions/domerrors/DataCloneError.kt
+- androidx/credentials/exceptions/domerrors/DataError.kt
+- androidx/credentials/exceptions/domerrors/DomError.kt
+- androidx/credentials/exceptions/domerrors/EncodingError.kt
+- androidx/credentials/exceptions/domerrors/HierarchyRequestError.kt
+- androidx/credentials/exceptions/domerrors/InUseAttributeError.kt
+- androidx/credentials/exceptions/domerrors/InvalidCharacterError.kt
+- androidx/credentials/exceptions/domerrors/InvalidModificationError.kt
+- androidx/credentials/exceptions/domerrors/InvalidNodeTypeError.kt
+- androidx/credentials/exceptions/domerrors/InvalidStateError.kt
+- androidx/credentials/exceptions/domerrors/NamespaceError.kt
+- androidx/credentials/exceptions/domerrors/NetworkError.kt
+- androidx/credentials/exceptions/domerrors/NoModificationAllowedError.kt
+- androidx/credentials/exceptions/domerrors/NotAllowedError.kt
+- androidx/credentials/exceptions/domerrors/NotFoundError.kt
+- androidx/credentials/exceptions/domerrors/NotReadableError.kt
+- androidx/credentials/exceptions/domerrors/NotSupportedError.kt
+- androidx/credentials/exceptions/domerrors/OperationError.kt
+- androidx/credentials/exceptions/domerrors/OptOutError.kt
+- androidx/credentials/exceptions/domerrors/QuotaExceededError.kt
+- androidx/credentials/exceptions/domerrors/ReadOnlyError.kt
+- androidx/credentials/exceptions/domerrors/SecurityError.kt
+- androidx/credentials/exceptions/domerrors/SyntaxError.kt
+- androidx/credentials/exceptions/domerrors/TimeoutError.kt
+- androidx/credentials/exceptions/domerrors/TransactionInactiveError.kt
+- androidx/credentials/exceptions/domerrors/UnknownError.kt
+- androidx/credentials/exceptions/domerrors/VersionError.kt
+- androidx/credentials/exceptions/domerrors/WrongDocumentError.kt
+- androidx/credentials/exceptions/publickeycredential/CreatePublicKeyCredentialDomException.kt
+- androidx/credentials/exceptions/publickeycredential/CreatePublicKeyCredentialException.kt
+- androidx/credentials/exceptions/publickeycredential/GetPublicKeyCredentialDomException.kt
+- androidx/credentials/exceptions/publickeycredential/GetPublicKeyCredentialException.kt
+- androidx/credentials/internal/FrameworkClassParsingException.kt
+- androidx/credentials/provider/Action.kt
+- androidx/credentials/provider/AuthenticationAction.kt
+- androidx/credentials/provider/BeginCreatePasswordCredentialRequest.kt
+- androidx/credentials/provider/BeginCreatePublicKeyCredentialRequest.kt
+- androidx/credentials/provider/BeginGetCustomCredentialOption.kt
+- androidx/credentials/provider/BeginGetPasswordOption.kt
+- androidx/credentials/provider/BeginGetPublicKeyCredentialOption.kt
+- androidx/credentials/provider/CreateEntry.kt
+- androidx/credentials/provider/CredentialProviderService.kt
+- androidx/credentials/provider/CustomCredentialEntry.kt
+- androidx/credentials/provider/PasswordCredentialEntry.kt
+- androidx/credentials/provider/PendingIntentHandler.kt
+- androidx/credentials/provider/ProviderCreateCredentialRequest.kt
+- androidx/credentials/provider/ProviderGetCredentialRequest.kt
+- androidx/credentials/provider/PublicKeyCredentialEntry.kt
+- androidx/credentials/provider/RemoteEntry.kt
+- androidx/credentials/provider/utils/BeginCreateCredentialUtil.kt
+- androidx/credentials/provider/utils/BeginGetCredentialUtil.kt
+- androidx/credentials/provider/utils/ClearCredentialUtil.kt
+
+/*
+ * Copyright 2022 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: e16f57e995ce4c4cd1d8060a4d59ba1a5dc9dfc8b1c26a87819fdbe11954d72d
+Members:
+- androidx/credentials/CreateDigitalCredentialRequest.kt
+
+/*
+ * Copyright 2025 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: f5021ffa3612486880f2e3307e1560862dd6e6dd8b2cb7bd9d0df85e8f6c6961
+Members:
+- androidx/credentials/CreateDigitalCredentialResponse.kt
+- androidx/credentials/SignalAllAcceptedCredentialIdsRequest.kt
+- androidx/credentials/SignalCredentialStateRequest.kt
+- androidx/credentials/SignalCredentialStateResponse.kt
+- androidx/credentials/SignalCurrentUserDetailsRequest.kt
+- androidx/credentials/SignalUnknownCredentialRequest.kt
+- androidx/credentials/exceptions/publickeycredential/SignalCredentialRateLimitExceededException.kt
+- androidx/credentials/exceptions/publickeycredential/SignalCredentialSecurityException.kt
+- androidx/credentials/exceptions/publickeycredential/SignalCredentialStateException.kt
+- androidx/credentials/exceptions/publickeycredential/SignalCredentialStateProviderConfigurationException.kt
+- androidx/credentials/exceptions/publickeycredential/SignalCredentialUnknownException.kt
+
+/*
+ * Copyright 2025 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: fa8f9fdcb23462d3fd65efedd3b8df6d40eabf379bc9ee70a2097fde35a65f93
+Members:
+- androidx/credentials/GetCredentialRequest.kt
+
+/**
+ * Encapsulates a request to get a user credential.
+ *
+ * An application can construct such a request by adding one or more types of [CredentialOption],
+ * and then call [CredentialManager.getCredential] to launch framework UI flows to allow the user to
+ * consent to using a previously saved credential for the given application.
+ *
+ * @param credentialOptions the list of [CredentialOption] from which the user can choose one to
+ *   authenticate to the app
+ * @param origin the origin of a different application if the request is being made on behalf of
+ *   that application (Note: for API level >=34, setting a non-null value for this parameter, will
+ *   throw a SecurityException if android.permission.CREDENTIAL_MANAGER_SET_ORIGIN is not present)
+ * @param preferIdentityDocUi the value which signals if the UI should be tailored to display an
+ *   identity document like driver license etc
+ * @param preferUiBrandingComponentName a service [ComponentName] from which the Credential Selector
+ *   UI will pull its label and icon to render top level branding (Note: your app must have the
+ *   permission android.permission.CREDENTIAL_MANAGER_SET_ALLOWED_PROVIDERS to specify this, or it
+ *   would not take effect; also this bit may not take effect for Android API level 33 and below,
+ *   depending on the pre-34 provider(s) you have chosen
+ * @param preferImmediatelyAvailableCredentials true if you prefer the operation to return
+ *   immediately when there is no available credentials instead of falling back to discovering
+ *   remote options, and false (default) otherwise
+ * @property credentialOptions the list of [CredentialOption] from which the user can choose one to
+ *   authenticate to the app
+ * @property origin the origin of a different application if the request is being made on behalf of
+ *   that application. For API level >=34, setting a non-null value for this parameter, will throw a
+ *   SecurityException if android.permission.CREDENTIAL_MANAGER_SET_ORIGIN is not present.
+ * @property preferIdentityDocUi the value which signals if the UI should be tailored to display an
+ *   identity document like driver license etc.
+ * @property preferUiBrandingComponentName a service [ComponentName] from which the Credential
+ *   Selector UI will pull its label and icon to render top level branding. Your app must have the
+ *   permission android.permission.CREDENTIAL_MANAGER_SET_ALLOWED_PROVIDERS to specify this, or it
+ *   would not take effect. Notice that this bit may not take effect for Android API level 33 and
+ *   below, depending on the pre-34 provider(s) you have chosen.
+ * @property preferImmediatelyAvailableCredentials true if you prefer the operation to return
+ *   immediately when there is no available credentials instead of falling back to discovering
+ *   remote options, and false (default) otherwise
+ * @throws IllegalArgumentException If [credentialOptions] is empty or contains
+ *   [GetRestoreCredentialOption] with another option (i.e. [GetPasswordOption] or
+ *   [GetPublicKeyCredentialOption]).
+ */
+
+Comment SHA-256: 44c5fcf3b5bbe8cb2082fa54b2a93e22ffc3a4feec8249d730e5489d2b9f2052
+Members:
+- androidx/credentials/GetCredentialRequest.kt
+
+/**
+         * Sets the [Boolean] preferIdentityDocUi to true if the requester wants to prefer using a
+         * UI suited for Identity Documents like mDocs, Driving License etc.
+         */
+
+Comment SHA-256: ffbf3b8a42860b5eaa8228cca1c1f328305ad749737bef00ef43520d8f5e48b7
+Members:
+- androidx/credentials/exceptions/ClearCredentialUnsupportedException.kt
+- androidx/credentials/exceptions/CreateCredentialUnsupportedException.kt
+- androidx/credentials/exceptions/GetCredentialUnsupportedException.kt
+- androidx/credentials/exceptions/publickeycredential/DomExceptionUtils.kt
+- androidx/credentials/internal/FrameworkImplHelper.kt
+- androidx/credentials/internal/RequestValidationHelper.kt
+- androidx/credentials/provider/BeginCreateCredentialRequest.kt
+- androidx/credentials/provider/BeginCreateCredentialResponse.kt
+- androidx/credentials/provider/BeginCreateCustomCredentialRequest.kt
+- androidx/credentials/provider/BeginGetCredentialOption.kt
+- androidx/credentials/provider/BeginGetCredentialRequest.kt
+- androidx/credentials/provider/BeginGetCredentialResponse.kt
+- androidx/credentials/provider/CallingAppInfo.kt
+- androidx/credentials/provider/CredentialEntry.kt
+- androidx/credentials/provider/IntentHandlerConverters.kt
+- androidx/credentials/provider/ProviderClearCredentialStateRequest.kt
+- androidx/credentials/provider/SigningInfoCompat.kt
+- androidx/credentials/provider/utils/PrivilegedApp.kt
+- androidx/credentials/provider/utils/RequestValidationUtil.kt
+- androidx/credentials/webauthn/AuthenticatorAssertionResponse.kt
+- androidx/credentials/webauthn/AuthenticatorAttestationResponse.kt
+- androidx/credentials/webauthn/AuthenticatorResponse.kt
+- androidx/credentials/webauthn/Cbor.kt
+- androidx/credentials/webauthn/FidoDataTypes.kt
+- androidx/credentials/webauthn/FidoPublicKeyCredential.kt
+- androidx/credentials/webauthn/PublicKeyCredentialCreationOptions.kt
+- androidx/credentials/webauthn/PublicKeyCredentialRequestOptions.kt
+- androidx/credentials/webauthn/WebAuthnUtils.kt
+- androidx/credentials/webauthn/WebAuthnUtilsApi28.kt
+
+/*
+ * Copyright 2023 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+

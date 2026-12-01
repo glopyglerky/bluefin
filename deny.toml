@@ -1,5 +1,7 @@
-# cargo-deny: the supply-chain gate. CI's `dependencies` job runs `cargo deny --locked check`
-# on every push and PR, and release.yml re-checks the advisories before it tags a release.
+# cargo-deny: the supply-chain gate. CI's `dependencies` job (GitHub and GitLab) runs `cargo deny --locked check`
+# on every push and PR, for the workspace, the workspace-excluded examples/wasm-hello guest, and
+# apps/bluefin-universal (their own Cargo.lock files, same policy). release.yml re-checks the
+# workspace's advisories before it tags a release.
 # What to do when it fails is in CONTRIBUTING.md, "Dependencies".
 
 [graph]
@@ -8,16 +10,23 @@ all-features = true
 
 [advisories]
 # Every RustSec advisory against a crate the workspace builds fails the gate: vulnerabilities,
-# and the unmaintained and unsound notices of transitive crates too (a yanked version only
-# warns). Cargo.lock also records optional crates no feature turns on (quinn, for reqwest's
-# unused HTTP/3); the gate does not see those, so keep them patched with `cargo update` too.
-# An entry here needs a reason, and goes once its crate is upgraded or dropped.
+# and the unmaintained and unsound notices of transitive crates too. So does a version its
+# publisher yanked from crates.io. Cargo.lock also records optional crates no feature turns on
+# (quinn, for reqwest's unused HTTP/3); the gate does not see those, so keep them patched with
+# `cargo update` too. An entry here needs a reason, and goes once its crate is upgraded or dropped.
 unmaintained = "all"
 unsound = "all"
+yanked = "deny"
 ignore = [
+    # No patched Chrono release exists. SQLx and the shared timestamp contracts
+    # need a coordinated migration; this accepts only the unmaintained notice.
+    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 is unmaintained with no patched version; retained by SQLx and existing timestamp/DTO contracts; see docs/bluefin/security-dependency-decisions.md for migration and removal criteria" },
     # A proc-macro lofty (tag and lyrics reading) builds with; every 0.25 release, 0.25.5
     # included, depends on it. Not a vulnerability, and no code of it ships in the binary.
     { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained proc-macro of lofty 0.25, no fixed release" },
+    # Universal's pinned egui stack parses its unchanged bundled fonts. This accepts only the
+    # maintenance notice, not a parser fix; migration and removal criteria are documented.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser 0.25.1: no patched release; retained by Universal's eframe 0.33.3 -> epaint -> ab_glyph -> owned_ttf_parser stack; see docs/bluefin/security-dependency-decisions.md for bundled-font scope and coordinated skrifa migration" },
 ]
 
 [licenses]
@@ -43,6 +52,28 @@ allow = [
     "bzip2-1.0.6",
 ]
 
+# MPL 2.0 section 3.3 permits these exact components in the GPL-3.0-only
+# larger work. Preserve MPL source rights, original notices and matching source
+# delivery. Provenance and packaging: docs/legal/bluefin-server/MPL-NOTICE.md.
+exceptions = [
+    # Separate, unchanged font works bundled by this exact package. Full original notices are
+    # embedded in Universal's Account settings; see docs/legal/bluefin-universal-fonts.md.
+    { crate = "epaint_default_fonts@0.33.3", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+    { crate = "base64urlsafedata@0.5.5", allow = ["MPL-2.0"] },
+    { crate = "symphonia@0.5.5", allow = ["MPL-2.0"] },
+    { crate = "symphonia-bundle-flac@0.5.5", allow = ["MPL-2.0"] },
+    { crate = "symphonia-bundle-mp3@0.5.5", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-pcm@0.5.5", allow = ["MPL-2.0"] },
+    { crate = "symphonia-core@0.5.5", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-riff@0.5.5", allow = ["MPL-2.0"] },
+    { crate = "symphonia-metadata@0.5.5", allow = ["MPL-2.0"] },
+    { crate = "symphonia-utils-xiph@0.5.5", allow = ["MPL-2.0"] },
+    { crate = "webauthn-attestation-ca@0.5.5", allow = ["MPL-2.0"] },
+    { crate = "webauthn-rs@0.5.5", allow = ["MPL-2.0"] },
+    { crate = "webauthn-rs-core@0.5.5", allow = ["MPL-2.0"] },
+    { crate = "webauthn-rs-proto@0.5.5", allow = ["MPL-2.0"] },
+]
+
 [bans]
 # Two versions of a crate are reported, not refused: most come from transitive majors no
 # manifest here chooses.
@@ -51,10 +82,13 @@ wildcards = "deny"
 # The workspace's own path dependencies carry no version; that is not a wildcard.
 allow-wildcard-paths = true
 deny = [
-    # One TLS crypto backend: rustls and tokio-rustls use aws-lc-rs, so ring would be a second
-    # C/asm stack to build and to watch for advisories. Cargo.lock still lists it as an optional
-    # dependency nothing turns on; the ban is on building it.
-    { crate = "ring", reason = "aws-lc-rs is the one rustls crypto provider" },
+    # Server HTTPS and MusicKit JWT signing use AWS-LC. The retained Iroh outer
+    # transport deliberately selects tls-ring; browser QUIC and relay WebSockets
+    # also have direct ring consumers. The strict inner PQ provider is separate.
+    # cargo-deny 0.20.2 matches wrapper package names, not version specifiers.
+    # Every direct parent must match this list; application crates remain banned.
+    { crate = "ring", wrappers = ["noq-proto", "quinn-proto", "rustls", "rustls-webpki", "tokio-websockets"],
+      reason = "ring is confined to the retained outer transport and its WebSocket/Wasm dependencies; server HTTPS and JWT use AWS-LC" },
 ]
 
 [bans.workspace-dependencies]

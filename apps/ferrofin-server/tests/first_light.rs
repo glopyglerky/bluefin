@@ -229,6 +229,7 @@ async fn boot() -> Harness {
     library.is_folder = true;
     let mut movie = movie_item(movie_id, "Big Buck Bunny", &media_path);
     movie.top_parent_id = Some(ferrofin_db::store::guid_to_db(library_id));
+    movie.run_time_ticks = Some(600_000_000);
     // The second item has no on-disk path; it still shows up in `/Items`.
     let mut second = movie_item(second_id, "Sintel", &media_path);
     second.top_parent_id = Some(ferrofin_db::store::guid_to_db(library_id));
@@ -940,4 +941,550 @@ async fn the_session_socket_honours_legacy_authorization() {
         Some(403),
         "a socket without credentials is refused whatever the flag says"
     );
+}
+
+/// BDP-064 / SYSPLAN-027: production-router admission and independent media
+/// authority for two accounts through an owned loopback TCP server. The
+/// synthetic bytes exercise direct HTTP ranges with independent clients,
+/// not a browser decoder; this is not browser playback acceptance.
+#[tokio::test]
+async fn two_accounts_syncplay_requires_admission_and_current_media_visibility() {
+    independent_syncplay_accounts::verify().await;
+}
+
+mod independent_syncplay_accounts {
+    use super::{Body, Harness, StatusCode, Uuid, body_bytes, body_json, boot, header};
+    use ferrofin_model::sync_play::{
+        CurrentRoomPlayback, GroupInfoDto, GroupStateType, SyncPlayQueueItem,
+    };
+    use ferrofin_model::users::{SyncPlayUserAccessType, UserPolicy};
+
+    struct LoopbackHttp {
+        base_url: String,
+        serving: tokio::task::JoinHandle<()>,
+    }
+    impl Drop for LoopbackHttp {
+        fn drop(&mut self) {
+            // A failed assertion must not leave the fixture server running.
+            self.serving.abort();
+        }
+    }
+    fn client() -> reqwest::Client {
+        // Each synthetic account request has an independent transport and
+        // explicit credentials. No proxy, redirect or shared cookie state can
+        // turn an authentication failure into a successful fixture response.
+        reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .expect("loopback HTTP client")
+    }
+    async fn response(request: reqwest::RequestBuilder) -> axum::response::Response {
+        let response = request.send().await.expect("real loopback HTTP response");
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = response.bytes().await.expect("loopback response body");
+        let mut result = axum::response::Response::builder()
+            .status(status)
+            .body(Body::from(bytes))
+            .unwrap();
+        *result.headers_mut() = headers;
+        result
+    }
+    async fn request(
+        router: &LoopbackHttp,
+        method: &str,
+        uri: &str,
+        auth: Option<&str>,
+        body: Option<serde_json::Value>,
+    ) -> axum::response::Response {
+        let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
+        let mut builder = client().request(method, format!("{}{uri}", router.base_url));
+        if let Some(auth) = auth {
+            builder = builder.header(header::AUTHORIZATION, auth);
+        }
+        if let Some(body) = body {
+            builder = builder.json(&body);
+        }
+        response(builder).await
+    }
+    async fn current(router: &LoopbackHttp, auth: &str) -> Option<CurrentRoomPlayback> {
+        let response = request(router, "GET", "/Bluefin/SyncPlay/Current", Some(auth), None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        serde_json::from_slice(&body_bytes(response).await).expect("typed current room")
+    }
+    async fn command(
+        router: &LoopbackHttp,
+        auth: &str,
+        verb: &str,
+        body: Option<serde_json::Value>,
+    ) {
+        let response = request(
+            router,
+            "POST",
+            &format!("/SyncPlay/{verb}"),
+            Some(auth),
+            body,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT, "{verb}");
+    }
+    async fn range(router: &LoopbackHttp, auth: &str, item: Uuid) -> axum::response::Response {
+        response(
+            client()
+                .get(format!(
+                    "{}/Videos/{item}/stream?Static=true",
+                    router.base_url
+                ))
+                .header(header::AUTHORIZATION, auth)
+                .header(header::RANGE, "bytes=0-3"),
+        )
+        .await
+    }
+    fn policy(visible: bool) -> UserPolicy {
+        UserPolicy {
+            is_administrator: false,
+            enable_all_folders: visible,
+            enable_all_devices: true,
+            enable_media_playback: true,
+            enable_remote_access: true,
+            sync_play_access: SyncPlayUserAccessType::CreateAndJoinGroups,
+            ..UserPolicy::default()
+        }
+    }
+
+    struct Accounts {
+        entries: Vec<(Uuid, String)>,
+        _sessions: Vec<String>,
+        _tokens: Vec<String>,
+    }
+
+    async fn create_accounts(harness: &Harness, router: &LoopbackHttp) -> Accounts {
+        let mut accounts = Vec::new();
+        let mut sessions = Vec::new();
+        let mut tokens = Vec::new();
+        for (name, device) in [
+            ("room-alice", "room-device-a"),
+            ("room-bob", "room-device-b"),
+        ] {
+            let user = harness
+                .wired
+                .state
+                .users
+                .create_user(name)
+                .await
+                .expect("create independent user");
+            let id = Uuid::parse_str(&user.id).expect("user UUID");
+            harness
+                .wired
+                .state
+                .users
+                .change_password(id, "synthetic-room-password")
+                .await
+                .unwrap();
+            harness
+                .wired
+                .state
+                .users
+                .update_policy(id, &policy(true))
+                .await
+                .unwrap();
+            let identification = format!(
+                r#"MediaBrowser Client="First Light", Device="Synthetic Rig", DeviceId="{device}", Version="1.0.0""#
+            );
+            let response = request(
+                router,
+                "POST",
+                "/Users/AuthenticateByName",
+                Some(&identification),
+                Some(serde_json::json!({"Username": name, "Pw": "synthetic-room-password"})),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let login = body_json(response).await;
+            assert_eq!(
+                Uuid::parse_str(login["User"]["Id"].as_str().unwrap()).unwrap(),
+                id
+            );
+            assert_eq!(login["SessionInfo"]["DeviceId"], device);
+            let session = login["SessionInfo"]["Id"]
+                .as_str()
+                .expect("session id")
+                .to_owned();
+            assert_ne!(session, "");
+            sessions.push(session);
+            let token = login["AccessToken"]
+                .as_str()
+                .expect("client token")
+                .to_owned();
+            assert_ne!(token, "");
+            let auth = format!("{identification}, Token=\"{token}\"");
+            let me = request(router, "GET", "/Users/Me", Some(&auth), None).await;
+            assert_eq!(me.status(), StatusCode::OK);
+            let me = body_json(me).await;
+            assert_eq!(me["Id"], login["User"]["Id"]);
+            assert_eq!(me["Name"], name);
+            tokens.push(token);
+            accounts.push((id, auth));
+        }
+        assert_ne!(accounts[0].0, accounts[1].0);
+        assert_ne!(sessions[0], sessions[1]);
+        assert_ne!(tokens[0], tokens[1]);
+        Accounts {
+            entries: accounts,
+            _sessions: sessions,
+            _tokens: tokens,
+        }
+    }
+
+    async fn admit_accounts(
+        harness: &Harness,
+        router: &LoopbackHttp,
+        alice: &str,
+        bob: &str,
+    ) -> (GroupInfoDto, SyncPlayQueueItem) {
+        for auth in [None, Some("MediaBrowser Token=\"invalid-room-token\"")] {
+            assert_eq!(
+                request(router, "GET", "/Bluefin/SyncPlay/Current", auth, None)
+                    .await
+                    .status(),
+                StatusCode::UNAUTHORIZED
+            );
+        }
+        assert!(current(router, alice).await.is_none());
+        assert!(current(router, bob).await.is_none());
+        let response = request(
+            router,
+            "POST",
+            "/SyncPlay/New",
+            Some(alice),
+            Some(serde_json::json!({"GroupName": "Synthetic room"})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let group: GroupInfoDto = serde_json::from_slice(&body_bytes(response).await).unwrap();
+        // Duplicate media IDs intentionally distinguish the occurrence from the item.
+        command(
+            router,
+            alice,
+            "SetNewQueue",
+            Some(serde_json::json!({
+                "PlayingQueue": [harness.movie_id, harness.movie_id],
+                "PlayingItemPosition": 1, "StartPositionTicks": 0
+            })),
+        )
+        .await;
+        assert!(
+            current(router, bob).await.is_none(),
+            "room existence does not admit Bob"
+        );
+        let expected = current(router, alice).await.unwrap().item.unwrap();
+        assert_eq!(expected.item_id, harness.movie_id);
+        assert!(!expected.playlist_item_id.is_nil());
+        command(
+            router,
+            bob,
+            "Join",
+            Some(serde_json::json!({"GroupId": group.group_id})),
+        )
+        .await;
+        (group, expected)
+    }
+
+    async fn independent_media(
+        router: &LoopbackHttp,
+        alice: &str,
+        bob: &str,
+        group: &GroupInfoDto,
+        expected: SyncPlayQueueItem,
+    ) {
+        for auth in [alice, bob] {
+            let room = current(router, auth).await.expect("actually admitted");
+            assert_eq!(room.group_id, group.group_id);
+            assert_eq!(room.item, Some(expected), "same exact occurrence");
+            let info = request(
+                router,
+                "GET",
+                &format!("/Items/{}/PlaybackInfo", expected.item_id),
+                Some(auth),
+                None,
+            )
+            .await;
+            assert_eq!(info.status(), StatusCode::OK);
+            assert_ne!(
+                body_json(info).await["MediaSources"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                0
+            );
+            let bytes = range(router, auth, expected.item_id).await;
+            assert_eq!(bytes.status(), StatusCode::PARTIAL_CONTENT);
+            assert_eq!(bytes.headers()[header::CONTENT_RANGE], "bytes 0-3/4096");
+            assert_eq!(body_bytes(bytes).await, vec![0xAB; 4]);
+            command(
+                router,
+                auth,
+                "Ready",
+                Some(serde_json::json!({
+                    "When": "2026-11-27T00:00:00Z", "PositionTicks": 0,
+                    "IsPlaying": false, "PlaylistItemId": expected.playlist_item_id
+                })),
+            )
+            .await;
+        }
+        for auth in [alice, bob] {
+            assert_eq!(
+                current(router, auth).await.unwrap().state,
+                GroupStateType::Playing
+            );
+        }
+    }
+
+    async fn playback_controls(
+        router: &LoopbackHttp,
+        alice: &str,
+        bob: &str,
+        group: &GroupInfoDto,
+        expected: SyncPlayQueueItem,
+    ) -> String {
+        let stale = format!("/Bluefin/SyncPlay/{}/Control", Uuid::new_v4());
+        for action in ["Pause", "Leave"] {
+            let reply = request(
+                router,
+                "POST",
+                &stale,
+                Some(bob),
+                Some(serde_json::json!({ "Action": action })),
+            )
+            .await;
+            assert_eq!(reply.status(), StatusCode::CONFLICT);
+            let room = current(router, bob).await.expect("still joined");
+            assert_eq!(room.group_id, group.group_id);
+            assert_eq!(room.state, GroupStateType::Playing);
+        }
+        let control = format!("/Bluefin/SyncPlay/{}/Control", group.group_id);
+        let reply = request(
+            router,
+            "POST",
+            &control,
+            Some(bob),
+            Some(serde_json::json!({ "Action": "Pause" })),
+        )
+        .await;
+        assert_eq!(reply.status(), StatusCode::NO_CONTENT);
+        for auth in [alice, bob] {
+            assert_eq!(
+                current(router, auth).await.unwrap().state,
+                GroupStateType::Paused
+            );
+        }
+        command(router, alice, "Unpause", None).await;
+        for auth in [alice, bob] {
+            assert_eq!(
+                current(router, auth).await.unwrap().state,
+                GroupStateType::Playing
+            );
+        }
+        command(router, bob, "Pause", None).await;
+        command(
+            router,
+            alice,
+            "Seek",
+            Some(serde_json::json!({"PositionTicks": 1_000_000})),
+        )
+        .await;
+        for auth in [alice, bob] {
+            let room = current(router, auth).await.unwrap();
+            assert_eq!(room.item, Some(expected));
+            assert_eq!(room.position_ticks, 1_000_000);
+        }
+        control
+    }
+
+    fn expectation(room: &CurrentRoomPlayback) -> serde_json::Value {
+        let queue = room.queue.as_ref().unwrap();
+        serde_json::json!({
+            "Revision": queue.revision, "PlaybackId": queue.playback_id,
+            "PlaylistItemId": room.item.map(|item| item.playlist_item_id),
+        })
+    }
+
+    async fn begin_repeat_turn(
+        router: &LoopbackHttp,
+        alice: &str,
+        bob: &str,
+        control: &str,
+    ) -> CurrentRoomPlayback {
+        // The authenticated bound route consumes one shared playback turn, even
+        // when RepeatOne keeps exactly the same media and playlist occurrence.
+        let observed = current(router, alice).await.unwrap();
+        let queue = observed.queue.as_ref().expect("listening queue contract");
+        let peer = current(router, bob).await.unwrap();
+        assert_eq!(peer.queue.as_ref(), Some(queue));
+        assert_eq!(queue.playlist.len(), 2);
+        assert_ne!(
+            queue.playlist[0].playlist_item_id,
+            queue.playlist[1].playlist_item_id
+        );
+        let repeat = request(
+            router,
+            "POST",
+            control,
+            Some(alice),
+            Some(serde_json::json!({
+                "Action": "QueueControl", "Data": {
+                    "Expected": expectation(&observed),
+                    "Command": {"Kind": "Repeat", "Mode": "RepeatOne"}
+                }
+            })),
+        )
+        .await;
+        assert_eq!(repeat.status(), StatusCode::NO_CONTENT);
+        command(router, alice, "Unpause", None).await;
+        for auth in [alice, bob] {
+            let observed = current(router, auth).await.unwrap();
+            let ready = request(
+                router,
+                "POST",
+                control,
+                Some(auth),
+                Some(serde_json::json!({
+                    "Action": "QueueControl", "Data": {
+                        "Expected": expectation(&observed),
+                        "Command": {"Kind": "Ready", "PositionTicks": observed.position_ticks,
+                            "When": chrono::Utc::now(), "Playing": false}
+                    }
+                })),
+            )
+            .await;
+            assert_eq!(ready.status(), StatusCode::NO_CONTENT);
+        }
+        let before_end = current(router, alice).await.unwrap();
+        assert_eq!(before_end.state, GroupStateType::Playing);
+        before_end
+    }
+
+    async fn reject_stale_turns(
+        router: &LoopbackHttp,
+        alice: &str,
+        bob: &str,
+        control: &str,
+        expected: SyncPlayQueueItem,
+        before_end: &CurrentRoomPlayback,
+    ) {
+        let ended_body = serde_json::json!({
+            "Action": "QueueControl", "Data": {
+                "Expected": expectation(before_end), "Command": {"Kind": "Ended"}
+            }
+        });
+        let ended = request(
+            router,
+            "POST",
+            control,
+            Some(alice),
+            Some(ended_body.clone()),
+        )
+        .await;
+        assert_eq!(ended.status(), StatusCode::NO_CONTENT);
+        let after_end = current(router, bob).await.unwrap();
+        assert_eq!(after_end.item, Some(expected));
+        assert_ne!(
+            before_end.queue.as_ref().unwrap().playback_id,
+            after_end.queue.as_ref().unwrap().playback_id
+        );
+        let duplicate = request(router, "POST", control, Some(bob), Some(ended_body)).await;
+        assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+        let mut old_turn = expectation(&after_end);
+        old_turn["PlaybackId"] = serde_json::json!(before_end.queue.as_ref().unwrap().playback_id);
+        let delayed_ready = request(router, "POST", control, Some(bob), Some(serde_json::json!({
+            "Action": "QueueControl", "Data": {
+                "Expected": old_turn,
+                "Command": {"Kind": "Ready", "PositionTicks": 0, "When": chrono::Utc::now(), "Playing": false}
+            }
+        }))).await;
+        assert_eq!(delayed_ready.status(), StatusCode::CONFLICT);
+        assert_eq!(current(router, alice).await.unwrap().queue, after_end.queue);
+    }
+
+    async fn verify_visibility(
+        harness: &Harness,
+        router: &LoopbackHttp,
+        accounts: &[(Uuid, String)],
+        expected: SyncPlayQueueItem,
+    ) {
+        let alice = &accounts[0].1;
+        let bob = &accounts[1].1;
+        harness
+            .wired
+            .state
+            .users
+            .update_policy(accounts[1].0, &policy(false))
+            .await
+            .unwrap();
+        // Credentials remain valid: denial must be visibility, not broken auth.
+        assert_eq!(
+            request(router, "GET", "/Users/Me", Some(bob), None)
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        assert!(current(router, bob).await.is_none());
+        let hidden = request(
+            router,
+            "GET",
+            &format!("/Items/{}/PlaybackInfo", expected.item_id),
+            Some(bob),
+            None,
+        )
+        .await;
+        assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
+        let hidden = range(router, bob, expected.item_id).await;
+        assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
+        assert_ne!(body_bytes(hidden).await, vec![0xAB; 4]);
+        assert_eq!(current(router, alice).await.unwrap().item, Some(expected));
+        assert_eq!(
+            range(router, alice, expected.item_id).await.status(),
+            StatusCode::PARTIAL_CONTENT
+        );
+        command(router, bob, "Leave", None).await;
+        assert!(current(router, bob).await.is_none());
+        command(router, alice, "Leave", None).await;
+        assert!(current(router, alice).await.is_none());
+    }
+
+    pub(super) async fn verify() {
+        let harness = boot().await;
+        let production_router = ferrofin_api::create_router(harness.wired.state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind independent-account loopback server");
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let serving = tokio::spawn(async move {
+            axum::serve(listener, production_router)
+                .await
+                .expect("serve independent-account fixture");
+        });
+        let mut router = LoopbackHttp { base_url, serving };
+        let Accounts {
+            entries: accounts,
+            _sessions,
+            _tokens,
+        } = create_accounts(&harness, &router).await;
+        let alice = &accounts[0].1;
+        let bob = &accounts[1].1;
+        let (group, expected) = admit_accounts(&harness, &router, alice, bob).await;
+        independent_media(&router, alice, bob, &group, expected).await;
+        let control = playback_controls(&router, alice, bob, &group, expected).await;
+        let before_end = begin_repeat_turn(&router, alice, bob, &control).await;
+        reject_stale_turns(&router, alice, bob, &control, expected, &before_end).await;
+        verify_visibility(&harness, &router, &accounts, expected).await;
+        router.serving.abort();
+        assert!((&mut router.serving).await.unwrap_err().is_cancelled());
+    }
 }

@@ -43,6 +43,7 @@ fn build_guest() -> Option<PathBuf> {
             "--release",
             "--target",
             "wasm32-wasip2",
+            "--message-format=json-render-diagnostics",
         ])
         .current_dir(&guest_dir)
         // Let the island's own rust-toolchain.toml govern — the test runner's
@@ -66,7 +67,52 @@ fn build_guest() -> Option<PathBuf> {
         eprintln!("SKIP: wasm32-wasip2 toolchain unavailable:\n{stderr}");
         return None;
     }
-    Some(guest_dir.join("target/wasm32-wasip2/release/ferrofin_wasm_hello.wasm"))
+    Some(guest_artifact(&output.stdout))
+}
+
+/// Cargo reports the actual artifact after applying CARGO_TARGET_DIR and config.
+/// The guest is an isolated workspace, so its default target path is not reliable.
+fn guest_artifact(messages: &[u8]) -> PathBuf {
+    let mut artifacts = Vec::new();
+    for line in messages
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        let message: serde_json::Value =
+            serde_json::from_slice(line).expect("Cargo guest build must emit JSON messages");
+        if message["reason"] != "compiler-artifact"
+            || message["target"]["name"] != "ferrofin_wasm_hello"
+        {
+            continue;
+        }
+        for filename in message["filenames"].as_array().expect("artifact filenames") {
+            let path = PathBuf::from(filename.as_str().expect("artifact path"));
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "wasm")
+            {
+                artifacts.push(path);
+            }
+        }
+    }
+    assert_eq!(
+        artifacts.len(),
+        1,
+        "Cargo must report exactly one real guest component"
+    );
+    artifacts.pop().unwrap()
+}
+
+#[test]
+fn guest_artifact_uses_cargos_external_target_path() {
+    let messages = br#"{"reason":"compiler-artifact","target":{"name":"unrelated"},"filenames":["/cache/other.wasm"]}
+{"reason":"compiler-artifact","target":{"name":"ferrofin_wasm_hello"},"filenames":["/external/guest target/wasm32-wasip2/release/ferrofin_wasm_hello.wasm"]}
+{"reason":"build-finished","success":true}
+"#;
+    assert_eq!(
+        guest_artifact(messages),
+        PathBuf::from("/external/guest target/wasm32-wasip2/release/ferrofin_wasm_hello.wasm")
+    );
 }
 
 #[tokio::test]

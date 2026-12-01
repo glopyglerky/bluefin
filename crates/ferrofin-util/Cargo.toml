@@ -12,14 +12,14 @@ workspace = true
 [dependencies]
 # `process_priority`'s `ChildProcess` for `tokio::process::Child`, and the
 # async mutexes of `keyed_locks`.
-tokio = { workspace = true, optional = true }
-uuid.workspace = true
-thiserror.workspace = true
+tokio = { workspace = true, default-features = true, features = ["full"], optional = true }
+uuid = { workspace = true, default-features = true, features = ["serde", "v4"] }
+thiserror = { workspace = true, default-features = true }
 rand.workspace = true
 unicode-normalization.workspace = true
 regex.workspace = true
 # `source_url`: splitting a URL the way `reqwest` does.
-url.workspace = true
+url = { workspace = true, default-features = true }
 icu_casemap.workspace = true
 icu_collator.workspace = true
 icu_locale_core.workspace = true
@@ -35,7 +35,7 @@ tokio = ["dep:tokio"]
 
 # `process_priority`: the OS priority of background ffmpeg/ffprobe processes.
 [target.'cfg(unix)'.dependencies]
-libc.workspace = true
+libc = { workspace = true, default-features = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

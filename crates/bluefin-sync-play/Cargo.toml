@@ -1,0 +1,16 @@
+[package]
+name = "bluefin-sync-play"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "Portable client scheduling for Bluefin synchronized playback"
+
+[features]
+default = []
+requests = ["dep:serde", "dep:serde_json", "dep:uuid"]
+
+[dependencies]
+serde = { workspace = true, default-features = false, features = ["alloc", "derive"], optional = true }
+serde_json = { workspace = true, default-features = false, features = ["alloc"], optional = true }
+uuid = { workspace = true, default-features = false, features = ["serde"], optional = true }

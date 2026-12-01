@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Bluefin" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorBackground">@color/bluefin_icon_background</item>
+        <item name="android:colorForeground">@color/bluefin_icon_foreground</item>
+        <item name="android:textColorPrimary">@color/bluefin_icon_foreground</item>
+        <item name="android:textColorSecondary">@color/bluefin_icon_foreground</item>
+        <item name="android:textColorHighlight">@color/bluefin_icon_waves</item>
+        <item name="android:colorAccent">@color/bluefin_icon_waves</item>
+        <item name="android:colorControlNormal">@color/bluefin_icon_foreground</item>
+        <item name="android:colorControlActivated">@color/bluefin_icon_waves</item>
+        <item name="android:colorControlHighlight">@color/bluefin_icon_waves</item>
+        <item name="android:windowBackground">@color/bluefin_icon_background</item>
+        <item name="android:statusBarColor">@color/bluefin_icon_background</item>
+        <item name="android:navigationBarColor">@color/bluefin_icon_background</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

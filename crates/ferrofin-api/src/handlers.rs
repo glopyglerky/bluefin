@@ -144,6 +144,21 @@ pub mod api_key;
 pub mod artists;
 pub mod audio;
 pub mod backup;
+pub mod bluefin;
+pub(crate) mod bluefin_accounts;
+pub mod bluefin_apple_music;
+pub mod bluefin_catalog;
+pub mod bluefin_discovery;
+pub(crate) mod bluefin_home;
+pub mod bluefin_karaoke;
+pub mod bluefin_mesh_accounts;
+pub mod bluefin_mesh_relay;
+pub mod bluefin_music_services;
+pub(crate) mod bluefin_passkeys;
+pub(crate) mod bluefin_public_read;
+pub(crate) mod bluefin_sports_activity;
+pub mod bluefin_tv_playback;
+pub mod bluefin_youtube;
 pub mod branding;
 pub mod by_name;
 pub mod channels;
@@ -189,6 +204,7 @@ pub mod search;
 pub mod session;
 pub(crate) mod session_ctx;
 pub mod similar;
+pub mod sports;
 pub mod startup;
 pub(crate) mod streaming;
 pub mod studios;
@@ -899,12 +915,11 @@ pub const VERIFIED_AGAINST_EARLIER_PIN: &[(&str, &str, &str)] = &[
     // gl-1034: a nil parentId is an empty page, not GetItemById's 400.
     ("get", "/Shows/NextUp", "v12.2"),
     // gl-1037: a malformed minCommunityRating is ignored, not a 400; gl-884: a
-    // malformed genreIds/studioIds token is a 400, not dropped; gl-1038: a
-    // padded parentId/userId is a 400, not trimmed.
+    // malformed genreIds/studioIds token is a 400, not dropped.
     ("get", "/Artists", "v12.2"),
     ("get", "/Artists/AlbumArtists", "v12.2"),
     // gl-408: parameters these actions do not declare are bound (a 400 on a
-    // bad value); gl-1038: a padded parentId/userId is a 400, not trimmed.
+    // bad value).
     ("get", "/Genres", "v12.2"),
     ("get", "/MusicGenres", "v12.2"),
     ("get", "/Studios", "v12.2"),
@@ -1443,9 +1458,10 @@ pub const VERIFIED_SUBSYSTEMS: &[VerifiedSubsystem] = &[
              cannot open (library, rating or tag rules) answers like an id that is no series: \
              IsSeries stays forced and its title is not searched for. Upstream's \
              GetItemById<Series> reads it with no user. A POST body naming no user keeps the \
-             query without one, as upstream, so its DTOs carry no user data; only a request \
-             with no user at all (an API key naming none) still reads the row as upstream \
-             does. Jellyfin bug not ported (owner decision 2026-10-31, gl-1091; gl-1113, \
+             query without one, as upstream, so its DTOs carry no user data and no user's \
+             parental restrictions filter its airings (gl-1475 asks whether to diverge); only \
+             a request with no user at all (an API key naming none) still reads the row as \
+             upstream does. Jellyfin bug not ported (owner decision 2026-10-31, gl-1091; gl-1113, \
              gl-1130).",
         ],
     },
@@ -1864,8 +1880,9 @@ pub const VERIFIED: &[Verified] = &[
                cache (user_entity_ext.rs cached_permission, cached_preference; the User \
                upstream holds) and a controllableByUserId naming the caller answered from the \
                caller's row; the NowPlayingItem it shows is \
-               the item on_playback_start and on_playback_progress name (kept_now_playing_item, \
-               NowPlayingItem::new on the report's row; UpdateNowPlayingItem), built by the \
+               the report's own Item as sent, else the library item on_playback_start and \
+               on_playback_progress name (NowPlayingItem::of on the report's row, \
+               kept_now_playing_item, shown_reported_item; UpdateNowPlayingItem), built by the \
                first listing and then copied (shown_now_playing_item → now_playing_item → \
                MediaSourceManager::get_media_source on that row, get_item_info; GetMediaSource, \
                GetItemInfo), and cleared by on_playback_stopped (RemoveNowPlayingItem); the \
@@ -1878,7 +1895,12 @@ pub const VERIFIED: &[Verified] = &[
                ReportTranscodingInfo's Sessions order; mediaencoding manager.rs start_ffmpeg → \
                on_job_failed_to_start; ClearTranscodingInfo, OnTranscodeFailedToStart), whose \
                reported PlayMethod handlers/playstate.rs validate_play_method keeps only while \
-               the play session transcodes (ValidatePlayMethod); NowViewingItem is \
+               the play session transcodes (ValidatePlayMethod); its TranscodeReasons are the \
+               job's (manager.rs transcoding_info; ReportTranscodingProgress's \
+               state.TranscodeReasons): the request's TranscodeReasons as ferrofin-model \
+               parse_transcode_reasons reads them (EncodingJobInfo.TranscodeReasons' \
+               Enum.TryParse), plus the AudioCodecNotSupported apps/ferrofin-server planner.rs \
+               plan adds to audio it re-encodes (TryStreamCopy's AddTranscodeReason); NowViewingItem is \
                report_now_viewing_item's (ReportNowViewingItem) and UserPrimaryImageTag is \
                stamped by upsert_session (GetSessionInfo, GetImageCacheTag); \
                LastPlaybackCheckIn is DateTime.MinValue until update_now_playing stamps it \
@@ -1886,7 +1908,7 @@ pub const VERIFIED: &[Verified] = &[
                NowPlayingQueueFullItems is never sent (v12.4's SessionInfoDto has none); the \
                pool loses a session where upstream's does (report_session_ended, close_if_needed; \
                ReportSessionEnded, CloseIfNeededAsync) and also to evict_idle_sessions",
-        date: "2026-11-05",
+        date: "2026-11-11",
         divergences: SESSIONS_DIVERGENCES,
         refs: &[],
     },
@@ -1900,12 +1922,16 @@ pub const VERIFIED: &[Verified] = &[
                TranscodeManager.GetTranscodingJob; current_session_id: RequestHelpers.GetSessionId) \
                → ferrofin-core session_manager.rs on_playback_start (SessionManager.OnPlaybackStart: \
                update_live_stream_session_mapping, update_now_playing for UpdateNowPlayingItem \
-               with the NowPlayingItem kept or named on the row it read, the ClearTranscodingInfo \
+               with the report's own Item as sent, else the NowPlayingItem kept or named on the \
+               library row it read (NowPlayingItem::of), the ClearTranscodingInfo \
                of a report that does not transcode, record_playback_start per session user on \
-               progress_item for GetProgressItem, the log line and the PlaybackStart event's \
-               MediaInfo (playback_media_info) named from info.Item, the now-playing item) → \
-               playback_activity.rs (PlaybackStartLogger, from that MediaInfo, reading nothing)",
-        date: "2026-11-06",
+               progress_item for GetProgressItem only for a library item, the log line and the \
+               PlaybackStart event's MediaInfo (NowPlayingItem::media_info: \
+               reported_media_info or playback_media_info) named from info.Item, the now-playing \
+               item, and its Item (playback_library_item) the library item) → \
+               playback_activity.rs (PlaybackStartLogger, from that MediaInfo and Item: the \
+               entry's ItemId and the theme-media check from Item, reading nothing)",
+        date: "2026-11-11",
         divergences: PLAYBACK_START_DIVERGENCES,
         refs: &["user-data"],
     },
@@ -1917,7 +1943,7 @@ pub const VERIFIED: &[Verified] = &[
         ferrofin: "handlers/playstate.rs on_playback_start (LegacyStartQuery: the query members \
                with canSeek false and PlayMethod Transcode when absent) → the POST \
                /Sessions/Playing path from validate_play_method on",
-        date: "2026-11-02",
+        date: "2026-11-11",
         divergences: PLAYBACK_START_DIVERGENCES,
         refs: &["user-data"],
     },
@@ -1931,13 +1957,16 @@ pub const VERIFIED: &[Verified] = &[
                TranscodeManager.OnPlaybackProgress runs off the PlaybackProgress event, here \
                before the report reaches the session manager) → \
                ferrofin-core session_manager.rs on_playback_progress \
-               (SessionManager.OnPlaybackProgress: kept_now_playing_item or the library item's row \
-               for GetNowPlayingItem, update_now_playing with the check-in only when not automated, \
+               (SessionManager.OnPlaybackProgress: kept_now_playing_item, else the row the \
+               session holds for that ItemId (library_row, FullNowPlayingItem) or the one read \
+               for GetNowPlayingItem, the report's own Item as sent in its place \
+               (NowPlayingItem::of), update_now_playing with the check-in only when not automated, \
                the ClearTranscodingInfo of a report that does not transcode, update_play_progress \
-               per session user for OnPlaybackProgress(user, item, info), \
+               per session user for OnPlaybackProgress(user, item, info) only for a library item, \
                update_live_stream_session_mapping, the PlaybackProgress event carrying the \
-               now-playing item's playback_media_info for MediaInfo = info.Item)",
-        date: "2026-11-06",
+               now-playing item's NowPlayingItem::media_info for MediaInfo = info.Item and \
+               playback_library_item for Item)",
+        date: "2026-11-11",
         divergences: PLAYBACK_PROGRESS_DIVERGENCES,
         refs: &["user-data"],
     },
@@ -1950,7 +1979,7 @@ pub const VERIFIED: &[Verified] = &[
                members with isPaused and isMuted false, PlayMethod Transcode and RepeatMode \
                RepeatNone when absent) → the POST /Sessions/Playing/Progress path from \
                validate_play_method on",
-        date: "2026-11-02",
+        date: "2026-11-11",
         divergences: PLAYBACK_PROGRESS_DIVERGENCES,
         refs: &["user-data"],
     },
@@ -1960,16 +1989,21 @@ pub const VERIFIED: &[Verified] = &[
         upstream_file: "Jellyfin.Api/Controllers/PlaystateController.cs",
         upstream_method: "ReportPlaybackStopped",
         ferrofin: "handlers/playstate.rs report_playback_stopped (kill_session_transcodes: \
-               KillTranscodingJobs) → ferrofin-core session_manager.rs on_playback_stopped \
+               KillTranscodingJobs, only for a PlaySessionId that is not blank) → ferrofin-core \
+               session_manager.rs on_playback_stopped \
                (SessionManager.OnPlaybackStopped: the negative-position refusal after releasing the \
                live stream, the reported NowPlayingQueue and PlaylistItemId, RemoveNowPlayingItem's \
                PlayState reset and ClearTranscodingInfo, save_stopped_play_state per session user \
                unless the playback failed, close_live_stream_if_needed, the log line and the \
-               PlaybackStopped event's MediaInfo (playback_media_info) named from info.Item: the \
-               kept now-playing item when the stop names it (info.Item = current), else the row \
-               the stop read, none once the library no longer has it) → \
-               playback_activity.rs (PlaybackStopLogger, from that MediaInfo, reading nothing)",
-        date: "2026-11-06",
+               PlaybackStopped event's MediaInfo named from info.Item (PlaybackSession::stopped_item): \
+               the stop's own Item as sent (reported_media_info), else the now-playing item when \
+               the stop names it (info.Item = current), else the row the stop read \
+               (playback_media_info), none once \
+               the library no longer has it; its Item (playback_library_item) the library item; \
+               the idle stop carries a reported Item the session shows, as CheckForIdlePlayback's \
+               Item = session.NowPlayingItem) → playback_activity.rs (PlaybackStopLogger, from \
+               that MediaInfo and Item, reading nothing)",
+        date: "2026-11-11",
         divergences: PLAYBACK_STOP_DIVERGENCES,
         refs: &["user-data"],
     },
@@ -1981,7 +2015,7 @@ pub const VERIFIED: &[Verified] = &[
         ferrofin: "handlers/playstate.rs on_playback_stopped (LegacyStopQuery: mediaSourceId, \
                nextMediaType, positionTicks, liveStreamId, playSessionId) → the POST \
                /Sessions/Playing/Stopped path from kill_session_transcodes on",
-        date: "2026-11-02",
+        date: "2026-11-11",
         divergences: PLAYBACK_STOP_DIVERGENCES,
         refs: &["user-data"],
     },
@@ -2349,9 +2383,16 @@ pub const VERIFIED: &[Verified] = &[
                user's rows for the device id in Id order, then Logout(Device) of each) and \
                session activity, and that upstream has no login rate limit. \
                The UserDto and SessionInfoDto \
-               builders are shared with other routes and not compared here",
+               builders are shared with other routes and not compared here; \
+               authentication_result's fallback User, compared on 2026-11-11 (gl-1106), \
+               carries new UserDto()'s policy, as UserPolicy.cs's constructor sets it",
         date: "2026-11-05",
         divergences: &[
+            "When the user cannot be reloaded once the token is minted (a database read error, or \
+         the user deleted in that moment), User is a bare DTO: the session's id, name and \
+         ServerId with new UserDto()'s configuration and policy, not the user's own. Upstream \
+         builds User from the in-memory user it already holds, which cannot fail there; the \
+         sign-in succeeds on both. Fix path: gl-1719.",
             "The 400 (no client identity, an empty username) and 500 bodies are Ferrofin's error \
          shape, not upstream's. Fix path: gl-666.",
             "MaxActiveSessions counts the user's sessions in the pool, as upstream \
@@ -2394,7 +2435,8 @@ pub const VERIFIED: &[Verified] = &[
         divergences: &[
             "The User member is built at the exchange, from the user as it is then, where \
          upstream returns the UserDto it snapshotted when the code was authorized, up to \
-         10 minutes stale (a user deleted meanwhile gets the bare id/name DTO); the \
+         10 minutes stale (a user deleted meanwhile gets the bare DTO: id, name, the \
+         session's ServerId and new UserDto()'s configuration and policy); the \
          session, token and ServerId are the stored ones on both. Jellyfin bug not \
          ported.",
             "The 404 (unknown or expired secret) body is Ferrofin's error shape, not \
@@ -2408,13 +2450,14 @@ pub const VERIFIED: &[Verified] = &[
         upstream_file: "Jellyfin.Api/Controllers/UserController.cs",
         upstream_method: "ForgotPassword",
         ferrofin: "handlers/users.rs forgot_password (ForgotPasswordDto, extract.rs \
-               RequiredString, ip_access.rs is_local_connection) → ferrofin-core \
-               user_manager.rs start_forgot_password_process \
+               RequiredString and body_parameter, ip_access.rs is_local_connection) → \
+               ferrofin-core user_manager.rs start_forgot_password_process \
                (UserManager.StartForgotPasswordProcess), password_reset_provider_for \
                (GetPasswordResetProvider(User?)) → password_reset.rs \
                DefaultPasswordResetProvider (issue_reset_pin). Compared: the [Required] \
                required string EnteredUsername (missing, null, empty and whitespace are 400s \
-               before the action, with Jellyfin 12.4's messages, measured), isLocal as \
+               before the action, with Jellyfin 12.4's messages, measured), the body's \
+               forgotPasswordRequest entry when it fails to bind (measured), isLocal as \
                IsLocal() || IsInLocalNetwork(ip), the warning for a request from outside the \
                local network, the user lookup, the provider chosen by the saved \
                PasswordResetProviderId among the enabled ones with the built-in fallback, the \
@@ -2427,8 +2470,6 @@ pub const VERIFIED: &[Verified] = &[
          (UpdateUserAsync), which deletes and re-adds their access schedules, so each one's \
          Id in UserPolicy.AccessSchedules changes. Ferrofin saves nothing. Jellyfin bug not \
          ported.",
-            "A body that fails to bind keys its parameter entry `body` (\"The body field is \
-         required.\"), not upstream's `forgotPasswordRequest`. Fix path: gl-1161.",
             "The 500 body (a PIN file that cannot be written) is Ferrofin's error shape, not \
          upstream's. Fix path: gl-666.",
         ],
@@ -2440,12 +2481,14 @@ pub const VERIFIED: &[Verified] = &[
         upstream_file: "Jellyfin.Api/Controllers/UserController.cs",
         upstream_method: "ForgotPasswordPin",
         ferrofin: "handlers/users.rs forgot_password_pin (ForgotPasswordPinDto, extract.rs \
-               RequiredString) → ferrofin-core user_manager.rs redeem_password_reset_pin \
-               (UserManager.RedeemPasswordResetPin), redeem_with → password_reset.rs \
+               RequiredString and body_parameter) → ferrofin-core user_manager.rs \
+               redeem_password_reset_pin (UserManager.RedeemPasswordResetPin), redeem_with → \
+               password_reset.rs \
                DefaultPasswordResetProvider (redeem_reset_pins), change_password, \
                log_password_changed. Compared: the [Required] required string Pin (missing, \
                null, empty and whitespace are 400s before the action, with Jellyfin 12.4's \
-               messages, measured), every provider asked in order whether enabled or not, \
+               messages, measured), the body's forgotPasswordPinRequest entry when it fails \
+               to bind (measured), every provider asked in order whether enabled or not, \
                the first success answered, an expired record deleted, the PIN compared \
                ordinally with its dashes removed, the password set to the PIN as entered, \
                the UserPasswordChanged activity entry, the record removed once the password \
@@ -2462,8 +2505,6 @@ pub const VERIFIED: &[Verified] = &[
          unreadable record fails the request with nothing reset. Upstream resets each match as \
          it walks the directory, so the matches before the failing record (in directory \
          order) are applied and their files deleted. Jellyfin bug not ported.",
-            "A body that fails to bind keys its parameter entry `body` (\"The body field is \
-         required.\"), not upstream's `forgotPasswordPinRequest`. Fix path: gl-1161.",
             "The 404 (no provider redeemed the PIN) and 500 bodies are Ferrofin's error shape, \
          not upstream's. Fix path: gl-666.",
         ],
@@ -2818,14 +2859,13 @@ pub const VERIFIED: &[Verified] = &[
         upstream_file: "Jellyfin.Api/Controllers/UserController.cs",
         upstream_method: "GetUserById",
         ferrofin: "handlers/users.rs get_user_by_id (RequireAuthIgnoringSchedule: \
-               IgnoreParentalControl; load_user: GetUserById's 400 for a nil id) → ferrofin-core \
-               user_manager.rs get_user_dto; strip_other_accounts",
-        date: "2026-11-01",
+               IgnoreParentalControl; the route id binds through extract::DotnetGuid, \
+               GuidConverter's trimmed Guid.Parse; load_user: GetUserById's 400 for a nil id) → \
+               ferrofin-core user_manager.rs get_user_dto; strip_other_accounts",
+        date: "2026-11-08",
         divergences: &[
             USER_FIELDS_STRIPPED,
             USER_LYRIC_MANAGEMENT,
-            "A route id padded with spaces is a 400; upstream's GuidConverter trims it. Fix \
-         path: gl-1038.",
             "The 400 (a nil or malformed user id) and 404 (unknown user) bodies are Ferrofin's \
          error shape, not upstream's. Fix path: gl-666.",
         ],
@@ -3450,7 +3490,9 @@ pub const VERIFIED: &[Verified] = &[
         path: "/Playlists/{itemId}/Items/{itemId}/Move/{newIndex}",
         upstream_file: "Jellyfin.Api/Controllers/PlaylistsController.cs",
         upstream_method: "MoveItem",
-        ferrofin: "handlers/playlists.rs move_item (get_playlist_access + require_edit: \
+        ferrofin: "handlers/playlists.rs move_item (the playlist id parses through \
+               DotnetGuid::parse, Guid.Parse and MoveItemAsync's new Guid; \
+               get_playlist_access + require_edit: \
                GetPlaylistForUser and the owner-or-editing-share check) → ferrofin-core \
                collection_manager.rs FerrofinPlaylistManager::move_item \
                (PlaylistManager.MoveItemAsync: the first occurrence moves, the index counts \
@@ -3557,9 +3599,19 @@ pub const VERIFIED: &[Verified] = &[
         upstream_method: "RestartApplication",
         ferrofin: "handlers/system.rs restart_application (auth.rs RequireAdmin) → ferrofin-core \
                system_manager.rs restart → apps/ferrofin-server state.rs \
-               FerrofinLifecycleController stop, lib.rs announce_shutdown",
-        date: "2026-11-01",
+               FerrofinLifecycleController stop, lib.rs announce_shutdown, tear_down_host \
+               (HlsStreamManager::shutdown, LiveTvManager::shutdown: Program.cs disposes the \
+               host, RecordingsManager.Dispose, MediaSourceManager.Dispose)",
+        date: "2026-11-08",
         divergences: &[
+            "The host teardown goes further than upstream's disposal (gl-141). It does four things. \
+         It kills every transcode: upstream's TranscodeManager.Dispose kills no job, and each \
+         dies at its own kill timer, into a transcode cache the next host has already purged. \
+         It closes every open live stream: MediaSourceManager.Dispose releases one consumer \
+         per stream. It stops the pending recording timers: upstream does not dispose its \
+         TimerManager. And it waits for the recordings RecordingsManager.Dispose cancels to \
+         settle, which upstream does not, because here they settle into a database the host \
+         closes next. No client can tell: the drain has already disconnected them all.",
             "Stricter than upstream by owner decision (gl-1103), not a gap to port: an \
          administrator or API key is required whatever the source address, as on \
          /System/Shutdown. Upstream's LocalAccessOrRequiresElevation also admits any caller \
@@ -3708,8 +3760,6 @@ const NO_USER_USER_DATA_FILTER_DIVERGENCE: &str = "A user-data filter (`isFavori
 /// The divergences of the two playback-start reports (`POST /Sessions/Playing`,
 /// `POST /PlayingItems/{itemId}`).
 const PLAYBACK_START_DIVERGENCES: &[&str] = &[
-    "A report's own Item is ignored: the session's NowPlayingItem and the activity entry \
-     come from the library item. Fix path: gl-1062.",
     NOW_PLAYING_ITEM_BUILT_ON_READ,
     "SessionInfo.StartAutomaticProgress is not run, so the session's position does not \
      advance between reports. Fix path: gl-803.",
@@ -3720,8 +3770,6 @@ const PLAYBACK_START_DIVERGENCES: &[&str] = &[
 
 /// The divergences of the two playback-progress reports.
 const PLAYBACK_PROGRESS_DIVERGENCES: &[&str] = &[
-    "A report's own Item is ignored: the session's NowPlayingItem comes from the library \
-     item. Fix path: gl-1062.",
     NOW_PLAYING_ITEM_BUILT_ON_READ,
     "SessionInfo.StartAutomaticProgress is not re-armed by a report, so no automated progress \
      follows it. Fix path: gl-803.",
@@ -3731,11 +3779,6 @@ const PLAYBACK_PROGRESS_DIVERGENCES: &[&str] = &[
 
 /// The divergences of the two playback-stop reports.
 const PLAYBACK_STOP_DIVERGENCES: &[&str] = &[
-    "A stop naming no PlaySessionId kills every transcode on the caller's device; upstream \
-     kills none. Fix path: gl-1184.",
-    "A report's own Item is not used: the log line and the activity entry name the library \
-     item, as the session shows it or, for an item it does not show, as the stop read it. Fix \
-     path: gl-1062.",
     "The activity entry is written in English, not the server's UI culture. Fix path: gl-429.",
     "The live stream is released and the stop published even when the user-data save fails, \
      and the item is always read again rather than taken from the session, so an item deleted \
@@ -3756,8 +3799,6 @@ const NOW_PLAYING_ITEM_BUILT_ON_READ: &str = "A playback report keeps the item i
 
 /// The accepted divergences of `GET /Sessions`.
 const SESSIONS_DIVERGENCES: &[&str] = &[
-    "A playback report's own Item is ignored and the NowPlayingItem is always built from the \
-     library item; upstream shows a reported Item as sent. Fix path: gl-1062.",
     NOW_PLAYING_ITEM_BUILT_ON_READ,
     "A NowPlayingItem whose media source lookup fails is shown without its streams, and one \
      whose build fails is not shown, while the report itself has succeeded and saved the \
@@ -3894,7 +3935,7 @@ pub fn register(router: Router<AppState>) -> Router<AppState> {
     let router = playstate::register(router);
     let router = session::register(router);
     let router = startup::register(router);
-    let router = quick_connect::register(router);
+    let router = bluefin_accounts::register(quick_connect::register(router));
     let router = playlists::register(router);
     let router = collection::register(router);
     let router = tv_shows::register(router);
@@ -3915,6 +3956,9 @@ pub fn register(router: Router<AppState>) -> Router<AppState> {
     let router = branding::register(router);
     let router = localization::register(router);
     let router = display_preferences::register(router);
+    let router = sports::register(bluefin_home::register(bluefin::register(router)));
+    let router = bluefin_apple_music::register(router);
+    let router = bluefin_music_services::register(router);
     let router = activity_log::register(router);
     let router = dashboard::register(router);
     let router = environment::register(router);

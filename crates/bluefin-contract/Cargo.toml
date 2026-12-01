@@ -1,0 +1,13 @@
+[package]
+name = "bluefin-contract"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+bluefin-catalog = { workspace = true, default-features = false }
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json = { workspace = true, default-features = true }
+sha2-010 = { workspace = true, default-features = true }
+uuid = { workspace = true, default-features = true, features = ["serde"] }

@@ -1,0 +1,919 @@
+{
+  "count": 78735,
+  "next": "https://gutendex.com/books/?copyright=false&mime_type=text%2Fplain&page=2",
+  "previous": null,
+  "results": [
+    {
+      "id": 1342,
+      "title": "Pride and Prejudice",
+      "authors": [
+        {
+          "name": "Austen, Jane",
+          "birth_year": 1775,
+          "death_year": 1817
+        }
+      ],
+      "subjects": [
+        "Courtship -- Fiction",
+        "Domestic fiction",
+        "England -- Fiction",
+        "Love stories",
+        "Sisters -- Fiction",
+        "Social classes -- Fiction",
+        "Young women -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/1342.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/1342.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/1342.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/1342.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/1342/pg1342-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/1342.txt.utf-8"
+      }
+    },
+    {
+      "id": 84,
+      "title": "Frankenstein; or, The modern Prometheus",
+      "authors": [
+        {
+          "name": "Shelley, Mary Wollstonecraft",
+          "birth_year": 1797,
+          "death_year": 1851
+        }
+      ],
+      "subjects": [
+        "Frankenstein's monster (Fictitious character) -- Fiction",
+        "Frankenstein, Victor (Fictitious character) -- Fiction",
+        "Gothic fiction",
+        "Horror tales",
+        "Monsters -- Fiction",
+        "Science fiction",
+        "Scientists -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/84.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/84.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/84.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/84.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/84/pg84-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/84.txt.utf-8"
+      }
+    },
+    {
+      "id": 2701,
+      "title": "Moby Dick; Or, The Whale",
+      "authors": [
+        {
+          "name": "Melville, Herman",
+          "birth_year": 1819,
+          "death_year": 1891
+        }
+      ],
+      "subjects": [
+        "Adventure stories",
+        "Ahab, Captain (Fictitious character) -- Fiction",
+        "Mentally ill -- Fiction",
+        "Psychological fiction",
+        "Sea stories",
+        "Ship captains -- Fiction",
+        "Whales -- Fiction",
+        "Whaling -- Fiction",
+        "Whaling ships -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/2701.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/2701.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/2701.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/2701.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/2701/pg2701-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/2701.txt.utf-8"
+      }
+    },
+    {
+      "id": 11,
+      "title": "Alice's Adventures in Wonderland",
+      "authors": [
+        {
+          "name": "Carroll, Lewis",
+          "birth_year": 1832,
+          "death_year": 1898
+        }
+      ],
+      "subjects": [
+        "Alice (Fictitious character from Carroll) -- Juvenile fiction",
+        "Children's stories",
+        "Fantasy fiction",
+        "Imaginary places -- Juvenile fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/11.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/11.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/11.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/11.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/11/pg11-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/11.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/11/11-0.txt"
+      }
+    },
+    {
+      "id": 1661,
+      "title": "The Adventures of Sherlock Holmes",
+      "authors": [
+        {
+          "name": "Doyle, Arthur Conan",
+          "birth_year": 1859,
+          "death_year": 1930
+        }
+      ],
+      "subjects": [
+        "Detective and mystery stories, English",
+        "Holmes, Sherlock (Fictitious character) -- Fiction",
+        "Private investigators -- England -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/1661.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/1661.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/1661.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/1661.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/1661/pg1661-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/1661.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/1661/1661-0.txt"
+      }
+    },
+    {
+      "id": 37683,
+      "title": "Chambers's Twentieth Century Dictionary (part 1 of 4: A-D)",
+      "authors": [],
+      "subjects": [
+        "English language -- Dictionaries"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/37683.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/37683/37683-8.txt",
+        "text/html": "https://www.gutenberg.org/ebooks/37683.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/37683.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/37683.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/37683.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/files/37683/37683-8.zip"
+      }
+    },
+    {
+      "id": 1513,
+      "title": "Romeo and Juliet",
+      "authors": [
+        {
+          "name": "Shakespeare, William",
+          "birth_year": 1564,
+          "death_year": 1616
+        }
+      ],
+      "subjects": [
+        "Conflict of generations -- Drama",
+        "Juliet (Fictitious character) -- Drama",
+        "Romeo (Fictitious character) -- Drama",
+        "Tragedies (Drama)",
+        "Vendetta -- Drama",
+        "Verona (Italy) -- Drama",
+        "Youth -- Drama"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/1513.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/1513.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/1513.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/1513.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/1513/pg1513-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/1513.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/1513/1513-0.txt"
+      }
+    },
+    {
+      "id": 345,
+      "title": "Dracula",
+      "authors": [
+        {
+          "name": "Stoker, Bram",
+          "birth_year": 1847,
+          "death_year": 1912
+        }
+      ],
+      "subjects": [
+        "Dracula, Count (Fictitious character) -- Fiction",
+        "Epistolary fiction",
+        "Gothic fiction",
+        "Horror tales",
+        "Transylvania (Romania) -- Fiction",
+        "Vampires -- Fiction",
+        "Whitby (England) -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/345.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/345.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/345.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/345.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/345/pg345-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/345.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/345/345-0.txt"
+      }
+    },
+    {
+      "id": 100,
+      "title": "The Complete Works of William Shakespeare",
+      "authors": [
+        {
+          "name": "Shakespeare, William",
+          "birth_year": 1564,
+          "death_year": 1616
+        }
+      ],
+      "subjects": [
+        "English drama -- Early modern and Elizabethan, 1500-1600"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/100.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/100.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/100.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/100.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/100/pg100-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/100.txt.utf-8"
+      }
+    },
+    {
+      "id": 43,
+      "title": "The strange case of Dr. Jekyll and Mr. Hyde",
+      "authors": [
+        {
+          "name": "Stevenson, Robert Louis",
+          "birth_year": 1850,
+          "death_year": 1894
+        }
+      ],
+      "subjects": [
+        "Horror tales",
+        "London (England) -- Fiction",
+        "Multiple personality -- Fiction",
+        "Physicians -- Fiction",
+        "Psychological fiction",
+        "Science fiction",
+        "Self-experimentation in medicine -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/43.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/43.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/43.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/43.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/files/43/43-0.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/43.txt.utf-8"
+      }
+    },
+    {
+      "id": 145,
+      "title": "Middlemarch",
+      "authors": [
+        {
+          "name": "Eliot, George",
+          "birth_year": 1819,
+          "death_year": 1880
+        }
+      ],
+      "subjects": [
+        "Bildungsromans",
+        "City and town life -- Fiction",
+        "Didactic fiction",
+        "Domestic fiction",
+        "England -- Fiction",
+        "Love stories",
+        "Married people -- Fiction",
+        "Young women -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/145.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/145.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/145.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/145.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/145/pg145-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/145.txt.utf-8"
+      }
+    },
+    {
+      "id": 49297,
+      "title": "The Works of William Shakespeare [Cambridge Edition] [Vol. 5 of 9]",
+      "authors": [
+        {
+          "name": "Shakespeare, William",
+          "birth_year": 1564,
+          "death_year": 1616
+        }
+      ],
+      "subjects": [
+        "English drama"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/49297.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/49297.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/49297.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/49297.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/49297/pg49297-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/49297.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/49297/49297-0.txt"
+      }
+    },
+    {
+      "id": 67979,
+      "title": "The Blue Castle: a novel",
+      "authors": [
+        {
+          "name": "Montgomery, L. M. (Lucy Maud)",
+          "birth_year": 1874,
+          "death_year": 1942
+        }
+      ],
+      "subjects": [
+        "Canada -- History -- 1914-1945 -- Fiction",
+        "Choice (Psychology) -- Fiction",
+        "Love -- Fiction",
+        "Romance fiction",
+        "Self-actualization (Psychology) -- Fiction",
+        "Single women -- Fiction",
+        "Young adult fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/67979.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/67979.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/67979.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/67979.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/67979/pg67979-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/67979.txt.utf-8"
+      }
+    },
+    {
+      "id": 2554,
+      "title": "Crime and Punishment",
+      "authors": [
+        {
+          "name": "Dostoyevsky, Fyodor",
+          "birth_year": 1821,
+          "death_year": 1881
+        }
+      ],
+      "subjects": [
+        "Crime -- Psychological aspects -- Fiction",
+        "Detective and mystery stories",
+        "Murder -- Fiction",
+        "Psychological fiction",
+        "Saint Petersburg (Russia) -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/2554.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/2554.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/2554.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/2554.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/2554/pg2554-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/2554.txt.utf-8"
+      }
+    },
+    {
+      "id": 1260,
+      "title": "Jane Eyre: An Autobiography",
+      "authors": [
+        {
+          "name": "Brontë, Charlotte",
+          "birth_year": 1816,
+          "death_year": 1855
+        }
+      ],
+      "subjects": [
+        "Bildungsromans",
+        "Charity-schools -- Fiction",
+        "Country homes -- Fiction",
+        "England -- Fiction",
+        "Fathers and daughters -- Fiction",
+        "Governesses -- Fiction",
+        "Love stories",
+        "Married people -- Fiction",
+        "Mentally ill women -- Fiction",
+        "Orphans -- Fiction",
+        "Young women -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/1260.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/1260.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/1260.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/1260.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/1260/pg1260-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/1260.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/1260/1260-0.txt"
+      }
+    },
+    {
+      "id": 2680,
+      "title": "Meditations",
+      "authors": [
+        {
+          "name": "Marcus Aurelius, Emperor of Rome",
+          "birth_year": 121,
+          "death_year": 180
+        }
+      ],
+      "subjects": [
+        "Ethics",
+        "Life",
+        "Stoics"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/2680.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/2680.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/2680.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/2680.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/files/2680/2680-0.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/2680.txt.utf-8"
+      }
+    },
+    {
+      "id": 1184,
+      "title": "The Count of Monte Cristo",
+      "authors": [
+        {
+          "name": "Dumas, Alexandre",
+          "birth_year": 1802,
+          "death_year": 1870
+        },
+        {
+          "name": "Maquet, Auguste",
+          "birth_year": 1813,
+          "death_year": 1888
+        }
+      ],
+      "subjects": [
+        "Adventure stories",
+        "Dantès, Edmond (Fictitious character) -- Fiction",
+        "France -- History -- 19th century -- Fiction",
+        "Historical fiction",
+        "Pirates -- Fiction",
+        "Prisoners -- Fiction",
+        "Revenge -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/1184.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/1184.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/1184.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/1184.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/1184/pg1184-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/1184.txt.utf-8"
+      }
+    },
+    {
+      "id": 2641,
+      "title": "A Room with a View",
+      "authors": [
+        {
+          "name": "Forster, E. M. (Edward Morgan)",
+          "birth_year": 1879,
+          "death_year": 1970
+        }
+      ],
+      "subjects": [
+        "British -- Italy -- Fiction",
+        "England -- Fiction",
+        "Florence (Italy) -- Fiction",
+        "Humorous stories",
+        "Young women -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/2641.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/2641.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/2641.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/2641.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/2641/pg2641-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/2641.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/2641/2641-0.txt"
+      }
+    },
+    {
+      "id": 174,
+      "title": "The Picture of Dorian Gray",
+      "authors": [
+        {
+          "name": "Wilde, Oscar",
+          "birth_year": 1854,
+          "death_year": 1900
+        }
+      ],
+      "subjects": [
+        "Appearance (Philosophy) -- Fiction",
+        "Conduct of life -- Fiction",
+        "Didactic fiction",
+        "Great Britain -- History -- Victoria, 1837-1901 -- Fiction",
+        "London (England) -- History -- 1800-1950 -- Fiction",
+        "Paranormal fiction",
+        "Portraits -- Fiction",
+        "Supernatural -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/174.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/174.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/174.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/174.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/174/pg174-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/174.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/174/174-0.txt"
+      }
+    },
+    {
+      "id": 37106,
+      "title": "Little Women; Or, Meg, Jo, Beth, and Amy",
+      "authors": [
+        {
+          "name": "Alcott, Louisa May",
+          "birth_year": 1832,
+          "death_year": 1888
+        }
+      ],
+      "subjects": [
+        "Autobiographical fiction",
+        "Bildungsromans",
+        "Domestic fiction",
+        "Family life -- New England -- Fiction",
+        "March family (Fictitious characters) -- Fiction",
+        "Mothers and daughters -- Fiction",
+        "New England -- Fiction",
+        "Sisters -- Fiction",
+        "Young women -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/37106.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/37106/37106-0.txt",
+        "text/html": "https://www.gutenberg.org/ebooks/37106.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/37106.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/37106.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/37106.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/37106/pg37106-h.zip"
+      }
+    },
+    {
+      "id": 98,
+      "title": "A Tale of Two Cities",
+      "authors": [
+        {
+          "name": "Dickens, Charles",
+          "birth_year": 1812,
+          "death_year": 1870
+        }
+      ],
+      "subjects": [
+        "British -- France -- Paris -- Fiction",
+        "Executions and executioners -- Fiction",
+        "France -- History -- Revolution, 1789-1799 -- Fiction",
+        "French -- England -- London -- Fiction",
+        "Historical fiction",
+        "London (England) -- History -- 18th century -- Fiction",
+        "Lookalikes -- Fiction",
+        "Paris (France) -- History -- 1789-1799 -- Fiction",
+        "War stories"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/98.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/98.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/98.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/98.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/98/pg98-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/98.txt.utf-8"
+      }
+    },
+    {
+      "id": 64317,
+      "title": "The Great Gatsby",
+      "authors": [
+        {
+          "name": "Fitzgerald, F. Scott (Francis Scott)",
+          "birth_year": 1896,
+          "death_year": 1940
+        }
+      ],
+      "subjects": [
+        "First loves -- Fiction",
+        "Long Island (N.Y.) -- Fiction",
+        "Married women -- Fiction",
+        "Psychological fiction",
+        "Rich people -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/64317.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/64317/64317-0.txt",
+        "text/html": "https://www.gutenberg.org/ebooks/64317.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/64317.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/64317.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/64317.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/64317/pg64317-h.zip"
+      }
+    },
+    {
+      "id": 65238,
+      "title": "The Secret of Chimneys",
+      "authors": [
+        {
+          "name": "Christie, Agatha",
+          "birth_year": 1890,
+          "death_year": 1976
+        }
+      ],
+      "subjects": [
+        "Battle, Superintendent (Fictitious character) -- Fiction",
+        "Detective and mystery stories",
+        "Police -- England -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/65238.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/65238/65238-0.txt",
+        "text/html": "https://www.gutenberg.org/ebooks/65238.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/65238.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/65238.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/65238.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/65238/pg65238-h.zip"
+      }
+    },
+    {
+      "id": 2600,
+      "title": "War and Peace",
+      "authors": [
+        {
+          "name": "Tolstoy, Leo, graf",
+          "birth_year": 1828,
+          "death_year": 1910
+        }
+      ],
+      "subjects": [
+        "Aristocracy (Social class) -- Russia -- Fiction",
+        "Historical fiction",
+        "Napoleonic Wars, 1800-1815 -- Campaigns -- Russia -- Fiction",
+        "Russia -- History -- Alexander I, 1801-1825 -- Fiction",
+        "War stories"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/2600.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/2600.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/2600.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/2600.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/files/2600/2600-0.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/2600.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/2600/2600-0.txt"
+      }
+    },
+    {
+      "id": 62383,
+      "title": "A Biblia Sagrada, Contendo o Velho e o Novo Testamento",
+      "authors": [],
+      "subjects": [
+        "Bible"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/62383.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/62383/62383-0.txt",
+        "text/html": "https://www.gutenberg.org/ebooks/62383.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/62383.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/62383.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/62383.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/62383/pg62383-h.zip"
+      }
+    },
+    {
+      "id": 78027,
+      "title": "Les enchantements de la forêt",
+      "authors": [
+        {
+          "name": "Theuriet, André",
+          "birth_year": 1833,
+          "death_year": 1907
+        }
+      ],
+      "subjects": [
+        "Natural history -- Outdoor books"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/78027.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/78027.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/78027.kf8.images",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/78027.txt.utf-8",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/78027.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/78027/pg78027-h.zip"
+      }
+    },
+    {
+      "id": 1952,
+      "title": "The Yellow Wallpaper",
+      "authors": [
+        {
+          "name": "Gilman, Charlotte Perkins",
+          "birth_year": 1860,
+          "death_year": 1935
+        }
+      ],
+      "subjects": [
+        "Feminist fiction",
+        "Married women -- Psychology -- Fiction",
+        "Mentally ill women -- Fiction",
+        "Psychological fiction",
+        "Sex role -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/1952.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/1952.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/1952.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/1952.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/1952/pg1952-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/1952.txt.utf-8"
+      }
+    },
+    {
+      "id": 1259,
+      "title": "Twenty years after",
+      "authors": [
+        {
+          "name": "Dumas, Alexandre",
+          "birth_year": 1802,
+          "death_year": 1870
+        },
+        {
+          "name": "Maquet, Auguste",
+          "birth_year": 1813,
+          "death_year": 1888
+        }
+      ],
+      "subjects": [
+        "France -- History -- Louis XIV, 1643-1715 -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/1259.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/1259.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/1259.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/1259.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/1259/pg1259-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/1259.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/1259/1259-0.txt"
+      }
+    },
+    {
+      "id": 1727,
+      "title": "The Odyssey: Rendered into English prose for the use of those who cannot read the original",
+      "authors": [
+        {
+          "name": "Homer",
+          "birth_year": -750,
+          "death_year": -650
+        }
+      ],
+      "subjects": [
+        "Epic poetry, Greek -- Translations into English",
+        "Homer -- Translations into English",
+        "Odysseus, King of Ithaca (Mythological character)"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/1727.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/1727.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/1727.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/1727.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/1727/pg1727-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/1727.txt.utf-8"
+      }
+    },
+    {
+      "id": 1232,
+      "title": "The Prince",
+      "authors": [
+        {
+          "name": "Machiavelli, Niccolò",
+          "birth_year": 1469,
+          "death_year": 1527
+        }
+      ],
+      "subjects": [
+        "Political ethics -- Early works to 1800",
+        "Political science -- Philosophy -- Early works to 1800",
+        "State, The -- Early works to 1800"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/1232.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/1232.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/1232.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/1232.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/1232/pg1232-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/1232.txt.utf-8"
+      }
+    },
+    {
+      "id": 394,
+      "title": "Cranford",
+      "authors": [
+        {
+          "name": "Gaskell, Elizabeth Cleghorn",
+          "birth_year": 1810,
+          "death_year": 1865
+        }
+      ],
+      "subjects": [
+        "England -- Fiction",
+        "Female friendship -- Fiction",
+        "Older women -- Fiction",
+        "Pastoral fiction",
+        "Sisters -- Fiction",
+        "Villages -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/394.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/394.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/394.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/394.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/394/pg394-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/394.txt.utf-8"
+      }
+    },
+    {
+      "id": 2160,
+      "title": "The Expedition of Humphry Clinker",
+      "authors": [
+        {
+          "name": "Smollett, T. (Tobias)",
+          "birth_year": 1721,
+          "death_year": 1771
+        }
+      ],
+      "subjects": [
+        "Epistolary fiction",
+        "Great Britain -- Fiction",
+        "Travelers -- Fiction"
+      ],
+      "copyright": false,
+      "media_type": "Text",
+      "formats": {
+        "text/html": "https://www.gutenberg.org/ebooks/2160.html.images",
+        "application/epub+zip": "https://www.gutenberg.org/ebooks/2160.epub3.images",
+        "application/x-mobipocket-ebook": "https://www.gutenberg.org/ebooks/2160.kf8.images",
+        "application/rdf+xml": "https://www.gutenberg.org/ebooks/2160.rdf",
+        "application/octet-stream": "https://www.gutenberg.org/cache/epub/2160/pg2160-h.zip",
+        "text/plain; charset=utf-8": "https://www.gutenberg.org/ebooks/2160.txt.utf-8",
+        "text/plain; charset=us-ascii": "https://www.gutenberg.org/files/2160/2160-0.txt"
+      }
+    }
+  ]
+}

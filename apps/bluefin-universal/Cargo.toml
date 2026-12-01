@@ -1,0 +1,82 @@
+[package]
+name = "bluefin-universal"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["ui", "direct"]
+ui = ["dep:eframe", "dep:image"]
+direct = ["dep:bluefin-iroh-modern"]
+vega-device-links = []
+# Verified installed TV origins use their own protected platform custody module.
+tv-web-host = []
+
+[dependencies]
+bluefin-catalog = { path = "../../crates/bluefin-catalog", features = ["feeds"] }
+bluefin-contract = { path = "../../crates/bluefin-contract" }
+bluefin-sync-play = { path = "../../crates/bluefin-sync-play" }
+mesh-connect = { path = "../../crates/mesh-connect", default-features = false, features = ["images"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["serde", "v4", "js"] }
+url = { version = "2.5.9", features = ["serde"] }
+futures-util = "0.3"
+zeroize = "1"
+sha2 = "=0.11.1"
+base64 = "0.22"
+image = { version = "=0.25.10", optional = true, default-features = false, features = ["png", "jpeg"] }
+eframe = { version = "=0.33.3", optional = true, default-features = false, features = ["default_fonts", "wgpu"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+mesh-connect = { path = "../../crates/mesh-connect", default-features = false, features = ["images", "native-account"] }
+bluefin-catalog = { path = "../../crates/bluefin-catalog", features = ["http"] }
+eframe = { version = "=0.33.3", optional = true, default-features = false, features = ["glow", "x11", "wayland"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "stream", "rustls-tls", "blocking"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "sync", "macros"] }
+tiny_http = "0.12"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+libloading = "0.8"
+getrandom = "0.3"
+bluefin-iroh-modern = { path = "../bluefin-apple/iroh-modern", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies.raw-window-handle]
+version = "=0.6.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Networking_WindowsWebServices", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "=6.3.0", default-features = false, features = ["tokio", "proxy"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+mesh-connect = { path = "../../crates/mesh-connect", default-features = false, features = ["images", "browser"] }
+n0-future = "=0.3.2"
+getrandom = { version = "=0.4.3", features = ["wasm_js"] }
+wgpu = { version = "27", default-features = false, features = ["webgpu", "webgl"] }
+wasm-bindgen = "=0.2.126"
+wasm-bindgen-futures = "=0.4.76"
+web-sys = { version = "=0.3.103", features = ["Location", "AbortController", "AbortSignal", "Window", "Document", "Node", "Event", "HtmlInputElement", "HtmlSelectElement", "Element", "HtmlElement", "CssStyleDeclaration", "EventTarget", "HtmlCanvasElement", "HtmlMediaElement", "Navigator", "ServiceWorkerContainer", "ServiceWorker", "ServiceWorkerRegistration", "History", "File", "FileList", "Blob"] }
+js-sys = "=0.3.103"
+
+[[bin]]
+name = "bluefin-universal"
+path = "src/main.rs"
+required-features = ["ui"]
+
+[patch.crates-io]
+# One reviewed Iroh source supplies relay recovery on every client platform.
+iroh = { path = "../../vendor/iroh-server-1.4.1" }
+noq-proto = { path = "../bluefin-apple/iroh-modern/vendor/noq-proto-1.4.0" }
+netdev = { path = "../bluefin-apple/iroh-modern/vendor/netdev-0.46.3" }
+netwatch = { path = "../bluefin-apple/iroh-modern/vendor/netwatch-0.19.3" }
+
+[profile.dev]
+debug = 0
+incremental = false

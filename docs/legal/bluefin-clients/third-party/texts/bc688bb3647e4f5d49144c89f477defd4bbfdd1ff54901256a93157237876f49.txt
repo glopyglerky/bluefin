@@ -1,0 +1,372 @@
+Original source legal comments for androidx.appcompat:appcompat:1.2.0
+Source archive: https://dl.google.com/dl/android/maven2/androidx/appcompat/appcompat/1.2.0/appcompat-1.2.0-sources.jar
+Source archive SHA-256: 5c7408a4894d4d6c713c18bf53e724091d46e44a22ed9ea6275c8bb97f6dc9f3
+
+The headings and member lists below are generated. Each comment block is retained verbatim. This archive-wide attribution does not assert that every source file is linked.
+
+Comment SHA-256: a1dfc2b88d1a51e2574ccf5b123ffb2c7c518a5ed10f4c57dfc43faec195907c
+Members:
+- androidx/appcompat/app/ActionBar.java
+- androidx/appcompat/view/ActionBarPolicy.java
+- androidx/appcompat/view/menu/BaseMenuWrapper.java
+- androidx/appcompat/view/menu/MenuBuilder.java
+- androidx/appcompat/view/menu/MenuItemWrapperICS.java
+- androidx/appcompat/view/menu/MenuWrapperICS.java
+- androidx/appcompat/view/menu/SubMenuWrapperICS.java
+- androidx/appcompat/widget/ActionBarOverlayLayout.java
+
+/*
+ * Copyright (C) 2012 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 112331fa20ed11a2311644f2b9cef74da0274eac198f18ec6b16bac4e6f82613
+Members:
+- androidx/appcompat/app/ActionBarDrawerToggle.java
+- androidx/appcompat/app/ActionBarDrawerToggleHoneycomb.java
+- androidx/appcompat/app/AppCompatCallback.java
+- androidx/appcompat/app/AppCompatDelegate.java
+- androidx/appcompat/app/AppCompatViewInflater.java
+- androidx/appcompat/app/NavItemSelectedListener.java
+- androidx/appcompat/app/ToolbarActionBar.java
+- androidx/appcompat/app/WindowDecorActionBar.java
+- androidx/appcompat/graphics/drawable/DrawerArrowDrawable.java
+- androidx/appcompat/text/AllCapsTransformationMethod.java
+- androidx/appcompat/view/ContextThemeWrapper.java
+- androidx/appcompat/view/StandaloneActionMode.java
+- androidx/appcompat/view/ViewPropertyAnimatorCompatSet.java
+- androidx/appcompat/view/WindowCallbackWrapper.java
+- androidx/appcompat/widget/ActionMenuPresenter.java
+- androidx/appcompat/widget/ActionMenuView.java
+- androidx/appcompat/widget/AppCompatAutoCompleteTextView.java
+- androidx/appcompat/widget/AppCompatButton.java
+- androidx/appcompat/widget/AppCompatCheckBox.java
+- androidx/appcompat/widget/AppCompatCheckedTextView.java
+- androidx/appcompat/widget/AppCompatDrawableManager.java
+- androidx/appcompat/widget/AppCompatEditText.java
+- androidx/appcompat/widget/AppCompatMultiAutoCompleteTextView.java
+- androidx/appcompat/widget/AppCompatPopupWindow.java
+- androidx/appcompat/widget/AppCompatRadioButton.java
+- androidx/appcompat/widget/AppCompatRatingBar.java
+- androidx/appcompat/widget/AppCompatSeekBar.java
+- androidx/appcompat/widget/AppCompatSpinner.java
+- androidx/appcompat/widget/ContentFrameLayout.java
+- androidx/appcompat/widget/DecorContentParent.java
+- androidx/appcompat/widget/DecorToolbar.java
+- androidx/appcompat/widget/FitWindowsFrameLayout.java
+- androidx/appcompat/widget/FitWindowsLinearLayout.java
+- androidx/appcompat/widget/FitWindowsViewGroup.java
+- androidx/appcompat/widget/LinearLayoutCompat.java
+- androidx/appcompat/widget/ListPopupWindow.java
+- androidx/appcompat/widget/PopupMenu.java
+- androidx/appcompat/widget/RtlSpacingHelper.java
+- androidx/appcompat/widget/SearchView.java
+- androidx/appcompat/widget/SwitchCompat.java
+- androidx/appcompat/widget/TintTypedArray.java
+- androidx/appcompat/widget/Toolbar.java
+- androidx/appcompat/widget/ToolbarWidgetWrapper.java
+- androidx/appcompat/widget/ViewStubCompat.java
+- androidx/appcompat/widget/ViewUtils.java
+
+/*
+ * Copyright (C) 2014 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 3eef9d928917c18427704cbdf31a57e9548a88a918cbb3924a2cfbff04a86ffd
+Members:
+- androidx/appcompat/app/AlertController.java
+- androidx/appcompat/app/AlertDialog.java
+- androidx/appcompat/app/AppCompatActivity.java
+- androidx/appcompat/app/AppCompatDialog.java
+- androidx/appcompat/app/AppCompatDialogFragment.java
+- androidx/appcompat/app/TwilightCalculator.java
+- androidx/appcompat/app/TwilightManager.java
+- androidx/appcompat/view/menu/ShowableListMenu.java
+- androidx/appcompat/view/menu/StandardMenuPopup.java
+- androidx/appcompat/widget/ActionBarBackgroundDrawable.java
+- androidx/appcompat/widget/AppCompatBackgroundHelper.java
+- androidx/appcompat/widget/AppCompatCompoundButtonHelper.java
+- androidx/appcompat/widget/AppCompatImageButton.java
+- androidx/appcompat/widget/AppCompatImageHelper.java
+- androidx/appcompat/widget/AppCompatImageView.java
+- androidx/appcompat/widget/AppCompatProgressBarHelper.java
+- androidx/appcompat/widget/AppCompatSeekBarHelper.java
+- androidx/appcompat/widget/AppCompatTextHelper.java
+- androidx/appcompat/widget/AppCompatTextView.java
+- androidx/appcompat/widget/ButtonBarLayout.java
+- androidx/appcompat/widget/ThemeUtils.java
+- androidx/appcompat/widget/ThemedSpinnerAdapter.java
+
+/*
+ * Copyright (C) 2015 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 324242fc42ca1fe5892a57220c8a8720f68f1d5923bd69f0fc4e63f2b032656f
+Members:
+- androidx/appcompat/app/AppCompatDelegateImpl.java
+- androidx/appcompat/view/SupportActionModeWrapper.java
+- androidx/appcompat/view/SupportMenuInflater.java
+- androidx/appcompat/view/menu/ExpandedMenuView.java
+- androidx/appcompat/view/menu/ListMenuPresenter.java
+- androidx/appcompat/view/menu/MenuDialogHelper.java
+- androidx/appcompat/widget/ActivityChooserModel.java
+- androidx/appcompat/widget/ActivityChooserView.java
+- androidx/appcompat/widget/ShareActionProvider.java
+- androidx/appcompat/widget/SuggestionsAdapter.java
+
+/*
+ * Copyright (C) 2013 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: b05f0debea4dd3bb41e6c7c5f44711651e05ef1139c8da349e2094bc2796a44a
+Members:
+- androidx/appcompat/app/ResourcesFlusher.java
+- androidx/appcompat/widget/MenuItemHoverListener.java
+- androidx/appcompat/widget/MenuPopupWindow.java
+
+/*
+ * Copyright (C) 2016 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License
+ */
+
+Comment SHA-256: 41845febcd9458cc67174fa6c5de8d6070fdab00f336f834d22135c0e7e29ecd
+Members:
+- androidx/appcompat/view/ActionMode.java
+- androidx/appcompat/view/menu/ActionMenuItem.java
+- androidx/appcompat/view/menu/ActionMenuItemView.java
+- androidx/appcompat/view/menu/MenuPopupHelper.java
+- androidx/appcompat/widget/ActionBarContainer.java
+- androidx/appcompat/widget/ActionBarContextView.java
+
+/*
+ * Copyright (C) 2010 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: b9fc24a6ca136cc571f5237f1b82536034946353b635870a7640a1443eb2e209
+Members:
+- androidx/appcompat/view/CollapsibleActionView.java
+- androidx/appcompat/view/menu/BaseMenuPresenter.java
+- androidx/appcompat/view/menu/MenuPresenter.java
+- androidx/appcompat/widget/AbsActionBarView.java
+- androidx/appcompat/widget/ScrollingTabContainerView.java
+
+/*
+ * Copyright (C) 2011 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: bd681efb8799978450f2abfdb13bf66aa8e2050c974625bf6ab8e184d4500b65
+Members:
+- androidx/appcompat/view/menu/CascadingMenuPopup.java
+- androidx/appcompat/view/menu/MenuAdapter.java
+- androidx/appcompat/view/menu/MenuHelper.java
+- androidx/appcompat/view/menu/MenuPopup.java
+- androidx/appcompat/widget/AlertDialogLayout.java
+- androidx/appcompat/widget/DropDownListView.java
+- androidx/appcompat/widget/ForwardingListener.java
+
+/*
+ * Copyright (C) 2016 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: df2436a6f58c1a53985d26b2293d48e74ab788ca813cc8b2adb76e8f85a96677
+Members:
+- androidx/appcompat/view/menu/ListMenuItemView.java
+- androidx/appcompat/view/menu/MenuItemImpl.java
+- androidx/appcompat/view/menu/MenuView.java
+- androidx/appcompat/view/menu/SubMenuBuilder.java
+
+/*
+ * Copyright (C) 2006 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 0a482956cdefef7b857c207289fcf91b92f4c4003e79fdd0d6e5021d6ec60305
+Members:
+- androidx/appcompat/widget/AppCompatHintHelper.java
+- androidx/appcompat/widget/WithHint.java
+
+/*
+ * Copyright 2017 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 768f8c7388691bf175d55d8107d3bb9cd7c64ac1f74411309d0b138fa9895cb0
+Members:
+- androidx/appcompat/widget/AppCompatTextClassifierHelper.java
+- androidx/appcompat/widget/AppCompatToggleButton.java
+
+/*
+ * Copyright 2018 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 75dbadc0b3159a276c67a0bf4f5e7fb11b02fec4223eae12aa3a64e195a4fca6
+Members:
+- androidx/appcompat/widget/AppCompatTextViewAutoSizeHelper.java
+- androidx/appcompat/widget/TooltipCompat.java
+- androidx/appcompat/widget/TooltipCompatHandler.java
+- androidx/appcompat/widget/TooltipPopup.java
+
+/*
+ * Copyright (C) 2017 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: fb79fe20425ea16f8e38ec9537ed90ac86e904fac0883f31cc5d22850b1e8280
+Members:
+- androidx/appcompat/widget/DialogTitle.java
+
+/*
+ * Copyright (C) 2015 Google Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+

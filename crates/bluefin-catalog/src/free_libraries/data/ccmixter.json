@@ -1,0 +1,80 @@
+[
+  {
+    "upload_id": 71497,
+    "upload_name": "Connections",
+    "user_name": "gabriel_shelligton",
+    "user_real_name": "Gabriel Shellington",
+    "file_page_url": "https://ccmixter.org/files/gabriel_shelligton/71497",
+    "license_url": "http://creativecommons.org/licenses/by/3.0/",
+    "upload_description_plain": "Kara Square inspired me so much in some of my tracks so that's why I sometimes put her vocals :D\r\n\r\n(I meant to post this..)\r\n\r\nAlso, I liked Brad Sucks's promo so I put it.\r\n\r\nInstruments Used: Organ, Drums and Synth\r\n\r\nMelody and Loop by me",
+    "files": [
+      {
+        "file_upload": 71497,
+        "file_format_info": {
+          "media-type": "audio",
+          "format-name": "audio-mp3-mp3",
+          "default-ext": "mp3",
+          "mime_type": "audio/mpeg",
+          "sr": "44k",
+          "ch": "stereo",
+          "ps": "3:38",
+          "br": "VBR"
+        },
+        "file_is_remote": 0,
+        "download_url": "https://ccmixter.org/content/gabriel_shelligton/gabriel_shelligton_-_Connections_1.mp3"
+      }
+    ]
+  },
+  {
+    "upload_id": 71387,
+    "upload_name": "Greedy",
+    "user_name": "Radioontheshelf",
+    "user_real_name": "Radioontheshelf",
+    "file_page_url": "https://ccmixter.org/files/Radioontheshelf/71387",
+    "license_url": "http://creativecommons.org/licenses/by/2.5/",
+    "upload_description_plain": "Twenty years ago a young girl uploaded her second accapella to the CCMixter site.  Two years later an Englishman abroad took the vocal and produced a jaunty little number under the username of Radiotimes.  Now that same Englishman with a new user name has taken the vocal and given it a more serious feeling and made it his own again.\r\n\r\nMany thanks to Snowflake for 20 years of wonderful music.",
+    "files": [
+      {
+        "file_upload": 71387,
+        "file_format_info": {
+          "media-type": "audio",
+          "format-name": "audio-mp3-mp3",
+          "default-ext": "mp3",
+          "mime_type": "audio/mpeg",
+          "sr": "44k",
+          "ch": "stereo",
+          "ps": "4:31",
+          "br": "CBR"
+        },
+        "file_is_remote": 0,
+        "download_url": "https://ccmixter.org/content/Radioontheshelf/Radioontheshelf_-_Greedy.mp3"
+      }
+    ]
+  },
+  {
+    "upload_id": 71247,
+    "upload_name": "I Just Wanna",
+    "user_name": "mykleanthony",
+    "user_real_name": "mykleanthony",
+    "file_page_url": "https://ccmixter.org/files/mykleanthony/71247",
+    "license_url": "http://creativecommons.org/licenses/by/3.0/",
+    "upload_description_plain": "Really cool to work with So Sha's Vocal. I heard this track and the keyboard line jumped out at me. Lovely voice.\r\n\r\nMykleanthony ;)~",
+    "files": [
+      {
+        "file_upload": 71247,
+        "file_format_info": {
+          "media-type": "audio",
+          "format-name": "audio-mp3-mp3",
+          "default-ext": "mp3",
+          "mime_type": "audio/mpeg",
+          "sr": "44k",
+          "ch": "stereo",
+          "ps": "4:14",
+          "br": "CBR"
+        },
+        "file_is_remote": 0,
+        "download_url": "https://ccmixter.org/content/mykleanthony/mykleanthony_-_I_Just_Wanna.mp3"
+      }
+    ]
+  }
+]

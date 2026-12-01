@@ -1,0 +1,84 @@
+Original source legal comments for androidx.credentials:credentials-play-services-auth:1.6.0
+Source archive: https://dl.google.com/dl/android/maven2/androidx/credentials/credentials-play-services-auth/1.6.0/credentials-play-services-auth-1.6.0-sources.jar
+Source archive SHA-256: 60c627544c45f5031a58a4654d70de57db02763b28508415897d3dcafa9107d7
+
+The headings and member lists below are generated. Each comment block is retained verbatim. This archive-wide attribution does not assert that every source file is linked.
+
+Comment SHA-256: 098ca21a7be9224c03b2c4966bbec5c1b3c7511f391545373c2b450fae6541e4
+Members:
+- androidx/credentials/playservices/CredentialProviderMetadataHolder.kt
+- androidx/credentials/playservices/CredentialProviderPlayServicesImpl.kt
+
+/*
+ * Copyright 2022 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: 85d89e90bd56722f8d3a5386d12bacfc7eb6c0bb83e87d1f8e29d7f0ea871bf5
+Members:
+- androidx/credentials/playservices/controllers/CredentialProviderBaseController.kt
+- androidx/credentials/playservices/controllers/CredentialProviderController.kt
+- androidx/credentials/playservices/controllers/blockstore/createrestorecredential/CredentialProviderCreateRestoreCredentialController.kt
+- androidx/credentials/playservices/controllers/blockstore/getrestorecredential/CredentialProviderGetRestoreCredentialController.kt
+- androidx/credentials/playservices/controllers/identityauth/HiddenActivity.kt
+- androidx/credentials/playservices/controllers/identityauth/beginsignin/BeginSignInControllerUtility.kt
+- androidx/credentials/playservices/controllers/identityauth/beginsignin/CredentialProviderBeginSignInController.kt
+- androidx/credentials/playservices/controllers/identityauth/createpassword/CredentialProviderCreatePasswordController.kt
+- androidx/credentials/playservices/controllers/identityauth/createpublickeycredential/CredentialProviderCreatePublicKeyCredentialController.kt
+- androidx/credentials/playservices/controllers/identityauth/createpublickeycredential/PublicKeyCredentialControllerUtility.kt
+- androidx/credentials/playservices/controllers/identityauth/getsigninintent/CredentialProviderGetSignInIntentController.kt
+- androidx/credentials/playservices/controllers/identitycredentials/IdentityCredentialApiHiddenActivity.kt
+- androidx/credentials/playservices/controllers/identitycredentials/createpublickeycredential/CreatePublicKeyCredentialController.kt
+- androidx/credentials/playservices/controllers/identitycredentials/getdigitalcredential/CredentialProviderGetDigitalCredentialController.kt
+
+/*
+ * Copyright 2024 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+Comment SHA-256: f5021ffa3612486880f2e3307e1560862dd6e6dd8b2cb7bd9d0df85e8f6c6961
+Members:
+- androidx/credentials/playservices/controllers/ResponseUtils.kt
+- androidx/credentials/playservices/controllers/identitycredentials/createdigitalcredential/CreateDigitalCredentialController.kt
+- androidx/credentials/playservices/controllers/identitycredentials/createpasswordcredential/CreatePasswordCredentialController.kt
+- androidx/credentials/playservices/controllers/identitycredentials/getcredential/GetCredentialController.kt
+- androidx/credentials/playservices/controllers/identitycredentials/signalcredentialstate/SignalCredentialStateController.kt
+
+/*
+ * Copyright 2025 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+

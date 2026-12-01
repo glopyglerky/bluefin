@@ -2,6 +2,15 @@
 
 Bluefin is this repository's Rust media-server fork of [Ferrofin](https://github.com/mangoleaf/ferrofin). It implements the Jellyfin HTTP API and retains the existing server, database adoption, media processing, and plugin implementation. Development and issues for Bluefin belong in [this repository](https://github.com/glopyglerky/bluefin).
 
+The native Apple client lives in [apps/bluefin-apple](apps/bluefin-apple).
+It is in development. No App Store or TestFlight release has been submitted.
+
+Bluefin's source and releases contain generic code and original demo samples,
+not an operator's media, accounts or private deployment configuration. The arr
+stack stays in separate projects; Bluefin can integrate with user-configured
+external services through supported APIs. See the
+[public-source and integration boundaries](docs/bluefin/public-release.md).
+
 The project identity is Bluefin. The executable is still `ferrofin-server`, the crates are still `ferrofin-*`, and configuration uses `FERROFIN_*`. These names are compatibility contracts for current consumers. See the [design and divergence record](docs/DIVERGENCE.md) before changing them.
 
 ## Current state

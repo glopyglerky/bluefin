@@ -1,0 +1,149 @@
+{
+  "purpose": "Primary provider shapes reduced to factual fields consumed by the normalizer. No network tests and no playback or redistribution-license claim. Full response custody is retained privately.",
+  "fixtures": [
+    {
+      "file": "sports-index.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "sports.json",
+      "upstreamSha256": "8f1e7ef3960f9d034ce8f43060ccbc938c219a7958b4618ceeb70194c2b558d8",
+      "fixtureSha256": "c8f71324a02f70e4513d228e79bc6e7bbd99bf415e2b3894e4be6c57fd988e4e",
+      "bytes": 1430,
+      "reduction": "Unmodified provider directory JSON data, compact serialization"
+    },
+    {
+      "file": "soccer-directory.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "soccer-leagues-expanded.json",
+      "upstreamSha256": "aefa0025abd098304f99f544d10708926e9f1ebcbeb07e33d7576af8475d1ff6",
+      "fixtureSha256": "2134c37b97ed27bbd0ef28455ec81633ae4bd5271242c6a75829ebfebb1899d9",
+      "bytes": 2027,
+      "reduction": "Unmodified provider directory JSON data, compact serialization"
+    },
+    {
+      "file": "laliga-metadata.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "soccer-esp.1-metadata.json",
+      "upstreamSha256": "e7e3163990c72f81a637c4f266bb7dccd09db6002a74479fcbb1a76a50486903",
+      "fixtureSha256": "a85cd4536b79740654afaa8daa7088e0310f57176d4bfbc58535e470cdf59227",
+      "bytes": 341,
+      "reduction": "metadata"
+    },
+    {
+      "file": "college-football.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "football-college-football-scoreboard.json",
+      "upstreamSha256": "647e6bf465672ad77642c9d74d360ea57da39b61ae9744c944e892e14b0e6f09",
+      "fixtureSha256": "682adedfe506f04d781ee5cc0019e93b2aa62c1fb136d48a3128b73661bd67b5",
+      "bytes": 8053,
+      "reduction": "two"
+    },
+    {
+      "file": "womens-basketball.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "basketball-womens-college-basketball-scoreboard.json",
+      "upstreamSha256": "6b2834ba3f0b1a61c65ba6e7a6439ac1e0dcf4a1cef4a6452a9197499587d5bc",
+      "fixtureSha256": "129abaf7c91e275913075899ed4cffdc04b33969e97f7bcaf3faae9d60090699",
+      "bytes": 11806,
+      "reduction": "two"
+    },
+    {
+      "file": "rugby.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "rugby-2009-scoreboard.json",
+      "upstreamSha256": "048cb9de62239c77e358a27c0bc0ab4ea0ba598e5f746b70f69271a9dd293ea3",
+      "fixtureSha256": "c6e8efc20b536bd173771cd6e01a2ab156df9bac1947b3798fd4367f140eeafa",
+      "bytes": 2581,
+      "reduction": "two"
+    },
+    {
+      "file": "afl.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "australian-football-afl-scoreboard.json",
+      "upstreamSha256": "ea86d1871fe8a76162887e17ae0f2f03ad8731c86167b74deee1629964c427f1",
+      "fixtureSha256": "d70e9ff327aba031811a3f73e722412c71c65122e4005a7e2798c7335af2389b",
+      "bytes": 4221,
+      "reduction": "two"
+    },
+    {
+      "file": "tennis.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "tennis-atp-20261115.json",
+      "upstreamSha256": "f4211b6009837c804413cf615a4d1c90c17b31ac9db4b5bde681260e18b3846b",
+      "fixtureSha256": "6bd03112bb35957601644532ea63e1438d3ccde155a8fc3ad5336e5cb0e53bd8",
+      "bytes": 44420,
+      "reduction": "Exact factual identity, score and roster structure retained. Event and all grouped contest statuses retained from the same verified snapshot."
+    },
+    {
+      "file": "golf.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "golf-pga-20261122.json",
+      "upstreamSha256": "b8f5538f4c7dbd9e6dfa44ce1d2485c99634bf1aaea0a14f843ecfb8df80cc52",
+      "fixtureSha256": "99b069671f84dcbc1993badcc4ffe2512f114e0b79a03ba5f42f9006b0af5824",
+      "bytes": 398555,
+      "reduction": "all"
+    },
+    {
+      "file": "racing.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "racing-f1-scoreboard.json",
+      "upstreamSha256": "505a4d04683fb1d4811b0de2cd77dbe873c848b67272fc14029f2b7a83345e8e",
+      "fixtureSha256": "20960f8863db6ae4463bc2e45f52f4e8a5b738cfdc1e0eed4e604e072bf0ac66",
+      "bytes": 20664,
+      "reduction": "all"
+    },
+    {
+      "file": "mma.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "mma-ufc-scoreboard.json",
+      "upstreamSha256": "7defc454c3067b021dbe539daf079f11272b8ece0167b1cc551c952f173a4aed",
+      "fixtureSha256": "4ff59db208061d16a6548d99854c5850164aadd2dae42fe2605c974a1d7fae26",
+      "bytes": 9376,
+      "reduction": "all"
+    },
+    {
+      "file": "unsupported-volleyball.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "volleyball-womens-college-volleyball-scoreboard.json",
+      "upstreamSha256": "2bfe5ef54c491fe24fcda3fc9c6057a8069bf517e2dccdaab8aa3e9686852dc9",
+      "fixtureSha256": "31e64974199cc878d02943bbcb86bc76909d44d706749c4aa7850d745850e689",
+      "bytes": 195,
+      "reduction": "all"
+    },
+    {
+      "file": "empty-mma.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "mma-ufc-20261122.json",
+      "upstreamSha256": "d9c3d1bfccb1abbb9ac18a4b0145e530e0a72373f1b0ca30559de85367ea1987",
+      "fixtureSha256": "9f6b81a84547c05ea271c4e81ef6fd151d396a4d7201db897564f778a982c0a1",
+      "bytes": 152,
+      "reduction": "all"
+    },
+    {
+      "file": "college-football-summary.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "college-football-summary.json",
+      "upstreamSha256": "82538c7f5f5450b02318bc9700110433ee005c7dbd9bd29e0e8eda796d3ca94f",
+      "fixtureSha256": "54027000cab788c1d454e845cc295e7b4a35243175dc60fd2d94ccaa4066c35a",
+      "bytes": 79369,
+      "reduction": "Exact factual identity/stat/score/position structure retained. Articles, news, video and unrelated fields removed. Play text replaced with explicitly synthetic Fixture play <provider ID> labels. Header league identity and competition status are retained from the same verified snapshot."
+    },
+    {
+      "file": "laliga-summary.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "laliga-summary.json",
+      "upstreamSha256": "a925e827554782ff34421672d9570863c5d2caed5d217aebfbbdaf576f2520c7",
+      "fixtureSha256": "b6846346161a0d0ba175a1ae4ed604d4e7872eb0189f7e81fff8cf528d18dca2",
+      "bytes": 11163,
+      "reduction": "Exact factual identity/stat/score/position structure retained. Articles, news, video and unrelated fields removed. Play text replaced with explicitly synthetic Fixture play <provider ID> labels. Header league identity and competition status are retained from the same verified snapshot."
+    },
+    {
+      "file": "womens-basketball-summary.json",
+      "observedAt": "2026-11-29",
+      "upstreamSnapshot": "womens-basketball-summary.json",
+      "upstreamSha256": "e9df51187c1b6c89518cb530237a6ee217097cdbc2eb1c2868bcffca97470d57",
+      "fixtureSha256": "a3eb44ac04806bd4c856c0c66367ed7804e00e5ed23d32390ca5b9a58bce0117",
+      "bytes": 117080,
+      "reduction": "Exact factual identity/stat/score/position structure retained. Articles, news, video and unrelated fields removed. Play text replaced with explicitly synthetic Fixture play <provider ID> labels. Header league identity and competition status are retained from the same verified snapshot."
+    }
+  ]
+}
