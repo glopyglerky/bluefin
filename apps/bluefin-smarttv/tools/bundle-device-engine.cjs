@@ -110,7 +110,13 @@ async function bundle(bindings,vegaDependencies,work,out){
   cacheStores:[],fileMapCacheDirectory:path.join(work,'.metro-cache'),
   resolver:{sourceExts:['js'],assetExts:[],platforms:['web'],useWatchman:false,
    nodeModulesPaths:[path.join(vegaDependencies,'node_modules')]},
-  transformer:{babelTransformerPath:runtime.resolve('metro-babel-transformer'),enableBabelRCLookup:false},
+  transformer:{
+   babelTransformerPath:runtime.resolve('metro-babel-transformer'),enableBabelRCLookup:false,
+   getTransformOptions:async (...args)=>{
+    const options=await defaults.transformer.getTransformOptions(...args);
+    return {...options,transform:{...options.transform,experimentalImportSupport:true}};
+   },
+  },
   serializer:{getModulesRunBeforeMainModule:()=>[]},
  });
  const output=path.join(out,'bluefin-device-engine.js');
