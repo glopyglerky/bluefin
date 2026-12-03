@@ -4,7 +4,7 @@ use super::*;
 use bluefin_contract::youtube::{
     parse_destination, parse_public_selection, parse_public_source, public_prepare,
     public_source_prepare, valid_public_source_cursor, Availability, Preparation,
-    PublicAvailability, PublicEligibility, PublicSourcePage,
+    PublicAvailability, PublicEligibility, PublicSelection, PublicSource, PublicSourcePage,
 };
 
 pub(super) fn public_call(v: &Value, operation: &str) -> Result<Value> {
@@ -41,21 +41,7 @@ pub(super) fn public_call(v: &Value, operation: &str) -> Result<Value> {
         ))
         .map_err(|_| err("Invalid public YouTube eligibility URL"))?;
     let response = super::public_catalog::read_catalog_response(url.as_str(), &[], 16 * 1024, 20)?;
-    let eligibility: PublicEligibility = serde_json::from_value(response)
-        .map_err(|_| err("Invalid public YouTube eligibility response"))?;
-    let now = unix_now()?;
-    if eligibility.schema_version != 1
-        || eligibility.kind != selection.kind
-        || eligibility.id != selection.id
-        || (eligibility.availability == PublicAvailability::Ready
-            && !eligibility.allows_player(&selection, now))
-    {
-        return Err(err(
-            "Public YouTube eligibility returned a different, incomplete or expired selection",
-        ));
-    }
-    serde_json::to_value(eligibility)
-        .map_err(|_| err("Invalid public YouTube eligibility response"))
+    validate_eligibility(&selection, response)
 }
 
 fn unix_now() -> Result<u64> {
@@ -81,15 +67,7 @@ fn public_browse(v: &Value) -> Result<Value> {
     }
     let source = parse_public_source(text(v, "input")?)
         .ok_or_else(|| err("Enter a public YouTube channel or playlist link or ID"))?;
-    let cursor = match fields.get("cursor") {
-        None | Some(Value::Null) => None,
-        Some(value) => Some(
-            value
-                .as_str()
-                .filter(|cursor| valid_public_source_cursor(cursor))
-                .ok_or_else(|| err("Invalid public YouTube page cursor"))?,
-        ),
-    };
+    let cursor = source_cursor(v)?;
     let mut url = super::server(&json!({"server":text(v,"publicOrigin")?}))?;
     url.path_segments_mut()
         .map_err(|_| err("Invalid public YouTube catalog URL"))?
@@ -112,14 +90,99 @@ fn public_browse(v: &Value) -> Result<Value> {
         64 * 1024,
         30,
     )?;
+    validate_page(&source, response)
+}
+
+fn validate_eligibility(selection: &PublicSelection, response: Value) -> Result<Value> {
+    let eligibility: PublicEligibility = serde_json::from_value(response)
+        .map_err(|_| err("Invalid public YouTube eligibility response"))?;
+    let now = unix_now()?;
+    if eligibility.schema_version != 1
+        || eligibility.kind != selection.kind
+        || eligibility.id != selection.id
+        || (eligibility.availability == PublicAvailability::Ready
+            && !eligibility.allows_player(selection, now))
+    {
+        return Err(err(
+            "Public YouTube eligibility returned a different, incomplete or expired selection",
+        ));
+    }
+    serde_json::to_value(eligibility)
+        .map_err(|_| err("Invalid public YouTube eligibility response"))
+}
+
+fn source_cursor(v: &Value) -> Result<Option<&str>> {
+    match v.get("cursor") {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_str()
+            .filter(|cursor| valid_public_source_cursor(cursor))
+            .map(Some)
+            .ok_or_else(|| err("Invalid public YouTube page cursor")),
+    }
+}
+
+fn validate_page(source: &PublicSource, response: Value) -> Result<Value> {
     let page: PublicSourcePage = serde_json::from_value(response)
         .map_err(|_| err("Invalid public YouTube catalog response"))?;
-    if !page.matches(&source, unix_now()?) {
+    if !page.matches(source, unix_now()?) {
         return Err(err(
             "The YouTube catalog returned a different, incomplete or expired page",
         ));
     }
     serde_json::to_value(page).map_err(|_| err("Invalid public YouTube catalog response"))
+}
+
+/// Paired catalog requests keep the selected account's authenticated transport.
+/// A failed or retired mesh session never selects an anonymous public origin.
+pub(super) fn hosted_call(api: &Api<'_>, operation: &str) -> Result<Value> {
+    if api.v.get("publicOrigin").is_some()
+        || api
+            .v
+            .get("mesh")
+            .is_some_and(|mesh| !mesh.is_null() && !mesh.is_object())
+    {
+        return Err(err(
+            "Paired YouTube requires its selected account transport",
+        ));
+    }
+    match operation {
+        "youtubeHostedEligibility" => {
+            let selection = parse_public_selection(text(api.v, "input")?)
+                .ok_or_else(|| err("Enter a public YouTube video or playlist link or ID"))?;
+            let response = api.get(
+                &[
+                    "Bluefin",
+                    "Public",
+                    "YouTube",
+                    selection.kind.as_str(),
+                    &selection.id,
+                ],
+                vec![],
+            )?;
+            validate_eligibility(&selection, response)
+        }
+        "youtubeHostedBrowse" => {
+            let source = parse_public_source(text(api.v, "input")?)
+                .ok_or_else(|| err("Enter a public YouTube channel or playlist link or ID"))?;
+            let query = source_cursor(api.v)?
+                .map(|cursor| vec![("cursor", cursor.to_owned())])
+                .unwrap_or_default();
+            let response = api.get(
+                &[
+                    "Bluefin",
+                    "Public",
+                    "YouTube",
+                    "Catalog",
+                    source.kind.as_str(),
+                    &source.id,
+                ],
+                query,
+            )?;
+            validate_page(&source, response)
+        }
+        _ => Err(err("Invalid paired YouTube operation")),
+    }
 }
 
 pub(super) fn prepare(api: &Api<'_>) -> Result<Value> {
@@ -231,7 +294,7 @@ mod tests {
                         .strip_prefix("content-length:")
                         .map(|value| value.trim().parse().unwrap())
                 })
-                .unwrap();
+                .unwrap_or(0);
             let mut payload = vec![0; size];
             stream.read_exact(&mut payload).unwrap();
             let request = header + &String::from_utf8(payload).unwrap();
@@ -283,6 +346,142 @@ mod tests {
                 json!({"schemaVersion":1,"videoId":id,"availability":"ready",
                 "embeddable":true,"madeForKids":kids,"checkedAt":now,"expiresAt":expires}),
             );
+            assert!(super::super::call(&value).is_err());
+            task.join().unwrap();
+        }
+    }
+    #[test]
+    fn hosted_eligibility_uses_the_selected_authenticated_route() {
+        let now = unix_now().unwrap();
+        let (mut value, task) = fixture(json!({
+            "schemaVersion":1, "kind":"video", "id":"dQw4w9WgXcQ",
+            "availability":"ready", "videos":[{"videoId":"dQw4w9WgXcQ","madeForKids":false}],
+            "checkedAt":now, "expiresAt":now+300
+        }));
+        value["operation"] = json!("youtubeHostedEligibility");
+        value["input"] = json!("dQw4w9WgXcQ");
+        let result = super::super::call(&value).unwrap();
+        assert_eq!(result["availability"], "ready");
+        let request = task.join().unwrap();
+        assert!(
+            request.starts_with("GET /media/Bluefin/Public/YouTube/video/dQw4w9WgXcQ HTTP/1.1\r\n")
+        );
+        assert!(request.contains("Token=\"synthetic-token\""));
+        assert!(!request.contains("youtube.com") && !request.contains("publicOrigin"));
+        assert!(!result.to_string().contains("synthetic-token"));
+    }
+
+    #[test]
+    fn hosted_browse_keeps_source_identity_on_the_authenticated_route() {
+        let source = parse_public_source("@example").unwrap();
+        let (mut value, task) = fixture(json!({
+            "schemaVersion":1, "source":source, "availability":"ready",
+            "items":[], "nextCursor":null
+        }));
+        value["operation"] = json!("youtubeHostedBrowse");
+        value["input"] = json!("@example");
+        value["cursor"] = json!("0123456789abcdef0123456789abcdef");
+        let result = super::super::call(&value).unwrap();
+        assert_eq!(result["source"]["id"], "example");
+        let request = task.join().unwrap();
+        assert!(request.starts_with("GET /media/Bluefin/Public/YouTube/Catalog/handle/example?cursor=0123456789abcdef0123456789abcdef HTTP/1.1\r\n"));
+        assert!(request.contains("Token=\"synthetic-token\""));
+        assert!(!request.contains("publicOrigin"));
+    }
+
+    #[test]
+    fn hosted_catalog_rejects_anonymous_fallback_and_invalid_page_before_io() {
+        for (operation, input, extra) in [
+            (
+                "youtubeHostedEligibility",
+                "dQw4w9WgXcQ",
+                json!({"publicOrigin":"https://example.invalid"}),
+            ),
+            (
+                "youtubeHostedBrowse",
+                "@example",
+                json!({"publicOrigin":"https://example.invalid"}),
+            ),
+            (
+                "youtubeHostedBrowse",
+                "@example",
+                json!({"cursor":"private-provider-page"}),
+            ),
+            (
+                "youtubeHostedEligibility",
+                "dQw4w9WgXcQ",
+                json!({"mesh":"invalid"}),
+            ),
+            (
+                "youtubeHostedEligibility",
+                "dQw4w9WgXcQ",
+                json!({"mesh":{}}),
+            ),
+            (
+                "youtubeHostedEligibility",
+                "dQw4w9WgXcQ",
+                json!({"token":null}),
+            ),
+            ("youtubeHostedBrowse", "@example", json!({"token":null})),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let address = listener.local_addr().unwrap();
+            let mut value = json!({
+                "operation":operation, "input":input, "server":format!("http://{address}/"),
+                "allowLocalHttp":true, "token":"synthetic-token", "userId":"viewer"
+            });
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            assert!(super::super::call(&value).is_err());
+            assert!(
+                matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+                "Rejected hosted request unexpectedly connected to the fallback listener"
+            );
+        }
+    }
+
+    #[test]
+    fn hosted_eligibility_rejects_a_different_or_expired_selection() {
+        let now = unix_now().unwrap();
+        for (id, expires) in [("aaaaaaaaaaa", now + 60), ("dQw4w9WgXcQ", now - 1)] {
+            let (mut value, task) = fixture(json!({
+                "schemaVersion":1, "kind":"video", "id":id,
+                "availability":"ready", "videos":[{"videoId":id,"madeForKids":false}],
+                "checkedAt":now-2, "expiresAt":expires
+            }));
+            value["operation"] = json!("youtubeHostedEligibility");
+            value["input"] = json!("dQw4w9WgXcQ");
+            assert!(super::super::call(&value).is_err());
+            task.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn hosted_browse_rejects_a_different_source_or_expired_item() {
+        let now = unix_now().unwrap();
+        let selected = parse_public_source("@example").unwrap();
+        let video = parse_public_selection("dQw4w9WgXcQ").unwrap();
+        for (source, expires) in [
+            (parse_public_source("@another").unwrap(), now + 60),
+            (selected, now - 1),
+        ] {
+            let (mut value, task) = fixture(json!({
+                "schemaVersion":1, "source":source, "availability":"ready",
+                "items":[{
+                    "title":"A public video", "selection":video,
+                    "eligibility":{
+                        "schemaVersion":1, "kind":"video", "id":"dQw4w9WgXcQ",
+                        "availability":"ready", "videos":[{"videoId":"dQw4w9WgXcQ","madeForKids":false}],
+                        "checkedAt":now-2, "expiresAt":expires
+                    }
+                }],
+                "nextCursor":null
+            }));
+            value["operation"] = json!("youtubeHostedBrowse");
+            value["input"] = json!("@example");
             assert!(super::super::call(&value).is_err());
             task.join().unwrap();
         }

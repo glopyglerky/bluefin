@@ -272,6 +272,12 @@ final class BluefinTests: XCTestCase {
             service: "bluefin/connect/1")
     }
 
+    private var deviceConnectPreview: MeshInvitePreview {
+        MeshInvitePreview(code: "synthetic-device-connect", link: "bluefin://synthetic",
+            expiresAtUnixMs: UInt64(Date().addingTimeInterval(240).timeIntervalSince1970 * 1_000),
+            intent: "device_connect", accountLinked: true, singleUse: true, service: "bluefin/connect/1")
+    }
+
     private var deviceApprovalPreview: MeshInvitePreview {
         MeshInvitePreview(code: "synthetic-device-approval", link: "bluefin://synthetic",
             expiresAtUnixMs: UInt64(Date().addingTimeInterval(240).timeIntervalSince1970 * 1_000),
@@ -282,8 +288,52 @@ final class BluefinTests: XCTestCase {
         MeshInvitePreview(code: "synthetic-public-device-request", link: "bluefin://synthetic",
             expiresAtUnixMs: UInt64(Date().addingTimeInterval(290).timeIntervalSince1970 * 1_000),
             intent: "device_request", accountLinked: false, singleUse: false,
-            service: "bluefin/device-approval-request/1", recipientFingerprint: String(repeating: "a", count: 64),
-            deviceLabel: "Living room TV")
+            service: "bluefin/device-approval-request/2", recipientFingerprint: String(repeating: "a", count: 64),
+            deviceLabel: "Living room TV", automaticReturn: true, requestHash: String(repeating: "b", count: 64))
+    }
+
+    /// These injected stores isolate each orchestration fixture; production uses
+    /// the same separately protected receiver, sender and enrollment owners.
+    private func isolatedIO() -> MeshPairingIO {
+        var io = MeshPairingIO()
+        var receiver: MeshApprovalReturnJournal?
+        var sender: MeshApprovalDeliveryJournal?
+        let request = deviceRequestPreview
+        io.load = { nil }
+        io.loadReturn = { receiver }
+        io.saveReturn = { receiver = $0 }
+        io.clearReturn = { receiver = nil }
+        io.loadDelivery = { sender }
+        io.saveDelivery = { sender = $0 }
+        io.clearDelivery = { sender = nil }
+        io.installationIdentity = {
+            MeshIdentity(deviceSeed: "installation-key", deviceId: "installation-id",
+                beginRequestId: "unused", finishRequestId: "old")
+        }
+        io.newFinishRequestId = { String(repeating: "e", count: 64) }
+        io.prepareApprovalReturn = { _, _ in
+            MeshApprovalReturnPrepared(request: request, returnNonce: String(repeating: "f", count: 64),
+                status: MeshApprovalReturnStatus(state: "waiting", delivery: nil))
+        }
+        io.listenForApproval = { _, journal in
+            MeshApprovalReturnStatus(state: journal.delivery == nil ? "waiting" : "persisted", delivery: journal.delivery)
+        }
+        io.approvalReturnStatus = { _ in MeshApprovalReturnStatus(state: "waiting", delivery: nil) }
+        io.persistApprovalReturn = { _, delivery in MeshApprovalReturnStatus(state: "persisted", delivery: delivery) }
+        io.cancelApprovalReturn = { _ in MeshApprovalReturnStatus(state: "cancelled", delivery: receiver?.delivery) }
+        io.deliverApproval = { _, journal in
+            MeshApprovalDeliveryResult(requestHash: try XCTUnwrap(journal.request.requestHash),
+                deliveryId: journal.deliveryId, approvalHash: String(repeating: "d", count: 64), state: "pending")
+        }
+        io.waitForReturnUpdate = { _ in try await Task.sleep(nanoseconds: 60_000_000_000) }
+        return io
+    }
+
+    private func returnedApproval(requestHash: String? = nil) -> MeshApprovalReturnDelivery {
+        MeshApprovalReturnDelivery(requestHash: requestHash ?? String(repeating: "b", count: 64),
+            deliveryId: String(repeating: "c", count: 64), approvalHash: String(repeating: "d", count: 64),
+            code: deviceApprovalPreview.code, recipientFingerprint: String(repeating: "a", count: 64),
+            senderEndpointId: String(repeating: "1", count: 64), senderCertificateSha256: String(repeating: "2", count: 64))
     }
 
     private func issuerStore() throws -> LibraryStore {
@@ -307,14 +357,287 @@ final class BluefinTests: XCTestCase {
         return store
     }
 
+    func testIssuedInvitationAcceptsNativeOnlyAndLegacyWebLaunches() throws {
+        let code = "MC1-FIXTURE"
+        let native = "bluefin://connect/" + code
+        let web = "https://accounts.example/#bluefin-connect=" + code
+        var fields: [String: Any] = ["code": code, "link": native, "nativeLink": native,
+            "expiresAtUnixMs": 1, "intent": "device_connect", "singleUse": true,
+            "handle": String(repeating: "a", count: 64)]
+        func decode(_ value: [String: Any]) throws -> MeshIssuedInvite {
+            try JSONDecoder().decode(MeshIssuedInvite.self,
+                from: JSONSerialization.data(withJSONObject: value))
+        }
+        let nativeOnly = try decode(fields)
+        XCTAssertTrue(nativeOnly.hasValidLinks)
+        XCTAssertNil(nativeOnly.webLink)
+        XCTAssertTrue(try JSONDecoder().decode(MeshIssuedInvite.self,
+            from: JSONEncoder().encode(nativeOnly)).hasValidLinks)
+        fields["link"] = web; fields["webLink"] = web
+        XCTAssertTrue(try decode(fields).hasValidLinks)
+        fields.removeValue(forKey: "nativeLink"); fields.removeValue(forKey: "webLink")
+        XCTAssertTrue(try decode(fields).hasValidLinks, "A saved older HTTPS invitation remains readable")
+    }
+
+    func testIssuedInvitationRejectsMismatchedNativeAndOptionalWebLinks() throws {
+        let code = "MC1-FIXTURE"
+        let native = "bluefin://connect/" + code
+        let fields: [String: Any] = ["code": code, "link": native, "nativeLink": native,
+            "expiresAtUnixMs": 1, "intent": "device_connect", "singleUse": true,
+            "handle": String(repeating: "a", count: 64)]
+        let invalid: [(String, String)] = [
+            ("nativeLink", "bluefin://connect/another-code"),
+            ("nativeLink", "https://accounts.example/#bluefin-connect=" + code),
+            ("link", "bluefin://connect/" + code + "?replace=1"),
+            ("link", "https://accounts.example/#bluefin-connect=another-code"),
+            ("webLink", "http://accounts.example/#bluefin-connect=" + code),
+            ("webLink", "https://user@accounts.example/#bluefin-connect=" + code),
+            ("webLink", "https://accounts.example/?replace=1#bluefin-connect=" + code),
+            ("webLink", "https://accounts.example/#bluefin-connect=another-code"),
+            ("webLink", "bluefin://connect/" + code),
+            ("code", code + "#replacement")]
+        for (field, value) in invalid {
+            var changed = fields; changed[field] = value
+            let invitation = try JSONDecoder().decode(MeshIssuedInvite.self,
+                from: JSONSerialization.data(withJSONObject: changed))
+            XCTAssertFalse(invitation.hasValidLinks, "Invalid " + field + " was accepted")
+        }
+    }
+
+
+    func testFreshPrimaryScannerEnrollsLibraryCodesWithTheBuiltInKey() async throws {
+        for expected in [deviceConnectPreview, deviceApprovalPreview] {
+            for imageInput in [false, true] {
+                var saved: MeshPending?
+                var sent = 0
+                var io = isolatedIO()
+                io.load = { saved }
+                io.save = { saved = $0 }
+                io.decodeImage = { _ in expected }
+                io.preflight = { XCTFail("Scanning cannot open an OS credential ceremony") }
+                io.prepareApprovalReturn = { _, _ in
+                    XCTFail("Opening the scanner must not create an unsolicited approval listener")
+                    throw CancellationError()
+                }
+                io.newFinishRequestId = { "scanner-enrollment" }
+                io.deviceApproval = { fields in
+                    XCTAssertEqual(saved?.code, expected.code, "The exact request must be durable before sending")
+                    XCTAssertEqual(fields["deviceSeed"] as? String, "installation-key")
+                    XCTAssertEqual(saved?.identity.finishRequestId, "scanner-enrollment")
+                    sent += 1
+                    throw BluefinError.message("Reply lost")
+                }
+                let store = LibraryStore(loadSession: { nil })
+                let presentation = MeshPairingPresentation.scanner(in: store)
+                let model = MeshPairingModel(io: io) { _ in expected }
+                XCTAssertTrue(model.claimPresentation(presentation.id))
+                XCTAssertTrue(model.restore(owner: presentation.id, reconnectTarget: presentation.target,
+                    reconnectContext: presentation.context, peerOnly: presentation.peerOnly))
+                if !presentation.peerOnly {
+                    try await XCTUnwrap(model.resumeApprovalFlow(store: store, owner: presentation.id,
+                        prepareIfMissing: presentation.automaticallyRequestApproval)).value
+                }
+                XCTAssertNil(model.deviceRequest)
+                let work = imageInput ? model.decodeImage(Data([1]), owner: presentation.id, store: store) :
+                    model.decode(expected.code, owner: presentation.id, linkAutomatically: true, store: store)
+                try await XCTUnwrap(work).value
+                XCTAssertEqual(sent, 1, "A fresh primary scanner must route a validated library capability to enrollment")
+                XCTAssertEqual(saved?.code, expected.code)
+                XCTAssertEqual(saved?.identity.deviceSeed, "installation-key")
+                XCTAssertNil(store.session, "An interrupted reply cannot manufacture an account")
+                model.releasePresentation(presentation.id)
+            }
+        }
+    }
+
+    func testPrimaryScannerCannotReplaceNativeOrQuarantinedLegacyAccounts() async throws {
+        let legacy = AccountSession(server: "https://accounts.example", token: "legacy-fixture",
+            userId: "existing-user", username: "Existing account", deviceId: "existing-device", allowHttp: false)
+        for store in [try issuerStore(), LibraryStore(loadSession: { legacy })] {
+            let originalContext = store.accountContext
+            let originalSession = store.session
+            let requiredReconnect = store.requiresNativeReconnect
+            var io = isolatedIO()
+            io.installationIdentity = { XCTFail("An account switch cannot allocate device authority"); throw CancellationError() }
+            io.deviceApproval = { _ in XCTFail("A scanner cannot replace the existing account"); throw CancellationError() }
+            io.save = { _ in XCTFail("A rejected account switch cannot replace protected retry state") }
+            let invitation = deviceConnectPreview
+            let peer = MeshInvitePreview(code: "synthetic-peer", link: "bluefin://synthetic",
+                expiresAtUnixMs: invitation.expiresAtUnixMs, intent: "login",
+                accountLinked: false, singleUse: true, service: "bluefin/device-link/2")
+            let model = MeshPairingModel(io: io) { text in text == peer.code ? peer : invitation }
+            let presentation = MeshPairingPresentation.scanner(in: store)
+            XCTAssertTrue(model.claimPresentation(presentation.id))
+            XCTAssertTrue(model.restore(owner: presentation.id, reconnectTarget: presentation.target,
+                reconnectContext: presentation.context, peerOnly: presentation.peerOnly))
+            try await XCTUnwrap(model.decode(invitation.code, owner: presentation.id,
+                linkAutomatically: true, store: store)).value
+            XCTAssertNil(model.pending)
+            XCTAssertNil(model.preview)
+            XCTAssertNotNil(model.problem)
+            try await XCTUnwrap(model.decode(peer.code, owner: presentation.id, store: store)).value
+            XCTAssertEqual(model.preview?.service, "bluefin/device-link/2", "Peer links stay available without retiring an account")
+            XCTAssertNil(model.problem)
+            XCTAssertEqual(store.accountContext, originalContext)
+            XCTAssertEqual(store.session?.meshSessionId, originalSession?.meshSessionId)
+            XCTAssertEqual(store.requiresNativeReconnect, requiredReconnect)
+            model.releasePresentation(presentation.id)
+        }
+    }
+
+    func testFreshPrimaryScannerCannotApproveItsOwnImportedRequest() async throws {
+        let expected = deviceRequestPreview
+        var io = isolatedIO()
+        io.issueDeviceApproval = { _, _ in XCTFail("An unconnected scanner cannot issue library access"); throw CancellationError() }
+        io.deviceApproval = { _ in XCTFail("A public request is not an enrollment capability"); throw CancellationError() }
+        let store = LibraryStore(loadSession: { nil })
+        let presentation = MeshPairingPresentation.scanner(in: store)
+        let model = MeshPairingModel(io: io) { _ in expected }
+        XCTAssertTrue(model.claimPresentation(presentation.id))
+        XCTAssertTrue(model.restore(owner: presentation.id, reconnectTarget: presentation.target,
+            reconnectContext: presentation.context, peerOnly: presentation.peerOnly))
+        try await XCTUnwrap(model.decode(expected.code, owner: presentation.id,
+            linkAutomatically: true, store: store)).value
+        XCTAssertTrue(model.preview?.isDeviceRequest == true)
+        XCTAssertEqual(model.problem, "Open this request on a Bluefin app already connected to your library.")
+        XCTAssertNil(model.pending)
+        XCTAssertNil(model.approvalInvitation)
+        XCTAssertNil(store.session)
+        model.releasePresentation(presentation.id)
+    }
+
+    func testScannerResumesSavedApprovalWithoutCreatingAnotherRequest() async throws {
+        let expected = deviceRequestPreview
+        let journal = MeshApprovalReturnJournal(request: expected, returnNonce: String(repeating: "f", count: 64))
+        var io = isolatedIO()
+        io.loadReturn = { journal }
+        io.prepareApprovalReturn = { _, _ in XCTFail("A saved request must be resumed exactly"); throw CancellationError() }
+        let store = LibraryStore(loadSession: { nil })
+        let presentation = MeshPairingPresentation.scanner(in: store)
+        let model = MeshPairingModel(io: io) { _ in throw CancellationError() }
+        XCTAssertTrue(model.claimPresentation(presentation.id))
+        XCTAssertTrue(model.restore(owner: presentation.id, reconnectTarget: presentation.target,
+            reconnectContext: presentation.context, peerOnly: presentation.peerOnly))
+        try await XCTUnwrap(model.resumeApprovalFlow(store: store, owner: presentation.id,
+            prepareIfMissing: presentation.automaticallyRequestApproval)).value
+        XCTAssertEqual(model.deviceRequest?.code, expected.code)
+        XCTAssertEqual(model.approvalReturnState, "waiting")
+        XCTAssertNil(model.problem)
+        XCTAssertNil(model.pending)
+        model.releasePresentation(presentation.id)
+    }
+
+    func testFreshConnectCreatesItsRequestWithoutConsumingAnInvitation() async throws {
+        let expected = deviceRequestPreview
+        var requests = 0
+        var io = isolatedIO()
+        io.load = { nil }
+        io.preflight = { XCTFail("Showing a request does not start a passkey ceremony") }
+        io.installationIdentity = {
+            MeshIdentity(deviceSeed: "installation-key", deviceId: "installation-id",
+                beginRequestId: "unused-begin", finishRequestId: "unused-finish")
+        }
+        io.prepareApprovalReturn = { identity, label in
+            XCTAssertEqual(identity.deviceSeed, "installation-key")
+            XCTAssertFalse(label.isEmpty)
+            requests += 1
+            return MeshApprovalReturnPrepared(request: expected, returnNonce: String(repeating: "e", count: 64),
+                status: MeshApprovalReturnStatus(state: "waiting", delivery: nil))
+        }
+        io.begin = { _ in XCTFail("Opening Connect cannot spend an invitation"); throw CancellationError() }
+        io.save = { _ in XCTFail("A public device request does not replace protected retry state") }
+        io.issueDeviceApproval = { _, _ in XCTFail("A request cannot approve itself"); throw CancellationError() }
+        let model = MeshPairingModel(io: io) { _ in
+            XCTFail("Opening Connect does not require an imported code")
+            throw CancellationError()
+        }
+        let owner = UUID(), store = LibraryStore(loadSession: { nil })
+        XCTAssertTrue(model.claimPresentation(owner))
+        XCTAssertTrue(model.restore(owner: owner, reconnectTarget: nil, reconnectContext: nil))
+        try await XCTUnwrap(model.prepareDeviceRequest(store: store, owner: owner)).value
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(model.deviceRequest?.code, expected.code)
+        XCTAssertNil(model.pending)
+        XCTAssertNil(model.preview)
+        XCTAssertNil(model.problem)
+        XCTAssertNil(store.session)
+        model.releasePresentation(owner)
+        XCTAssertNil(model.deviceRequest)
+    }
+
+    func testFreshRequestPreservesSavedConnectionsAndSignedInAccounts() throws {
+        for state in ["pending", "signedIn", "peerOnly"] {
+            let saved = MeshPending(identity: MeshIdentity(deviceSeed: "saved-key", deviceId: "saved-device",
+                beginRequestId: "saved-begin", finishRequestId: "saved-finish"), code: "saved-invitation")
+            var io = isolatedIO()
+            io.load = { state == "pending" ? saved : nil }
+            io.installationIdentity = { XCTFail("Existing connection context cannot create a fresh request"); throw CancellationError() }
+            io.save = { _ in XCTFail("Opening Connect cannot overwrite saved work") }
+            let model = MeshPairingModel(io: io) { _ in throw CancellationError() }
+            let owner = UUID()
+            let store = state == "signedIn" ? try issuerStore() : LibraryStore(loadSession: { nil })
+            let context = store.accountContext
+            XCTAssertTrue(model.claimPresentation(owner))
+            XCTAssertTrue(model.restore(owner: owner, reconnectTarget: nil, reconnectContext: nil,
+                peerOnly: state == "peerOnly"))
+            XCTAssertNil(model.prepareDeviceRequest(store: store, owner: owner), state)
+            XCTAssertNil(model.deviceRequest)
+            XCTAssertEqual(model.pending?.code, state == "pending" ? saved.code : nil)
+            XCTAssertEqual(model.pending?.identity.deviceSeed, state == "pending" ? "saved-key" : nil)
+            XCTAssertEqual(store.accountContext, context)
+            if state == "signedIn" { XCTAssertNotNil(store.session) }
+            model.releasePresentation(owner)
+        }
+    }
+
+    func testRetiredFreshConnectCannotPublishALateDeviceRequest() async throws {
+        for change in ["dismiss", "account"] {
+            let expected = deviceRequestPreview
+            let entered = expectation(description: "Device request created for " + change)
+            var reply: CheckedContinuation<MeshApprovalReturnPrepared, Never>?
+            var io = isolatedIO()
+            io.load = { nil }
+            io.installationIdentity = {
+                MeshIdentity(deviceSeed: "installation-key", deviceId: "installation-id",
+                    beginRequestId: "unused-begin", finishRequestId: "unused-finish")
+            }
+            io.prepareApprovalReturn = { _, _ in
+                await withCheckedContinuation { reply = $0; entered.fulfill() }
+            }
+            let model = MeshPairingModel(io: io) { _ in throw CancellationError() }
+            let owner = UUID(), store = LibraryStore(loadSession: { nil })
+            XCTAssertTrue(model.claimPresentation(owner))
+            XCTAssertTrue(model.restore(owner: owner, reconnectTarget: nil, reconnectContext: nil))
+            let work = try XCTUnwrap(model.prepareDeviceRequest(store: store, owner: owner))
+            await fulfillment(of: [entered], timeout: 5)
+            if change == "dismiss" {
+                model.releasePresentation(owner)
+            } else {
+                let context = store.accountContext
+                await store.signOut()
+                XCTAssertNotEqual(store.accountContext, context)
+            }
+            reply?.resume(returning: MeshApprovalReturnPrepared(request: expected,
+                returnNonce: String(repeating: "e", count: 64),
+                status: MeshApprovalReturnStatus(state: "waiting", delivery: nil)))
+            reply = nil
+            await work.value
+            XCTAssertNil(model.deviceRequest, change)
+            XCTAssertNil(model.pending)
+            model.releasePresentation(owner)
+        }
+    }
+
     func testApprovedDeviceImportsAutomaticallyAndReplaysTheExactSavedRequest() async throws {
         for source in ["text", "camera", "image", "deepLink"] {
             let expected = deviceApprovalPreview
             var saved: MeshPending?, sent: [MeshJSON] = []
             var keys = 0
-            var io = MeshPairingIO()
+            var io = isolatedIO()
             io.preflight = { XCTFail("Device approval does not open an Apple passkey ceremony") }
-            io.createIdentity = { XCTFail("Approval must reuse the installation key"); throw CancellationError() }
+            io.begin = { _ in XCTFail("Device enrollment must not consume a legacy Begin"); throw CancellationError() }
+            io.passkeyOptions = { _ in XCTFail("Device enrollment must not request OS credentials"); throw CancellationError() }
+            io.authenticate = { _ in XCTFail("Device enrollment must not open OS authentication"); throw CancellationError() }
             io.installationIdentity = {
                 keys += 1
                 return MeshIdentity(deviceSeed: "installation-key", deviceId: "installation-id",
@@ -352,7 +675,7 @@ final class BluefinTests: XCTestCase {
 
     func testDeviceApprovalCannotSendBeforeItsProtectedJournalIsSaved() async throws {
         let expected = deviceApprovalPreview
-        var io = MeshPairingIO()
+        var io = isolatedIO()
         io.installationIdentity = { MeshIdentity(deviceSeed: "key", deviceId: "id", beginRequestId: "begin", finishRequestId: "old") }
         io.newFinishRequestId = { "new" }
         io.save = { _ in throw BluefinError.message("Protected storage unavailable") }
@@ -370,7 +693,7 @@ final class BluefinTests: XCTestCase {
         let expected = deviceApprovalPreview, entered = expectation(description: "Enrollment sent")
         var reply: CheckedContinuation<MeshDeviceApprovalResult, Never>?
         var saved: MeshPending?
-        var io = MeshPairingIO()
+        var io = isolatedIO()
         io.installationIdentity = { MeshIdentity(deviceSeed: "key", deviceId: "id", beginRequestId: "begin", finishRequestId: "old") }
         io.newFinishRequestId = { "same-request" }
         io.save = { saved = $0 }
@@ -397,7 +720,7 @@ final class BluefinTests: XCTestCase {
         let expected = deviceApprovalPreview, entered = expectation(description: "Installation key loading")
         var reply: CheckedContinuation<MeshIdentity, Never>?
         var saved: MeshPending?
-        var io = MeshPairingIO()
+        var io = isolatedIO()
         io.installationIdentity = { await withCheckedContinuation { reply = $0; entered.fulfill() } }
         io.newFinishRequestId = { "request" }
         io.save = { saved = $0 }
@@ -419,15 +742,16 @@ final class BluefinTests: XCTestCase {
     func testImportedDeviceRequestRequiresExplicitApprovalFromTheSignedInIssuer() async throws {
         let expected = deviceRequestPreview, store = try issuerStore()
         var approvals = 0
-        var io = MeshPairingIO()
+        var io = isolatedIO()
         io.load = { nil }
         io.issueDeviceApproval = { session, code in
             approvals += 1
             XCTAssertEqual(session.meshSessionId, store.session?.meshSessionId)
             XCTAssertEqual(code, expected.code)
-            return MeshIssuedInvite(code: "approved", link: "https://accounts.example/#bluefin-connect=approved",
+            return MeshIssuedInvite(code: "approved", link: "bluefin://connect/approved",
                 expiresAtUnixMs: UInt64(Date().addingTimeInterval(240).timeIntervalSince1970 * 1_000),
-                intent: "device_approval", singleUse: true, handle: String(repeating: "c", count: 64))
+                intent: "device_approval", singleUse: true, handle: String(repeating: "c", count: 64),
+                nativeLink: "bluefin://connect/approved")
         }
         io.acceptSession = { _, _, _, _, _ in XCTFail("Issuing approval cannot enroll the issuer") }
         let model = MeshPairingModel(io: io) { _ in expected }
@@ -451,15 +775,17 @@ final class BluefinTests: XCTestCase {
         let expected = deviceRequestPreview, store = try issuerStore()
         let entered = expectation(description: "Issuer approval sent")
         var reply: CheckedContinuation<MeshIssuedInvite, Never>?
-        var io = MeshPairingIO()
+        var io = isolatedIO()
         io.issueDeviceApproval = { _, _ in await withCheckedContinuation { reply = $0; entered.fulfill() } }
         let model = MeshPairingModel(io: io) { _ in expected }
         let owner = UUID()
         XCTAssertTrue(model.claimPresentation(owner))
         try await XCTUnwrap(model.decode("request", owner: owner, store: store)).value
+        let issuerContext = store.accountContext
         let work = try XCTUnwrap(model.approveDevice(store: store, owner: owner))
         await fulfillment(of: [entered], timeout: 5)
-        store.explore()
+        await store.signOut()
+        XCTAssertNotEqual(store.accountContext, issuerContext, "The issuer account lifetime must actually retire")
         reply?.resume(returning: MeshIssuedInvite(code: "late", link: "https://accounts.example/#bluefin-connect=late",
             expiresAtUnixMs: UInt64(Date().addingTimeInterval(240).timeIntervalSince1970 * 1_000),
             intent: "device_approval", singleUse: true, handle: String(repeating: "d", count: 64)))
@@ -474,38 +800,42 @@ final class BluefinTests: XCTestCase {
         let owner = UUID(), store = LibraryStore(loadSession: { nil })
         let handoff = MeshInputHandoff()
         let ticket = handoff.begin(presentation: owner, account: store.accountContext)
-        let expected = preview
-        var claims = 0, prompts = 0
-        var io = MeshPairingIO()
-        io.preflight = {}
-        io.validatePasskey = { _, _ in }
+        let expected = deviceConnectPreview
+        var enrollments = 0, keys = 0
+        var saved: MeshPending?
+        var io = isolatedIO()
+        io.preflight = { XCTFail("A built-in key does not preflight Apple credentials") }
+        io.passkeyOptions = { _ in XCTFail("No OS credential options are needed"); throw CancellationError() }
+        io.authenticate = { _ in XCTFail("No OS credential prompt is needed"); throw CancellationError() }
         io.decodeImage = { _ in expected }
-        io.createIdentity = { MeshIdentity(deviceSeed: "device", deviceId: "device",
-            beginRequestId: "begin", finishRequestId: "finish") }
-        io.save = { _ in }
-        io.begin = { _ in
-            claims += 1
-            return MeshBeginResponse(challengeId: "claim", expiresAtUnixMs: 1, passkey: .null,
-                deviceProofMessage: "proof", serverAddress: .null, apiOrigin: "https://accounts.example")
+        io.installationIdentity = {
+            keys += 1
+            return MeshIdentity(deviceSeed: "device", deviceId: "device",
+                beginRequestId: "unused", finishRequestId: "old")
         }
-        io.passkeyOptions = { _ in MeshPasskeyOptions(kind: "assertion", username: nil,
-            rpId: "accounts.example", origin: "https://accounts.example", publicKey: .null) }
-        io.authenticate = { _ in prompts += 1; throw CancellationError() }
+        io.newFinishRequestId = { "saved-enrollment" }
+        io.save = { saved = $0 }
+        io.deviceApproval = { fields in
+            enrollments += 1
+            XCTAssertEqual(saved?.identity.finishRequestId, "saved-enrollment")
+            XCTAssertEqual(fields["code"] as? String, expected.code)
+            throw BluefinError.message("Reply lost")
+        }
         let model = MeshPairingModel(io: io) { _ in expected }
         XCTAssertTrue(model.claimPresentation(owner))
         XCTAssertTrue(handoff.receive(.image(Data([1])), from: ticket))
         XCTAssertFalse(handoff.receive(.image(Data([2])), from: ticket))
-        XCTAssertEqual(claims, 0)
-        XCTAssertEqual(prompts, 0, "The picker still owns presentation")
+        XCTAssertEqual(enrollments, 0)
+        XCTAssertEqual(keys, 0, "The picker still owns presentation")
         let input = try XCTUnwrap(handoff.dismissed(ticket, presentation: owner, account: store.accountContext))
         guard case .image(let bytes) = input else { return XCTFail("The selected image changed") }
         try await XCTUnwrap(model.decodeImage(bytes, owner: owner, store: store)).value
-        XCTAssertEqual(claims, 1)
-        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(enrollments, 1)
+        XCTAssertEqual(keys, 1)
         XCTAssertNil(handoff.dismissed(ticket, presentation: owner, account: store.accountContext))
         try await XCTUnwrap(model.decodeImage(bytes, owner: owner, store: store)).value
-        XCTAssertEqual(claims, 1, "A pending claim cannot be replaced by another import")
-        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(enrollments, 1, "A pending enrollment cannot be replaced by another import")
+        XCTAssertEqual(keys, 1)
         model.releasePresentation(owner)
     }
 
@@ -527,9 +857,9 @@ final class BluefinTests: XCTestCase {
     }
 
     func testInvalidImageNeverClaimsOrPrompts() async throws {
-        var io = MeshPairingIO()
+        var io = isolatedIO()
         io.decodeImage = { _ in throw BluefinError.message("Invalid invitation image") }
-        io.createIdentity = { XCTFail("An invalid image cannot create authority"); throw CancellationError() }
+        io.installationIdentity = { XCTFail("An invalid image cannot create authority"); throw CancellationError() }
         io.begin = { _ in XCTFail("An invalid image cannot spend a code"); throw CancellationError() }
         io.authenticate = { _ in XCTFail("An invalid image cannot prompt"); throw CancellationError() }
         let model = MeshPairingModel(io: io) { _ in throw CancellationError() }
@@ -546,9 +876,9 @@ final class BluefinTests: XCTestCase {
     func testRetirementBetweenImageDecodeAndPresentationCannotClaimOrPrompt() async throws {
         let entered = expectation(description: "Image decode started")
         var reply: CheckedContinuation<MeshInvitePreview, Never>?
-        var io = MeshPairingIO()
+        var io = isolatedIO()
         io.decodeImage = { _ in await withCheckedContinuation { reply = $0; entered.fulfill() } }
-        io.createIdentity = { XCTFail("A retired image cannot create authority"); throw CancellationError() }
+        io.installationIdentity = { XCTFail("A retired image cannot create authority"); throw CancellationError() }
         io.begin = { _ in XCTFail("A retired image cannot spend a code"); throw CancellationError() }
         io.authenticate = { _ in XCTFail("A retired image cannot prompt"); throw CancellationError() }
         let model = MeshPairingModel(io: io) { _ in throw CancellationError() }
@@ -570,8 +900,8 @@ final class BluefinTests: XCTestCase {
     func testAccountChangeDuringCodeDecodeCannotSpendTheInvitation() async throws {
         let entered = expectation(description: "Code decode started")
         var reply: CheckedContinuation<MeshInvitePreview, Never>?
-        var io = MeshPairingIO()
-        io.createIdentity = { XCTFail("A changed account cannot create authority"); throw CancellationError() }
+        var io = isolatedIO()
+        io.installationIdentity = { XCTFail("A changed account cannot create authority"); throw CancellationError() }
         io.begin = { _ in XCTFail("A changed account cannot claim"); throw CancellationError() }
         let model = MeshPairingModel(io: io) { _ in
             await withCheckedContinuation { reply = $0; entered.fulfill() }
@@ -588,227 +918,591 @@ final class BluefinTests: XCTestCase {
         model.releasePresentation(owner)
     }
 
-    #if !os(tvOS)
-    func testConnectPromptsForEveryInvitationInputAndResumesWithoutAnotherClaim() async throws {
+    func testConnectUsesTheBuiltInKeyForEveryInputAndReopensTheExactPendingRequest() async throws {
         for source in ["text", "camera", "image", "deepLink"] {
-            let expected = preview
-            let options = MeshPasskeyOptions(kind: "assertion", username: nil,
-                rpId: "accounts.example", origin: "https://accounts.example", publicKey: .null)
+            let expected = deviceConnectPreview
             var saved: MeshPending?
-            var identities = 0, claims = 0, prompts = 0
-            var io = MeshPairingIO()
-            io.preflight = {}
-            io.validatePasskey = { _, _ in }
+            var identities = 0, allocations = 0
+            var sent: [MeshJSON] = []
+            var io = isolatedIO()
+            io.preflight = { XCTFail("Connect cannot depend on an RP or OS credentials") }
+            io.begin = { _ in XCTFail("A new device capability cannot be claimed as legacy login"); throw CancellationError() }
+            io.passkeyOptions = { _ in XCTFail("Connect must not request Apple passkey options"); throw CancellationError() }
+            io.authenticate = { _ in XCTFail("Connect must not open an Apple passkey prompt"); throw CancellationError() }
             io.decodeImage = { _ in expected }
-            io.createIdentity = {
+            io.installationIdentity = {
                 identities += 1
-                return MeshIdentity(deviceSeed: "fixture-device", deviceId: "fixture",
-                    beginRequestId: "same-begin", finishRequestId: "same-finish")
+                return MeshIdentity(deviceSeed: "installation-key", deviceId: "installation-device",
+                    beginRequestId: "unused-begin", finishRequestId: "old-finish")
             }
+            io.newFinishRequestId = { allocations += 1; return "same-enrollment" }
             io.load = { saved }
             io.save = { saved = $0 }
             io.clear = { saved = nil }
-            io.begin = { fields in
-                claims += 1
-                XCTAssertEqual(fields["requestId"] as? String, "same-begin")
-                return MeshBeginResponse(challengeId: "same-challenge", expiresAtUnixMs: 1,
-                    passkey: .null,
-                    deviceProofMessage: "same-proof", serverAddress: .null, apiOrigin: "https://accounts.example")
-            }
-            io.passkeyOptions = { fields in
-                XCTAssertEqual(fields["challengeId"] as? String, "same-challenge")
-                XCTAssertNil(fields["password"])
-                return options
-            }
-            io.authenticate = { actual in
-                prompts += 1
-                XCTAssertEqual(actual, options)
-                throw CancellationError()
+            io.deviceApproval = { fields in
+                XCTAssertEqual(saved?.code, expected.code)
+                XCTAssertEqual(saved?.identity.finishRequestId, "same-enrollment", "Save before sending")
+                sent.append(try MeshJSON.from(fields))
+                throw BluefinError.message("Reply lost")
             }
             let model = MeshPairingModel(io: io) { _ in expected }
-            let owner = UUID(), store = LibraryStore()
+            let owner = UUID(), store = LibraryStore(loadSession: { nil })
             XCTAssertTrue(model.claimPresentation(owner))
             XCTAssertTrue(model.restore(owner: owner, reconnectTarget: nil, reconnectContext: nil))
-            let decode: Task<Void, Never>?
-            if source == "image" { decode = model.decodeImage(Data([1]), owner: owner, store: store) }
-            else { decode = model.decode(source, owner: owner, linkAutomatically: true, store: store) }
+            let decode = source == "image" ? model.decodeImage(Data([1]), owner: owner, store: store) :
+                model.decode(source, owner: owner, linkAutomatically: true, store: store)
             try await XCTUnwrap(decode).value
-            XCTAssertEqual(prompts, 1, "A deliberate \(source) input continues the same native Connect flow")
-            XCTAssertEqual(claims, 1)
+            XCTAssertEqual(sent.count, 1, "A deliberate \(source) input continues the same native flow")
             XCTAssertEqual(identities, 1)
-            XCTAssertNil(saved?.code, "The spent invitation must not be reused")
-            XCTAssertEqual(saved?.begin?.challengeId, "same-challenge")
-            XCTAssertNil(model.problem, "Cancel is resumable, not an automatic retry")
+            XCTAssertEqual(allocations, 1)
             try await XCTUnwrap(model.resume(owner: owner)).value
-            XCTAssertEqual(prompts, 1, "Restoring a screen must not reopen a canceled prompt")
+            XCTAssertEqual(sent.count, 1, "Quiet restoration does not resubmit a network request")
             try await XCTUnwrap(model.resume(owner: owner, store: store)).value
-            XCTAssertEqual(prompts, 2, "An explicit Resume reopens the same ceremony")
-            XCTAssertEqual(claims, 1)
-            XCTAssertEqual(identities, 1)
+            XCTAssertEqual(sent.count, 2)
+            XCTAssertEqual(sent[0], sent[1])
             model.releasePresentation(owner)
             let reopened = MeshPairingModel(io: io) { _ in expected }
             let nextOwner = UUID()
             XCTAssertTrue(reopened.claimPresentation(nextOwner))
             XCTAssertTrue(reopened.restore(owner: nextOwner, reconnectTarget: nil, reconnectContext: nil))
             try await XCTUnwrap(reopened.resume(owner: nextOwner)).value
-            XCTAssertEqual(prompts, 2, "A recreated screen retains custody without prompting")
-            XCTAssertEqual(reopened.pending?.identity.beginRequestId, "same-begin")
+            XCTAssertEqual(sent.count, 2)
+            try await XCTUnwrap(reopened.resume(owner: nextOwner, store: store)).value
+            XCTAssertEqual(sent.count, 3)
+            XCTAssertEqual(sent[0], sent[2], "Reopening retains the exact key, code, request and label")
+            XCTAssertEqual(identities, 1)
+            XCTAssertEqual(allocations, 1)
             reopened.releasePresentation(nextOwner)
         }
     }
 
     func testFailedDurableSaveNeverClaimsOrOpensSignIn() async throws {
-        let expected = preview
-        var io = MeshPairingIO()
-        io.preflight = {}
-        io.validatePasskey = { _, _ in }
-        io.createIdentity = {
-            MeshIdentity(deviceSeed: "fixture", deviceId: "fixture", beginRequestId: "begin", finishRequestId: "finish")
+        let expected = deviceConnectPreview
+        var io = isolatedIO()
+        io.preflight = { XCTFail("Connect does not preflight Apple credentials") }
+        io.installationIdentity = {
+            MeshIdentity(deviceSeed: "fixture", deviceId: "fixture", beginRequestId: "unused", finishRequestId: "old")
         }
+        io.newFinishRequestId = { "new-request" }
         io.save = { _ in throw BluefinError.message("Protected storage unavailable") }
-        io.begin = { _ in XCTFail("An unsaved request cannot claim an invitation"); throw CancellationError() }
+        io.deviceApproval = { _ in XCTFail("An unsaved request cannot consume an invitation"); throw CancellationError() }
+        io.begin = { _ in XCTFail("An unsaved request cannot claim a legacy invitation"); throw CancellationError() }
         io.authenticate = { _ in XCTFail("An unsaved request cannot open sign-in"); throw CancellationError() }
         let model = MeshPairingModel(io: io) { _ in expected }
         let owner = UUID()
         XCTAssertTrue(model.claimPresentation(owner))
         try await XCTUnwrap(model.decode("fixture", owner: owner)).value
-        try await XCTUnwrap(model.begin(store: LibraryStore(), owner: owner)).value
+        try await XCTUnwrap(model.begin(store: LibraryStore(loadSession: { nil }), owner: owner)).value
         XCTAssertNil(model.pending)
         XCTAssertEqual(model.problem, "Protected storage unavailable")
         model.releasePresentation(owner)
     }
 
-    func testDismissedConnectKeepsClaimReceiptWithoutOpeningNativePrompt() async throws {
-        let expected = preview, entered = expectation(description: "Begin sent")
-        var receipt: CheckedContinuation<MeshBeginResponse, Never>?
+    func testDismissedConnectKeepsTheEnrollmentReceiptWithoutAdoptingIt() async throws {
+        let expected = deviceConnectPreview, entered = expectation(description: "Enrollment sent")
+        var receipt: CheckedContinuation<MeshDeviceApprovalResult, Never>?
         var saved: MeshPending?
-        var io = MeshPairingIO()
-        io.preflight = {}
-        io.validatePasskey = { _, _ in }
-        io.createIdentity = {
-            MeshIdentity(deviceSeed: "fixture", deviceId: "fixture", beginRequestId: "same-begin", finishRequestId: "finish")
+        var io = isolatedIO()
+        io.preflight = { XCTFail("Connect must not open an Apple credential flow") }
+        io.installationIdentity = {
+            MeshIdentity(deviceSeed: "fixture", deviceId: "fixture", beginRequestId: "unused", finishRequestId: "old")
         }
+        io.newFinishRequestId = { "same-enrollment" }
         io.save = { saved = $0 }
-        io.begin = { _ in await withCheckedContinuation { receipt = $0; entered.fulfill() } }
+        io.deviceApproval = { _ in await withCheckedContinuation { receipt = $0; entered.fulfill() } }
+        io.acceptSession = { _, _, _, _, _ in XCTFail("A dismissed screen cannot adopt an account") }
         io.authenticate = { _ in XCTFail("A dismissed screen cannot open authentication"); throw CancellationError() }
         let model = MeshPairingModel(io: io) { _ in expected }
         let owner = UUID()
         XCTAssertTrue(model.claimPresentation(owner))
         try await XCTUnwrap(model.decode("fixture", owner: owner)).value
-        let work = try XCTUnwrap(model.begin(store: LibraryStore(), owner: owner))
+        let work = try XCTUnwrap(model.begin(store: LibraryStore(loadSession: { nil }), owner: owner))
         await fulfillment(of: [entered], timeout: 5)
         model.releasePresentation(owner)
-        receipt?.resume(returning: MeshBeginResponse(challengeId: "claimed", expiresAtUnixMs: 1,
-            passkey: .null, deviceProofMessage: "proof", serverAddress: .null, apiOrigin: "https://accounts.example"))
+        receipt?.resume(returning: MeshDeviceApprovalResult(kind: "session",
+            session: MeshCompletion(kind: "session", id: "saved-receipt", userId: "account",
+                apiOrigin: "https://accounts.example"),
+            serverAddress: .object(["service": .string("bluefin/connect/1")])))
         receipt = nil
         await work.value
-        XCTAssertEqual(saved?.begin?.challengeId, "claimed")
+        XCTAssertEqual(saved?.completion?.id, "saved-receipt")
+        XCTAssertEqual(saved?.identity.deviceSeed, "fixture")
+        XCTAssertEqual(saved?.identity.finishRequestId, "same-enrollment")
+        XCTAssertNotNil(saved?.deviceApprovalAddress)
         XCTAssertNil(saved?.code)
         XCTAssertNil(model.presentationOwner)
     }
-    #endif
 
-    func testFirstPasskeyVerifiesAccountInAppAndRetriesExactFinishWithoutAnotherPrompt() async throws {
-        let expected = preview
+    func testBuiltInKeyReceiptIsDurableBeforeActivationAndRetriesWithoutResending() async throws {
+        let expected = deviceConnectPreview
         var saved: MeshPending?
-        var optionsRequests = 0, prompts = 0, preparations = 0, finishes = 0
-        let credential: MeshJSON = .object(["id": .string("native-credential"), "type": .string("public-key")])
-        let exact: MeshJSON = .object(["requestId": .string("same-finish"), "signature": .string("saved-signature")])
-        var io = MeshPairingIO()
-        io.preflight = {}
-        io.validatePasskey = { _, _ in }
-        io.createIdentity = { MeshIdentity(deviceSeed: "same-device", deviceId: "same-device",
-            beginRequestId: "same-begin", finishRequestId: "same-finish") }
+        var enrollments = 0, activations = 0
+        var io = isolatedIO()
+        io.preflight = { XCTFail("No OS credential preflight is permitted") }
+        io.passkeyOptions = { _ in XCTFail("No OS options are permitted"); throw CancellationError() }
+        io.authenticate = { _ in XCTFail("No OS prompt is permitted"); throw CancellationError() }
+        io.installationIdentity = { MeshIdentity(deviceSeed: "same-installation", deviceId: "same-device",
+            beginRequestId: "unused", finishRequestId: "old") }
+        io.newFinishRequestId = { "same-enrollment" }
         io.save = { saved = $0 }
-        io.begin = { _ in MeshBeginResponse(challengeId: "same-challenge", expiresAtUnixMs: 1,
-            passkey: .null, deviceProofMessage: "same-proof", serverAddress: .null, apiOrigin: "https://accounts.example") }
-        io.passkeyOptions = { fields in
-            optionsRequests += 1
-            XCTAssertEqual(fields["challengeId"] as? String, "same-challenge")
-            let verified = fields["password"] as? String == "account-password"
-            return MeshPasskeyOptions(kind: verified ? "registration" : "account_verification", username: "Current account",
-                rpId: "accounts.example", origin: "https://accounts.example", publicKey: .null)
+        io.clear = { saved = nil }
+        io.deviceApproval = { fields in
+            enrollments += 1
+            XCTAssertEqual(fields["requestId"] as? String, "same-enrollment")
+            XCTAssertEqual(saved?.identity.finishRequestId, "same-enrollment")
+            return MeshDeviceApprovalResult(kind: "session",
+                session: MeshCompletion(kind: "session", id: "same-receipt", userId: "account",
+                    apiOrigin: "https://accounts.example"),
+                serverAddress: .object(["service": .string("bluefin/connect/1")]))
         }
-        io.authenticate = { options in
-            prompts += 1
-            XCTAssertEqual(options.kind, "registration")
-            return credential
-        }
-        io.prepareFinish = { fields in
-            preparations += 1
-            XCTAssertEqual(try MeshJSON.from(XCTUnwrap(fields["passkeyResponse"])), credential)
-            return MeshPreparedFinish(request: exact)
-        }
-        io.finish = { fields in
-            finishes += 1
-            XCTAssertEqual(saved?.prepared?.request, exact, "Persist the signature before sending Finish")
-            XCTAssertEqual(try MeshJSON.from(XCTUnwrap(fields["request"])), exact)
-            throw BluefinError.message("Reply lost")
+        io.acceptSession = { _, connection, _, _, _ in
+            activations += 1
+            XCTAssertEqual(saved?.completion?.id, connection.sessionId, "Persist before activation")
+            XCTAssertEqual(connection.deviceSeed, "same-installation")
+            if activations == 1 { throw BluefinError.message("Activation interrupted") }
         }
         let model = MeshPairingModel(io: io) { _ in expected }
-        let owner = UUID(), store = LibraryStore()
+        let owner = UUID(), store = LibraryStore(loadSession: { nil })
         XCTAssertTrue(model.claimPresentation(owner))
-        try await XCTUnwrap(model.decode("fixture", owner: owner)).value
-        try await XCTUnwrap(model.begin(store: store, owner: owner)).value
-        XCTAssertEqual(model.passkeyOptions?.kind, "account_verification")
-        XCTAssertEqual(prompts, 0)
-        try await XCTUnwrap(model.verifyAccount(password: "account-password", store: store, owner: owner)).value
-        XCTAssertEqual(prompts, 1)
-        XCTAssertEqual(preparations, 1)
-        XCTAssertEqual(finishes, 1)
-        let journal = String(data: try JSONEncoder().encode(XCTUnwrap(saved)), encoding: .utf8)
-        XCTAssertFalse(journal?.contains("account-password") ?? true, "Password must never enter protected retry state")
+        try await XCTUnwrap(model.decode("fixture", owner: owner, store: store)).value
+        XCTAssertEqual(enrollments, 1)
+        XCTAssertEqual(activations, 1)
+        XCTAssertEqual(saved?.completion?.id, "same-receipt")
+        XCTAssertNil(saved?.code)
+        XCTAssertEqual(model.problem, "Activation interrupted")
         try await XCTUnwrap(model.resume(owner: owner, store: store)).value
-        XCTAssertEqual(finishes, 2)
-        XCTAssertEqual(prompts, 1)
-        XCTAssertEqual(preparations, 1)
-        XCTAssertEqual(optionsRequests, 2, "Lost Finish resumes the exact request before asking for another passkey")
+        XCTAssertEqual(enrollments, 1, "A durable receipt is adopted without another network enrollment")
+        XCTAssertEqual(activations, 2)
+        XCTAssertNil(saved)
+        XCTAssertNil(model.pending)
         model.releasePresentation(owner)
     }
 
-    func testUnconfiguredNativeBuildNeverConsumesAnInvitation() async throws {
-        let expected = preview
-        var io = MeshPairingIO()
-        io.needsDeviceApproval = { false }
-        io.preflight = { throw BluefinError.message("This Bluefin build needs an update to use native passkeys.") }
-        io.createIdentity = { XCTFail("Preflight must run before device identity creation"); throw CancellationError() }
-        io.begin = { _ in XCTFail("Preflight must run before Begin"); throw CancellationError() }
+    func testLegacyCodesRequireAFreshBuiltInCodeWithoutSpendingOrOpeningOSCredentials() async throws {
+        for intent in ["login", "signup"] {
+            let expected = MeshInvitePreview(code: "old-code", link: "bluefin://synthetic",
+                expiresAtUnixMs: UInt64(Date().addingTimeInterval(240).timeIntervalSince1970 * 1_000),
+                intent: intent, accountLinked: true, singleUse: true, service: "bluefin/connect/1")
+            var io = isolatedIO()
+            io.preflight = { XCTFail("A legacy code must not start OS credential preflight") }
+            io.installationIdentity = { XCTFail("A legacy code cannot start a new enrollment"); throw CancellationError() }
+            io.begin = { _ in XCTFail("A legacy code must not be consumed"); throw CancellationError() }
+            io.deviceApproval = { _ in XCTFail("Legacy intent cannot be reinterpreted as device authority"); throw CancellationError() }
+            io.passkeyOptions = { _ in XCTFail("No new OS ceremony"); throw CancellationError() }
+            io.authenticate = { _ in XCTFail("No OS authentication"); throw CancellationError() }
+            io.save = { _ in XCTFail("A rejected legacy code cannot replace a pending request") }
+            let model = MeshPairingModel(io: io) { _ in expected }
+            let owner = UUID()
+            XCTAssertTrue(model.claimPresentation(owner))
+            try await XCTUnwrap(model.decode("old", owner: owner, store: LibraryStore(loadSession: { nil }))).value
+            XCTAssertNil(model.pending)
+            XCTAssertEqual(model.preview?.code, expected.code)
+            XCTAssertEqual(model.problem, "Create a new Bluefin Connect code on your NAS or connected Bluefin app. This older code requires a sign-in method that Bluefin Connect no longer opens.")
+            model.releasePresentation(owner)
+        }
+    }
+
+    func testAutomaticReturnCannotAcknowledgeBeforeTheEnrollmentIsDurable() async throws {
+        let returned = returnedApproval(), expected = deviceApprovalPreview
+        var receiver: MeshApprovalReturnJournal?
+        var acknowledgements = 0
+        var io = isolatedIO()
+        io.saveReturn = { receiver = $0 }
+        io.loadReturn = { receiver }
+        io.approvalReturnStatus = { _ in MeshApprovalReturnStatus(state: "received", delivery: returned) }
+        io.save = { _ in throw BluefinError.message("Enrollment journal unavailable") }
+        io.persistApprovalReturn = { _, _ in
+            acknowledgements += 1
+            XCTFail("An unsaved enrollment cannot acknowledge persistence")
+            throw CancellationError()
+        }
+        io.deviceApproval = { _ in XCTFail("An unsaved enrollment cannot reach the NAS"); throw CancellationError() }
         let model = MeshPairingModel(io: io) { _ in expected }
+        let owner = UUID(), store = LibraryStore(loadSession: { nil })
+        XCTAssertTrue(model.claimPresentation(owner))
+        XCTAssertTrue(model.restore(owner: owner, reconnectTarget: nil, reconnectContext: nil))
+        try await XCTUnwrap(model.prepareDeviceRequest(store: store, owner: owner)).value
+        XCTAssertEqual(receiver?.request.code, model.deviceRequest?.code, "Save the request before displaying its QR")
+        try await XCTUnwrap(model.pollApprovalReturn(store: store, owner: owner)).value
+        XCTAssertEqual(acknowledgements, 0)
+        XCTAssertNil(receiver?.delivery)
+        XCTAssertNil(model.pending)
+        XCTAssertEqual(model.problem, "Enrollment journal unavailable")
+        model.releasePresentation(owner)
+    }
+
+    func testAutomaticReturnPersistsTheExactDeliveryAndResumesItsEnrollment() async throws {
+        let returned = returnedApproval(), expected = deviceApprovalPreview
+        var receiver: MeshApprovalReturnJournal?, saved: MeshPending?
+        var sent: [MeshJSON] = []
+        var acknowledgements = 0, allocations = 0
+        var io = isolatedIO()
+        io.saveReturn = { receiver = $0 }
+        io.loadReturn = { receiver }
+        io.save = { saved = $0 }
+        io.load = { saved }
+        io.newFinishRequestId = { allocations += 1; return "same-return-enrollment" }
+        io.approvalReturnStatus = { _ in MeshApprovalReturnStatus(state: "received", delivery: returned) }
+        io.persistApprovalReturn = { code, delivery in
+            acknowledgements += 1
+            XCTAssertEqual(code, receiver?.request.code)
+            XCTAssertEqual(delivery, returned)
+            XCTAssertEqual(saved?.approvalReturn?.delivery, returned)
+            XCTAssertEqual(saved?.code, delivery.code)
+            XCTAssertEqual(saved?.identity.finishRequestId, "same-return-enrollment")
+            XCTAssertEqual(receiver?.enrollment?.identity.finishRequestId, "same-return-enrollment")
+            return MeshApprovalReturnStatus(state: "persisted", delivery: delivery)
+        }
+        io.listenForApproval = { identity, journal in
+            XCTAssertEqual(identity.deviceSeed, "installation-key")
+            if let delivery = journal.delivery {
+                XCTAssertEqual(delivery, returned)
+                XCTAssertEqual(saved?.approvalReturn?.delivery, delivery, "Only durable delivery may restore persisted state")
+            }
+            return MeshApprovalReturnStatus(state: journal.delivery == nil ? "waiting" : "persisted",
+                delivery: journal.delivery)
+        }
+        io.deviceApproval = { fields in
+            sent.append(try MeshJSON.from(fields))
+            throw BluefinError.message("NAS reply lost")
+        }
+        io.preflight = { XCTFail("Automatic return must not open OS credentials") }
+        io.passkeyOptions = { _ in XCTFail("Automatic return must not request OS options"); throw CancellationError() }
+        let model = MeshPairingModel(io: io) { _ in expected }
+        let owner = UUID(), store = LibraryStore(loadSession: { nil })
+        XCTAssertTrue(model.claimPresentation(owner))
+        XCTAssertTrue(model.restore(owner: owner, reconnectTarget: nil, reconnectContext: nil))
+        try await XCTUnwrap(model.prepareDeviceRequest(store: store, owner: owner)).value
+        try await XCTUnwrap(model.pollApprovalReturn(store: store, owner: owner)).value
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(acknowledgements, 1)
+        XCTAssertEqual(saved?.approvalReturn?.delivery, returned)
+        XCTAssertEqual(receiver?.delivery, returned)
+        model.releasePresentation(owner)
+        let reopened = MeshPairingModel(io: io) { _ in XCTFail("Recovery must not decode a new invitation"); throw CancellationError() }
+        let next = UUID()
+        XCTAssertTrue(reopened.claimPresentation(next))
+        XCTAssertTrue(reopened.restore(owner: next, reconnectTarget: nil, reconnectContext: nil))
+        try await XCTUnwrap(reopened.resume(owner: next, store: store)).value
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(sent[0], sent[1], "Restart retains exact device key, capability, label and request ID")
+        XCTAssertEqual(allocations, 1)
+        reopened.releasePresentation(next)
+    }
+
+    func testReturnRejectsDifferentRequestsAndUnboundConnectionCapabilities() async throws {
+        for mismatch in ["request", "intent"] {
+            let returned = returnedApproval(requestHash: mismatch == "request" ? String(repeating: "9", count: 64) : nil)
+            let decoded = mismatch == "intent" ? deviceConnectPreview : deviceApprovalPreview
+            var io = isolatedIO()
+            io.approvalReturnStatus = { _ in MeshApprovalReturnStatus(state: "received", delivery: returned) }
+            io.save = { _ in XCTFail("An unbound return cannot reserve an enrollment") }
+            io.persistApprovalReturn = { _, _ in XCTFail("An unbound return cannot be acknowledged"); throw CancellationError() }
+            io.deviceApproval = { _ in XCTFail("An unbound return cannot enroll"); throw CancellationError() }
+            let model = MeshPairingModel(io: io) { _ in decoded }
+            let owner = UUID(), store = LibraryStore(loadSession: { nil })
+            XCTAssertTrue(model.claimPresentation(owner))
+            try await XCTUnwrap(model.prepareDeviceRequest(store: store, owner: owner)).value
+            try await XCTUnwrap(model.pollApprovalReturn(store: store, owner: owner)).value
+            XCTAssertNil(model.pending, mismatch)
+            XCTAssertNotNil(model.problem, mismatch)
+            model.releasePresentation(owner)
+        }
+    }
+
+    func testIssuerPersistsDeliveryBeforeSendingAndRetriesTheSameApproval() async throws {
+        let request = deviceRequestPreview, store = try issuerStore()
+        var saved: MeshApprovalDeliveryJournal?
+        var sent: [String] = []
+        var io = isolatedIO()
+        io.saveDelivery = { saved = $0 }
+        io.loadDelivery = { saved }
+        io.issueDeviceApproval = { _, code in
+            XCTAssertEqual(code, request.code)
+            return MeshIssuedInvite(code: "bound-approval", link: "https://accounts.example/#bluefin-connect=bound-approval",
+                expiresAtUnixMs: UInt64(Date().addingTimeInterval(240).timeIntervalSince1970 * 1_000),
+                intent: "device_approval", singleUse: true, handle: String(repeating: "c", count: 64))
+        }
+        io.deliverApproval = { identity, journal in
+            XCTAssertEqual(saved?.deliveryId, journal.deliveryId, "Save before sending")
+            XCTAssertEqual(saved?.invitation.code, journal.invitation.code)
+            XCTAssertEqual(identity.deviceId, journal.installationDeviceId)
+            sent.append(journal.request.code + "|" + journal.invitation.code + "|" + journal.deliveryId)
+            return MeshApprovalDeliveryResult(requestHash: try XCTUnwrap(request.requestHash),
+                deliveryId: journal.deliveryId, approvalHash: String(repeating: "d", count: 64), state: "pending")
+        }
+        let model = MeshPairingModel(io: io) { _ in request }
         let owner = UUID()
         XCTAssertTrue(model.claimPresentation(owner))
-        try await XCTUnwrap(model.decode("fixture", owner: owner)).value
-        try await XCTUnwrap(model.begin(store: LibraryStore(), owner: owner)).value
-        XCTAssertNil(model.pending)
-        XCTAssertEqual(model.preview?.code, expected.code)
-        XCTAssertEqual(model.problem, "This Bluefin build needs an update to use native passkeys.")
+        try await XCTUnwrap(model.decode("request", owner: owner, store: store)).value
+        XCTAssertTrue(sent.isEmpty, "Import cannot approve itself")
+        try await XCTUnwrap(model.approveDevice(store: store, owner: owner)).value
+        XCTAssertEqual(sent.count, 1)
+        try await XCTUnwrap(model.pollApprovalReturn(store: store, owner: owner)).value
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(sent[0], sent[1])
+        let context = store.accountContext
+        await store.signOut()
+        XCTAssertNotEqual(store.accountContext, context)
+        try await XCTUnwrap(model.pollApprovalReturn(store: store, owner: owner)).value
+        XCTAssertEqual(sent.count, 2, "A retired account cannot send its saved approval")
+        XCTAssertNotNil(saved, "Unknown delivery remains recoverable instead of being called complete")
         model.releasePresentation(owner)
+    }
 
-        let request = deviceRequestPreview
-        var requestCount = 0
-        io.needsDeviceApproval = { true }
-        io.preflight = { throw BluefinError.message("This Bluefin build needs an update to use native passkeys.") }
-        io.installationIdentity = {
-            MeshIdentity(deviceSeed: "installation-key", deviceId: "installation-device", beginRequestId: "begin", finishRequestId: "old")
+    func testFailedSenderJournalCannotDeliverAnApprovedCapability() async throws {
+        let request = deviceRequestPreview, store = try issuerStore()
+        var io = isolatedIO()
+        io.issueDeviceApproval = { _, _ in
+            MeshIssuedInvite(code: "bound", link: "https://accounts.example/#bluefin-connect=bound",
+                expiresAtUnixMs: UInt64(Date().addingTimeInterval(240).timeIntervalSince1970 * 1_000),
+                intent: "device_approval", singleUse: true, handle: String(repeating: "c", count: 64))
         }
-        io.createApprovalRequest = { identity, label in
-            XCTAssertEqual(identity.deviceSeed, "installation-key")
-            XCTAssertFalse(label.isEmpty)
-            requestCount += 1
-            return request
+        io.saveDelivery = { _ in throw BluefinError.message("Delivery journal unavailable") }
+        io.deliverApproval = { _, _ in XCTFail("An unjournaled capability cannot be sent"); throw CancellationError() }
+        let model = MeshPairingModel(io: io) { _ in request }
+        let owner = UUID()
+        XCTAssertTrue(model.claimPresentation(owner))
+        try await XCTUnwrap(model.decode("request", owner: owner, store: store)).value
+        try await XCTUnwrap(model.approveDevice(store: store, owner: owner)).value
+        XCTAssertNil(model.approvalInvitation)
+        XCTAssertFalse(model.deliveryPending)
+        XCTAssertEqual(model.problem, "Delivery journal unavailable")
+        model.releasePresentation(owner)
+    }
+
+    func testExplicitRequestCancellationIsSavedAndKeepsTheInstallationKey() async throws {
+        var receiver: MeshApprovalReturnJournal?
+        var cancellations = 0, keys = 0
+        var io = isolatedIO()
+        let installation = MeshIdentity(deviceSeed: "persistent-key", deviceId: "persistent-device",
+            beginRequestId: "unused", finishRequestId: "old")
+        io.installationIdentity = { keys += 1; return installation }
+        io.saveReturn = { receiver = $0 }
+        io.loadReturn = { receiver }
+        io.clearReturn = { receiver = nil }
+        io.cancelApprovalReturn = { code in
+            XCTAssertEqual(receiver?.request.code, code)
+            XCTAssertEqual(receiver?.cancelled, true, "Fence enrollment durably before retiring its listener")
+            cancellations += 1
+            return MeshApprovalReturnStatus(state: "cancelled", delivery: nil)
         }
-        io.save = { _ in XCTFail("Showing a public request must not reserve the NAS invitation") }
-        io.issueDeviceApproval = { _, _ in XCTFail("A request cannot approve itself"); throw CancellationError() }
-        let fallback = MeshPairingModel(io: io) { _ in expected }
-        let fallbackOwner = UUID(), store = LibraryStore(loadSession: { nil })
-        XCTAssertTrue(fallback.claimPresentation(fallbackOwner))
-        try await XCTUnwrap(fallback.decode("ordinary-nas-code", owner: fallbackOwner, store: store)).value
-        XCTAssertEqual(requestCount, 1)
-        XCTAssertEqual(fallback.deviceRequest?.code, request.code)
-        XCTAssertNil(fallback.pending)
-        XCTAssertNil(fallback.preview)
-        XCTAssertNil(fallback.problem)
-        fallback.releasePresentation(fallbackOwner)
-        XCTAssertNil(fallback.deviceRequest, "A retired window cannot keep a request visible")
+        let model = MeshPairingModel(io: io) { _ in throw CancellationError() }
+        let owner = UUID(), store = LibraryStore(loadSession: { nil })
+        XCTAssertTrue(model.claimPresentation(owner))
+        try await XCTUnwrap(model.prepareDeviceRequest(store: store, owner: owner)).value
+        try await XCTUnwrap(model.cancelApproval(owner: owner)).value
+        XCTAssertEqual(cancellations, 1)
+        XCTAssertNil(receiver)
+        XCTAssertNil(model.pending)
+        try await XCTUnwrap(model.prepareDeviceRequest(store: store, owner: owner)).value
+        XCTAssertEqual(keys, 2, "The same protected identity is loaded for the new request")
+        XCTAssertEqual(installation.deviceSeed, "persistent-key")
+        XCTAssertNotNil(receiver)
+        model.releasePresentation(owner)
+    }
+
+    func testExpiredReturnDoesNotBlockTheAutomaticExactNASEnrollmentRetry() async throws {
+        let expected = deviceApprovalPreview, request = deviceRequestPreview
+        let expired = MeshInvitePreview(code: request.code, link: request.link, expiresAtUnixMs: 1,
+            intent: request.intent, accountLinked: false, singleUse: false, service: request.service,
+            recipientFingerprint: request.recipientFingerprint, deviceLabel: request.deviceLabel,
+            automaticReturn: true, requestHash: request.requestHash)
+        let identity = MeshIdentity(deviceSeed: "installation-key", deviceId: "installation-id",
+            beginRequestId: "unused", finishRequestId: "same-enrollment")
+        let returned = MeshApprovalReturnJournal(request: expired, returnNonce: String(repeating: "f", count: 64),
+            delivery: returnedApproval(), enrollment: MeshApprovalEnrollment(identity: identity, deviceLabel: "Bluefin TV"))
+        var saved: MeshPending? = MeshPending(identity: identity, code: expected.code,
+            deviceApprovalLabel: "Bluefin TV", approvalReturn: returned)
+        let waiting = expectation(description: "Saved operation watcher is waiting")
+        let retried = expectation(description: "Expired return does not stop automatic NAS retry")
+        var wake: CheckedContinuation<Void, Never>?
+        var sent: [MeshJSON] = [], delays: [UInt64] = []
+        var io = isolatedIO()
+        io.load = { saved }
+        io.save = { saved = $0 }
+        io.listenForApproval = { _, _ in XCTFail("An expired request cannot open a new listener"); throw CancellationError() }
+        io.approvalReturnStatus = { _ in XCTFail("Saved NAS work precedes expired return status"); throw CancellationError() }
+        io.waitForReturnUpdate = { delay in
+            delays.append(delay)
+            if delays.count == 1 { await withCheckedContinuation { wake = $0; waiting.fulfill() } }
+            else { try await Task.sleep(nanoseconds: 60_000_000_000) }
+        }
+        io.deviceApproval = { fields in
+            sent.append(try MeshJSON.from(fields))
+            XCTAssertEqual(fields["code"] as? String, expected.code)
+            XCTAssertEqual(fields["requestId"] as? String, "same-enrollment")
+            if sent.count == 2 { retried.fulfill() }
+            throw BluefinError.message("Receipt reply lost")
+        }
+        let model = MeshPairingModel(io: io) { _ in throw CancellationError() }
+        let owner = UUID(), store = LibraryStore(loadSession: { nil })
+        defer { wake?.resume(); model.releasePresentation(owner) }
+        XCTAssertTrue(model.claimPresentation(owner))
+        XCTAssertTrue(model.restore(owner: owner, reconnectTarget: nil, reconnectContext: nil))
+        try await XCTUnwrap(model.resume(owner: owner, store: store)).value
+        await fulfillment(of: [waiting], timeout: 5)
+        XCTAssertEqual(sent.count, 1)
+        wake?.resume(); wake = nil
+        await fulfillment(of: [retried], timeout: 5)
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(sent.first, sent.last)
+        XCTAssertEqual(delays.first, 1)
+        XCTAssertEqual(saved?.identity.finishRequestId, "same-enrollment")
+    }
+
+    func testVerifiedEnrollmentRejectionCannotResurrectAfterCleanupFails() async throws {
+        let requestID = String(repeating: "e", count: 64)
+        let identity = MeshIdentity(deviceSeed: "installation-key", deviceId: "installation-id",
+            beginRequestId: "unused", finishRequestId: requestID)
+        let returned = MeshApprovalReturnJournal(request: deviceRequestPreview,
+            returnNonce: String(repeating: "f", count: 64), delivery: returnedApproval(),
+            enrollment: MeshApprovalEnrollment(identity: identity, deviceLabel: "Bluefin TV"))
+        var receiver: MeshApprovalReturnJournal? = returned
+        var saved: MeshPending? = MeshPending(identity: identity, code: deviceApprovalPreview.code,
+            deviceApprovalLabel: "Bluefin TV", approvalReturn: returned)
+        let rejection = MeshDeviceApprovalResult(kind: "device_enroll_rejected", session: nil, serverAddress: nil,
+            requestId: requestID, requestHash: String(repeating: "1", count: 64),
+            invitationId: String(repeating: "2", count: 64), deviceFingerprint: String(repeating: "a", count: 64))
+        var sends = 0, validations = 0, cleanups = 0
+        var io = isolatedIO()
+        io.load = { saved }; io.save = { saved = $0 }; io.clear = { saved = nil }
+        io.loadReturn = { receiver }; io.saveReturn = { receiver = $0 }
+        io.clearReturn = {
+            cleanups += 1
+            XCTAssertEqual(saved?.enrollmentRejection?.requestId, requestID, "Save terminal proof before cleanup")
+            if cleanups == 1 { throw BluefinError.message("Protected cleanup unavailable") }
+            receiver = nil
+        }
+        io.deviceApproval = { _ in sends += 1; return rejection }
+        io.resolveDeviceApproval = { _ in XCTFail("A proven terminal operation cannot reach the NAS again"); throw CancellationError() }
+        io.validateDeviceApprovalRejection = { fields, result in
+            validations += 1
+            XCTAssertEqual(fields["requestId"] as? String, result.requestId)
+            XCTAssertEqual(fields["code"] as? String, returned.delivery?.code)
+            XCTAssertEqual(fields["deviceSeed"] as? String, identity.deviceSeed)
+        }
+        io.cancelApprovalReturn = { _ in
+            XCTAssertEqual(saved?.enrollmentRejection?.kind, "device_enroll_rejected")
+            XCTAssertEqual(receiver?.cancelled, true)
+            return MeshApprovalReturnStatus(state: "cancelled", delivery: returned.delivery)
+        }
+        let store = LibraryStore(loadSession: { nil }), owner = UUID()
+        let first = MeshPairingModel(io: io) { _ in throw CancellationError() }
+        XCTAssertTrue(first.claimPresentation(owner))
+        XCTAssertTrue(first.restore(owner: owner, reconnectTarget: nil, reconnectContext: nil))
+        try await XCTUnwrap(first.resume(owner: owner, store: store)).value
+        XCTAssertEqual(first.problem, "Protected cleanup unavailable")
+        XCTAssertEqual(saved?.enrollmentRejection?.requestId, requestID)
+        XCTAssertEqual(receiver?.cancelled, true)
+        first.releasePresentation(owner)
+        let reopened = MeshPairingModel(io: io) { _ in throw CancellationError() }, next = UUID()
+        defer { reopened.releasePresentation(next) }
+        XCTAssertTrue(reopened.claimPresentation(next))
+        XCTAssertTrue(reopened.restore(owner: next, reconnectTarget: nil, reconnectContext: nil))
+        try await XCTUnwrap(reopened.resume(owner: next, store: store)).value
+        try await XCTUnwrap(reopened.pollApprovalReturn(store: store, owner: next)).value
+        XCTAssertEqual(sends, 1)
+        XCTAssertEqual(validations, 2)
+        XCTAssertNil(saved); XCTAssertNil(receiver); XCTAssertNil(reopened.pending)
+        XCTAssertEqual(identity.deviceSeed, "installation-key")
+    }
+
+    func testUnverifiedEnrollmentRejectionsKeepTheExactSavedOperation() async throws {
+        for scenario in ["generic", "wrongRequest", "wrongFingerprint"] {
+            let identity = MeshIdentity(deviceSeed: "protected-key", deviceId: "protected-device",
+                beginRequestId: "unused", finishRequestId: String(repeating: "e", count: 64))
+            var saved: MeshPending? = MeshPending(identity: identity, code: deviceApprovalPreview.code,
+                deviceApprovalLabel: "Bluefin TV")
+            var io = isolatedIO()
+            io.load = { saved }; io.save = { saved = $0 }
+            io.clear = { XCTFail("An unverified outcome cannot clear pending work") }
+            io.deviceApproval = { _ in
+                MeshDeviceApprovalResult(kind: scenario == "generic" ? "unavailable" : "device_enroll_rejected",
+                    session: nil, serverAddress: nil,
+                    requestId: scenario == "wrongRequest" ? String(repeating: "d", count: 64) : identity.finishRequestId,
+                    requestHash: String(repeating: "1", count: 64),
+                    invitationId: String(repeating: "2", count: 64), deviceFingerprint: String(repeating: "3", count: 64))
+            }
+            io.validateDeviceApprovalRejection = { _, _ in
+                XCTAssertEqual(scenario, "wrongFingerprint")
+                throw BluefinError.message("Canonical device binding mismatch")
+            }
+            let model = MeshPairingModel(io: io) { _ in throw CancellationError() }, owner = UUID()
+            XCTAssertTrue(model.claimPresentation(owner))
+            XCTAssertTrue(model.restore(owner: owner, reconnectTarget: nil, reconnectContext: nil))
+            try await XCTUnwrap(model.resume(owner: owner, store: LibraryStore(loadSession: { nil }))).value
+            XCTAssertEqual(saved?.identity.finishRequestId, identity.finishRequestId, scenario)
+            XCTAssertEqual(saved?.code, deviceApprovalPreview.code, scenario)
+            XCTAssertNil(saved?.enrollmentRejection, scenario)
+            XCTAssertNotNil(model.problem, scenario)
+            model.releasePresentation(owner)
+        }
+    }
+
+    func testCancelledReturnRestoresOnlyANonmintingEnrollmentResolution() async throws {
+        let identity = MeshIdentity(deviceSeed: "installation-key", deviceId: "installation-id",
+            beginRequestId: "unused", finishRequestId: String(repeating: "e", count: 64))
+        let returned = MeshApprovalReturnJournal(request: deviceRequestPreview,
+            returnNonce: String(repeating: "f", count: 64), delivery: returnedApproval(),
+            enrollment: MeshApprovalEnrollment(identity: identity, deviceLabel: "Bluefin TV"), cancelled: true)
+        var saved: MeshPending?
+        var resolutions: [MeshJSON] = []
+        var io = isolatedIO()
+        io.load = { saved }; io.loadReturn = { returned }
+        io.save = {
+            XCTAssertEqual($0.discardRequested, true, "Restoration must atomically retain the cancellation fence")
+            saved = $0
+        }
+        io.deviceApproval = { _ in XCTFail("Cancellation cannot mint a device grant"); throw CancellationError() }
+        io.resolveDeviceApproval = { fields in
+            XCTAssertEqual(saved?.discardRequested, true)
+            resolutions.append(try MeshJSON.from(fields))
+            throw BluefinError.message("NAS temporarily unreachable")
+        }
+        io.cancelApprovalReturn = { _ in MeshApprovalReturnStatus(state: "cancelled", delivery: returned.delivery) }
+        io.newFinishRequestId = { XCTFail("Cancelled recovery retains its original operation"); throw CancellationError() }
+        let model = MeshPairingModel(io: io) { _ in throw CancellationError() }, owner = UUID()
+        let store = LibraryStore(loadSession: { nil })
+        XCTAssertTrue(model.claimPresentation(owner))
+        XCTAssertTrue(model.restore(owner: owner, reconnectTarget: nil, reconnectContext: nil))
+        try await XCTUnwrap(model.resumeApprovalFlow(store: store, owner: owner)).value
+        XCTAssertEqual(resolutions.count, 1)
+        XCTAssertEqual(saved?.discardRequested, true)
+        model.releasePresentation(owner)
+        let reopened = MeshPairingModel(io: io) { _ in throw CancellationError() }, next = UUID()
+        defer { reopened.releasePresentation(next) }
+        XCTAssertTrue(reopened.claimPresentation(next))
+        XCTAssertTrue(reopened.restore(owner: next, reconnectTarget: nil, reconnectContext: nil))
+        try await XCTUnwrap(reopened.resume(owner: next, store: store)).value
+        XCTAssertEqual(resolutions.count, 2)
+        XCTAssertEqual(resolutions.first, resolutions.last)
+        XCTAssertEqual(saved?.identity.deviceSeed, identity.deviceSeed)
+        XCTAssertEqual(saved?.identity.finishRequestId, identity.finishRequestId)
+    }
+
+    func testAccountRetirementWhilePollingCannotJournalOrConsumeAReturnedGrant() async throws {
+        let entered = expectation(description: "Return status pending")
+        var response: CheckedContinuation<MeshApprovalReturnStatus, Never>?
+        var io = isolatedIO()
+        io.approvalReturnStatus = { _ in await withCheckedContinuation { response = $0; entered.fulfill() } }
+        io.save = { _ in XCTFail("A retired context cannot reserve enrollment") }
+        io.persistApprovalReturn = { _, _ in XCTFail("A retired context cannot acknowledge a new delivery"); throw CancellationError() }
+        io.deviceApproval = { _ in XCTFail("A retired context cannot spend approval"); throw CancellationError() }
+        let model = MeshPairingModel(io: io) { _ in self.deviceApprovalPreview }
+        let owner = UUID(), store = LibraryStore(loadSession: { nil })
+        XCTAssertTrue(model.claimPresentation(owner))
+        try await XCTUnwrap(model.prepareDeviceRequest(store: store, owner: owner)).value
+        let work = try XCTUnwrap(model.pollApprovalReturn(store: store, owner: owner))
+        await fulfillment(of: [entered], timeout: 5)
+        let original = store.accountContext
+        await store.signOut()
+        XCTAssertNotEqual(store.accountContext, original)
+        response?.resume(returning: MeshApprovalReturnStatus(state: "received", delivery: returnedApproval()))
+        response = nil
+        await work.value
+        XCTAssertNil(model.pending)
+        model.releasePresentation(owner)
     }
 
     func testOtherWindowCannotCancelWorkOrClearTheOwnersPreview() async throws {

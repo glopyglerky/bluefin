@@ -15,9 +15,15 @@ async fn displayed_invitation_delivers_one_durable_receipt_and_can_be_replaced()
     let first = DeviceIdentity::from_seed([23; 32]).unwrap();
     let second = DeviceIdentity::from_seed([24; 32]).unwrap();
     let bind = ([127, 0, 0, 1], 0).into();
-    let host = DeviceLinkHost::issue(&issuer, bind, Vec::new())
+    let host = DeviceLinkHost::issue_with_lifetime(&issuer, bind, Vec::new(), 7_200)
         .await
         .unwrap();
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let remaining = host.invitation().expires_at_unix_ms as u128 - now_ms;
+    assert!((7_190_000..=7_200_000).contains(&remaining));
     let code = host.invitation().to_code().unwrap();
     let link = format!("bluefin://connect/{code}");
     let images = [QrTheme::bluefin_light(), QrTheme::bluefin_dark()].map(|theme| {

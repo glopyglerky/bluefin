@@ -1,8 +1,21 @@
 //! Native app-level iroh transport with a mandatory inner PQ mutual TLS session.
 //! This module never opens or configures a system VPN.
+#[path = "approval_return_runtime.rs"]
+pub mod approval_return;
 #[path = "device_link_runtime.rs"]
 pub mod device_link;
 mod identity;
+mod installation;
+#[cfg(feature = "mesh-protocols")]
+pub mod mesh_blobs;
+#[cfg(feature = "mesh-protocols")]
+pub mod mesh_gossip;
+#[cfg(feature = "lan-discovery")]
+pub mod mesh_lan;
+#[cfg(feature = "mesh-protocols")]
+mod mesh_protocol_platform;
+#[cfg(feature = "mesh-protocols")]
+pub mod mesh_runtime;
 #[path = "peer_media_runtime.rs"]
 pub mod peer_media;
 #[cfg(feature = "native-account")]
@@ -29,7 +42,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_rustls::{TlsAcceptor, TlsConnector, TlsStream};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
-const PEER_RELAY_START_WAIT: Duration = Duration::from_secs(3);
 const FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 type QuicIo = tokio::io::Join<iroh::endpoint::RecvStream, iroh::endpoint::SendStream>;
 
@@ -137,6 +149,7 @@ impl AuthenticatedDevice {
 #[derive(Clone)]
 pub struct PqcEndpoint {
     endpoint: Endpoint,
+    lease: Arc<installation::Lease>,
     identity: DeviceIdentity,
     relay_policy: RelayPolicy,
     service: Option<String>,
@@ -168,21 +181,18 @@ impl PqcEndpoint {
         relay_only: bool,
     ) -> Result<Self> {
         tls::provider()?;
-        let builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
-            .clear_address_lookup()
-            .clear_relay_transports()
-            .secret_key(identity.iroh_secret()?)
-            .relay_mode(relay_policy.mode()?)
-            .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
-            .transport_config(quic_transport());
-        let builder = if relay_only {
-            builder.clear_ip_transports()
-        } else {
-            builder
-        };
-        let endpoint = builder.bind().await.map_err(|_| Error::Network)?;
+        let lease = installation::acquire(
+            identity.iroh_secret()?,
+            &relay_policy,
+            None,
+            relay_only,
+            None,
+        )
+        .await?;
+        let endpoint = lease.endpoint();
         Ok(Self {
             endpoint,
+            lease,
             identity: identity.clone(),
             relay_policy,
             service: None,
@@ -196,11 +206,19 @@ impl PqcEndpoint {
         service: &str,
     ) -> Result<Self> {
         let server = Self::bind_server(identity, bind, relays, service).await?;
-        // Account invitations still require a live relay before signing routes.
-        if !server.relay_policy.allowed.is_empty() {
-            tokio::time::timeout(HANDSHAKE_TIMEOUT, server.endpoint.online())
-                .await
-                .map_err(|_| Error::Timeout)?;
+        let readiness = async {
+            // Account invitations still require a live relay before signing routes.
+            if !server.relay_policy.allowed.is_empty() {
+                tokio::time::timeout(HANDSHAKE_TIMEOUT, server.endpoint.online())
+                    .await
+                    .map_err(|_| Error::Timeout)?;
+            }
+            server.ready_peer_address().await.map(|_| ())
+        }
+        .await;
+        if let Err(error) = readiness {
+            server.close().await;
+            return Err(error);
         }
         Ok(server)
     }
@@ -225,22 +243,13 @@ impl PqcEndpoint {
         }
         let relay_policy = RelayPolicy::allowlist(relays)?;
         let server_config = tls::server(identity, service)?;
-        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal)
-            .clear_address_lookup()
-            .clear_relay_transports()
-            .clear_ip_transports()
-            .secret_key(routing_key)
-            .bind_addr(bind)
-            .map_err(|_| Error::InvalidFields)?
-            .relay_mode(relay_policy.mode()?)
-            .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
-            .transport_config(quic_transport())
-            .alpns(vec![service.as_bytes().to_vec()])
-            .bind()
-            .await
-            .map_err(|_| Error::Network)?;
+        let lease =
+            installation::acquire(routing_key, &relay_policy, Some(bind), false, Some(service))
+                .await?;
+        let endpoint = lease.endpoint();
         Ok(Self {
             endpoint,
+            lease,
             identity: identity.clone(),
             relay_policy,
             service: Some(service.to_owned()),
@@ -253,7 +262,7 @@ impl PqcEndpoint {
         *self.endpoint.id().as_bytes()
     }
     pub fn is_closed(&self) -> bool {
-        self.endpoint.is_closed()
+        self.lease.is_closed()
     }
     /// Platform path/foreground notifications supplement iroh's own monitor.
     /// Existing connections retain their identity and can migrate in place.
@@ -284,6 +293,9 @@ impl PqcEndpoint {
         addresses
     }
     pub fn server_address(&self) -> Result<ServerAddress> {
+        if self.is_closed() {
+            return Err(Error::Closed);
+        }
         let service = self.service.clone().ok_or(Error::ServiceMismatch)?;
         // A saved descriptor must outlive the current home-relay connection.
         // Keep all configured server hints in canonical order. Clients still
@@ -300,26 +312,28 @@ impl PqcEndpoint {
         Ok(address)
     }
 
-    /// A standalone peer can use its direct routes while configured relays
-    /// are unavailable. Only advertise relays that have registered it.
+    /// Preserve configured relay hints even before their registration completes.
+    /// A direct-only wildcard listener still waits for a real interface address.
     async fn ready_peer_address(&self) -> Result<ServerAddress> {
-        if !self.relay_policy.allowed.is_empty() {
-            let _ = tokio::time::timeout(PEER_RELAY_START_WAIT, self.endpoint.online()).await;
+        if self.relay_policy.allowed.is_empty() {
+            let mut addresses = self.endpoint.watch_addr();
+            tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+                loop {
+                    if self.is_closed() {
+                        return Err(Error::Closed);
+                    }
+                    if !self.direct_addresses().is_empty() {
+                        return Ok(());
+                    }
+                    addresses.updated().await.map_err(|_| Error::Closed)?;
+                }
+            })
+            .await
+            .map_err(|_| Error::Timeout)??;
         }
-        let ready_relays: Vec<_> = self
-            .endpoint
-            .home_relay_status()
-            .get()
-            .into_iter()
-            .filter(|relay| relay.is_connected())
-            .map(|relay| relay.url().to_string())
-            .collect();
-        let mut address = self.server_address()?;
-        address
-            .relay_urls
-            .retain(|relay| ready_relays.contains(relay));
-        address.validate()?;
-        Ok(address)
+        // The independent receiver policy still decides which configured hints
+        // it permits. Current relay availability cannot erase a saved route.
+        self.server_address()
     }
     pub async fn connect(&self, invite: &ConnectInvite) -> Result<PqcConnection> {
         let now = SystemTime::now()
@@ -329,6 +343,9 @@ impl PqcEndpoint {
         self.connect_server(&invite.server_address()).await
     }
     pub async fn connect_server(&self, address: &ServerAddress) -> Result<PqcConnection> {
+        if self.is_closed() {
+            return Err(Error::Closed);
+        }
         let address = self.relay_policy.permitted_routes(address)?;
         let id =
             EndpointId::from_bytes(&address.endpoint_id).map_err(|_| Error::InvalidIdentity)?;
@@ -353,6 +370,7 @@ impl PqcEndpoint {
             if outer.remote_id() != id || outer.alpn() != address.service.as_bytes() {
                 return Err(Error::Authentication);
             }
+            let owner = self.lease.track(&outer)?;
             let (send, recv) = outer.open_bi().await.map_err(|_| Error::Network)?;
             let io = tokio::io::join(recv, send);
             let name = rustls::pki_types::ServerName::try_from(tls::SERVER_NAME)
@@ -375,6 +393,7 @@ impl PqcEndpoint {
                 stream: TlsStream::Client(stream),
                 outer,
                 _endpoint: self.endpoint.clone(),
+                _owner: owner,
                 binding,
                 peer_device: None,
                 failed: false,
@@ -384,14 +403,16 @@ impl PqcEndpoint {
             .await
             .map_err(|_| Error::Timeout)?
     }
-    /// Returns before doing either handshake. The listener reserves a bounded
-    /// slot before calling authenticate; a slow peer cannot block new accepts.
+    /// Receives an outer connection from the bounded installation router.
+    /// The service reserves its own slot before authenticate performs inner PQ
+    /// TLS; a slow peer cannot block other services or their accept queues.
     pub async fn incoming(&self) -> Result<PendingConnection> {
         let config = self.server_config.clone().ok_or(Error::ServiceMismatch)?;
         let service = self.service.clone().ok_or(Error::ServiceMismatch)?;
-        let incoming = self.endpoint.accept().await.ok_or(Error::Closed)?;
+        let (incoming, owner) = self.lease.incoming().await?;
         Ok(PendingConnection {
             incoming,
+            owner,
             endpoint: self.endpoint.clone(),
             config,
             service,
@@ -400,34 +421,43 @@ impl PqcEndpoint {
     pub async fn accept(&self) -> Result<PqcConnection> {
         self.incoming().await?.authenticate().await
     }
-    /// Closes active connections and unblocks accept. The listener owner joins
-    /// its own spawned tasks and drops endpoint clones during shutdown.
+    /// Retires this lease's listener and channels. Other client and protocol
+    /// leases keep the installation alive. The last lease closes its endpoint.
     pub async fn close(&self) {
-        self.endpoint.close().await;
+        self.lease.close().await;
     }
 }
 
 /// An unverified incoming transport. It has no device identity and cannot
 /// carry application frames until authenticate completes the full PQ handshake.
 pub struct PendingConnection {
-    incoming: iroh::endpoint::Incoming,
+    incoming: iroh::endpoint::Connection,
+    owner: installation::ChannelOwner,
     endpoint: Endpoint,
     config: Arc<rustls::ServerConfig>,
     service: String,
 }
 impl PendingConnection {
+    /// Untrusted outer transport key for rate limiting only. Application
+    /// authorization still requires the complete inner PQ authentication.
+    pub(crate) fn remote_endpoint_id(&self) -> [u8; 32] {
+        *self.incoming.remote_id().as_bytes()
+    }
+
     pub fn refuse(self) {
-        self.incoming.refuse();
+        self.incoming
+            .close(1u32.into(), b"service admission refused");
     }
     pub async fn authenticate(self) -> Result<PqcConnection> {
         let Self {
             incoming,
+            owner,
             endpoint,
             config,
             service,
         } = self;
         let future = async move {
-            let outer = incoming.await.map_err(|_| Error::Network)?;
+            let outer = incoming;
             if outer.alpn() != service.as_bytes() {
                 return Err(Error::ServiceMismatch);
             }
@@ -462,6 +492,7 @@ impl PendingConnection {
                 stream: TlsStream::Server(stream),
                 outer,
                 _endpoint: endpoint,
+                _owner: owner,
                 binding,
                 peer_device,
                 failed: false,
@@ -479,6 +510,7 @@ pub struct PqcConnection {
     stream: TlsStream<QuicIo>,
     outer: iroh::endpoint::Connection,
     _endpoint: Endpoint,
+    _owner: installation::ChannelOwner,
     binding: [u8; 32],
     peer_device: Option<AuthenticatedDevice>,
     failed: bool,
@@ -510,7 +542,7 @@ impl PqcConnection {
         }
         self.send_frame(&protocol::encode(value)?).await
     }
-    async fn send_frame(&mut self, bytes: &[u8]) -> Result<()> {
+    pub(crate) async fn send_frame(&mut self, bytes: &[u8]) -> Result<()> {
         if self.failed {
             return Err(Error::Closed);
         }
@@ -544,7 +576,7 @@ impl PqcConnection {
         }
         result
     }
-    async fn receive_frame(&mut self) -> Result<Vec<u8>> {
+    pub(crate) async fn receive_frame(&mut self) -> Result<Vec<u8>> {
         if self.failed {
             return Err(Error::Closed);
         }
@@ -573,11 +605,24 @@ impl PqcConnection {
         self.outer.close(1u32.into(), b"protocol closed");
     }
     pub async fn close(&mut self) {
-        let _ = tokio::time::timeout(Duration::from_secs(2), self.stream.shutdown()).await;
+        // QUIC shutdown only queues FIN. Give the final response the same
+        // bounded delivery window as a frame before closing its outer channel.
+        // A short cleanup timeout must not truncate an in-budget cellular pause.
+        if !self.failed {
+            let _ = tokio::time::timeout(FRAME_TIMEOUT, async {
+                if self.stream.shutdown().await.is_ok() {
+                    let _ = self.stream.get_ref().0.writer().stopped().await;
+                }
+            })
+            .await;
+        }
         self.failed = true;
         self.outer.close(0u32.into(), b"closed");
     }
 }
+
+#[cfg(test)]
+mod close_delivery_tests;
 
 #[cfg(test)]
 mod server_address_tests;
@@ -711,28 +756,9 @@ mod relay_probe_tests {
             .expect("the intended listener must have an approved relay route");
         tls::provider().expect("strict PQ provider is unavailable");
         let identity = DeviceIdentity::generate().expect("ephemeral probe identity unavailable");
-        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal)
-            .clear_address_lookup()
-            .clear_ip_transports()
-            .clear_relay_transports()
-            .secret_key(
-                identity
-                    .iroh_secret()
-                    .expect("ephemeral routing key unavailable"),
-            )
-            .relay_mode(policy.mode().expect("approved relay mode unavailable"))
-            .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
-            .transport_config(quic_transport())
-            .bind()
+        let endpoint = PqcEndpoint::relay_only_client(&identity, policy)
             .await
             .expect("relay-only diagnostic endpoint could not bind");
-        let endpoint = PqcEndpoint {
-            endpoint,
-            identity,
-            relay_policy: policy,
-            service: None,
-            server_config: None,
-        };
         let started = std::time::Instant::now();
         let result = tokio::time::timeout(Duration::from_secs(30), async {
             if !endpoint.endpoint.bound_sockets().is_empty() {

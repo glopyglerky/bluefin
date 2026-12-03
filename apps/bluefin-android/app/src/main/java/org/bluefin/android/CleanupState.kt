@@ -99,9 +99,9 @@ internal interface CleanupStore {
 
 /** Validate UI arguments before owner lookup, playback admission or protected writes. */
 internal fun validateAccountCall(operation: String, fields: JSONObject) {
-    require(operation !in setOf("login", "androidSignOut", "meshNativeCreate", "meshNativeInspect", "meshNativeStep", "meshNativeCallback", "meshNativeSession", "meshNativePasskeyOptions", "meshNativeCredential",
+    require(operation !in setOf("login", "androidSignOut", "meshNativeCreate", "meshNativeRequestAccess", "meshNativeApprovalStatus", "meshNativeInspect", "meshNativeStep", "meshNativeCallback", "meshNativeSession", "meshNativePasskeyOptions", "meshNativeCredential",
         "meshSessionAdmit", "meshSessionOwner",
-        "meshRevoke", "meshLocalSignOut", "meshIdentityCreate", "meshBegin", "meshDeviceEnroll", "meshFinishPrepare", "meshFinish", "meshStatus", "meshRequestIdCreate")) { "Use the account connection or sign-out action" }
+        "meshRevoke", "meshLocalSignOut", "meshIdentityCreate", "meshBegin", "meshDeviceEnroll", "meshDeviceEnrollResolve", "meshDeviceEnrollRejectionValidate", "meshApprovalReturnPrepare", "meshApprovalReturnListen", "meshApprovalReturnStatus", "meshApprovalReturnPersisted", "meshApprovalReturnCancel", "meshApprovalReturnDeliver", "meshFinishPrepare", "meshFinish", "meshStatus", "meshRequestIdCreate")) { "Use the account connection or sign-out action" }
     // UI fields cannot replace captured authentication or supply restoration debt.
     require(fields.keys().asSequence().none { it in setOf("token", "userId", "deviceId", "server", "cleanupResources", "cleanupServerRevoked",
         "mesh", "meshSessionId", "meshOwner", "deviceSeed", "serverAddress", "sessionId", "apiOrigin", "requestId", "relayAllowlist", "allowLocalHttp") }) { "Captured account fields cannot be replaced" }

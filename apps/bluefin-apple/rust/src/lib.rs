@@ -13,6 +13,7 @@ use std::{
 use url::Url;
 mod catalog_library;
 mod client_platform;
+mod connected_library_device;
 mod discovery;
 mod free_libraries;
 mod home;
@@ -26,6 +27,7 @@ mod mesh_device_link;
 mod mesh_discovery;
 mod mesh_native;
 mod mesh_onboarding;
+mod mesh_protocols;
 mod music_assistant;
 mod music_library;
 mod music_services;
@@ -43,6 +45,7 @@ mod public_access;
 mod public_catalog;
 mod public_lyrics;
 mod public_music;
+mod public_progress;
 mod room_projection;
 mod room_requests;
 mod search;
@@ -57,6 +60,15 @@ const INPUT_MAX: usize = 65536;
 const MUSIC_INPUT_MAX: usize = bluefin_contract::music_services::MAX_REQUEST_BYTES;
 const LIBRARY_INPUT_MAX: usize = bluefin_contract::unified_music::MAX_REQUEST_BYTES;
 const RESPONSE_MAX: usize = 8 * 1024 * 1024;
+/// A full device snapshot can contain a 4 MiB verified file plus bounded grants.
+/// Other native operations retain their existing response ceiling.
+pub fn response_size_limit(operation: &str) -> usize {
+    if operation == "connectedLibraryDevice" {
+        16 * 1024 * 1024
+    } else {
+        RESPONSE_MAX
+    }
+}
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static HTTP_CLIENT: OnceLock<Result<Client>> = OnceLock::new();
 type Result<T> = std::result::Result<T, String>;
@@ -343,6 +355,8 @@ fn response_json(response: reqwest::blocking::Response) -> Result<Value> {
 /// Account authority comes from the current authenticated session. A public
 /// receiving-device request only selects the key that the issuer approves.
 fn mesh_account_invite_body(v: &Value) -> Result<Value> {
+    let lifetime = bluefin_mesh_connect::connect_window_seconds(v.get("lifetimeSeconds"))
+        .map_err(|_| err("Choose a connection code duration between 30 seconds and 2 hours."))?;
     if let Some(code) = v.get("deviceRequest") {
         if v.get("deviceFingerprint").is_some() {
             return Err(err("Use one receiving-device request."));
@@ -361,8 +375,11 @@ fn mesh_account_invite_body(v: &Value) -> Result<Value> {
         let code = request
             .to_code()
             .map_err(|_| err("Invalid device request."))?;
+        let remaining = (request.expires_at_unix_ms - now)
+            .div_ceil(1_000)
+            .clamp(30, bluefin_mesh_connect::MAX_CONNECT_WINDOW_SECONDS);
         return Ok(json!({"intent":"device_approval","deviceRequest":code,
-            "lifetimeSeconds":300,"includeImages":false}));
+            "lifetimeSeconds":remaining,"includeImages":false}));
     }
     if let Some(fingerprint) = v.get("deviceFingerprint") {
         let fingerprint = fingerprint
@@ -373,10 +390,10 @@ fn mesh_account_invite_body(v: &Value) -> Result<Value> {
         }
         return Ok(
             json!({"intent":"device_approval","deviceFingerprint":fingerprint,
-            "lifetimeSeconds":300,"includeImages":false}),
+            "lifetimeSeconds":lifetime,"includeImages":false}),
         );
     }
-    Ok(json!({"intent":"login","lifetimeSeconds":600,"includeImages":false}))
+    Ok(json!({"intent":"device_connect","lifetimeSeconds":lifetime,"includeImages":false}))
 }
 
 fn count(v: &Value, k: &str, default: u64, max: u64) -> Result<u64> {
@@ -665,6 +682,31 @@ fn plan_playback(api: &Api<'_>, info: &Value) -> Result<Value> {
 /// JSON interface, also useful for non-FFI hosts. Synchronous and bounded.
 pub fn call(v: &Value) -> Result<Value> {
     let op = text(v, "operation")?;
+    if op == "connectedLibraryDevice" {
+        return connected_library_device::call(v);
+    }
+    if matches!(
+        op,
+        "meshProtocolsStart"
+            | "meshProtocolsPeers"
+            | "meshProtocolsJoin"
+            | "meshProtocolsLeave"
+            | "meshProtocolsStatus"
+            | "meshProtocolsEvents"
+            | "meshProtocolsNotify"
+            | "meshProtocolsImport"
+            | "meshProtocolsGrant"
+            | "meshProtocolsFetch"
+            | "meshProtocolsRevoke"
+            | "meshProtocolsRevokePeer"
+            | "meshProtocolsNetworkChanged"
+            | "meshProtocolsStop"
+            | "meshProtocolsLanAdvertise"
+            | "meshProtocolsLanProbe"
+            | "meshProtocolsLanProbeDarwin"
+    ) {
+        return mesh_protocols::call(v, op);
+    }
     if matches!(
         op,
         "youtubePublicPrepare"
@@ -769,7 +811,9 @@ pub fn call(v: &Value) -> Result<Value> {
         op,
         "peerMediaRecipient"
             | "peerMediaShare"
+            | "peerMediaShares"
             | "peerMediaRevoke"
+            | "peerMediaRevokePeer"
             | "peerMediaOpen"
             | "peerMediaRead"
             | "peerMediaClose"
@@ -812,6 +856,8 @@ pub fn call(v: &Value) -> Result<Value> {
         op,
         "meshNativeCreate"
             | "meshNativeInspect"
+            | "meshNativeRequestAccess"
+            | "meshNativeApprovalStatus"
             | "meshNativeStep"
             | "meshNativeCallback"
             | "meshNativePasskeyOptions"
@@ -819,6 +865,17 @@ pub fn call(v: &Value) -> Result<Value> {
             | "meshNativeSession"
     ) {
         return mesh_native::call(v, op);
+    }
+    if matches!(
+        op,
+        "meshApprovalReturnPrepare"
+            | "meshApprovalReturnListen"
+            | "meshApprovalReturnStatus"
+            | "meshApprovalReturnPersisted"
+            | "meshApprovalReturnDeliver"
+            | "meshApprovalReturnCancel"
+    ) {
+        return bluefin_mesh_connect::account::call(v);
     }
     if matches!(op, "meshLanDecode" | "meshLanRefresh") {
         return mesh_discovery::call(v, op);
@@ -830,8 +887,9 @@ pub fn call(v: &Value) -> Result<Value> {
             | "meshRevoke"
             | "meshIdentityCreate"
             | "meshDeviceEnroll"
+            | "meshDeviceEnrollResolve"
+            | "meshDeviceEnrollRejectionValidate"
             | "meshBegin"
-            | "meshDeviceEnroll"
             | "meshPasskeyOptions"
             | "meshPasskeyRequestValidate"
             | "meshPasskeyCredentialValidate"
@@ -851,7 +909,8 @@ pub fn call(v: &Value) -> Result<Value> {
     }
     if matches!(
         op,
-        "meshDeviceLinkIssue"
+        "meshDeviceLinkPublicIdentity"
+            | "meshDeviceLinkIssue"
             | "meshDeviceLinkStatus"
             | "meshDeviceLinkRetire"
             | "meshDeviceLinkClaimPrepare"
@@ -941,6 +1000,10 @@ pub fn call(v: &Value) -> Result<Value> {
             return Err(err("Iroh probe feature not built; media route unqualified"));
         }
     }
+    if op == "playbackProxyFailure" {
+        let failure = stream::last_failure(text(v, "proxyId")?)?;
+        return Ok(json!({ "failure": failure }));
+    }
     if op == "stopPlaybackProxy" {
         playback_resources::stop_proxy(v)?;
         return Ok(json!({"stopped":true}));
@@ -977,6 +1040,9 @@ pub fn call(v: &Value) -> Result<Value> {
     }
     if op == "youtubePrepare" {
         return youtube::prepare(&api);
+    }
+    if matches!(op, "youtubeHostedEligibility" | "youtubeHostedBrowse") {
+        return youtube::hosted_call(&api, op);
     }
     if op == "meshAccountInvite" {
         // Native views render the same returned link locally; route replacement only needs the code.
@@ -1385,11 +1451,18 @@ fn envelope(input: &[u8]) -> Value {
             v["operation"].as_str(),
             Some(
                 "stopPlaybackProxy"
+                    | "meshProtocolsStop"
+                    | "meshProtocolsLeave"
+                    | "meshProtocolsRevoke"
+                    | "meshProtocolsRevokePeer"
+                    | "meshProtocolsNetworkChanged"
                     | "downloadCancel"
                     | "freeLibraryCancel"
                     | "meshDeviceLinkRetire"
+                    | "meshApprovalReturnCancel"
                     | "peerMediaClose"
                     | "peerMediaRevoke"
+                    | "peerMediaRevokePeer"
                     | "peerStorageStop"
                     | "peerStorageRevokePeer"
                     | "downloadRemove"
@@ -1476,9 +1549,9 @@ pub unsafe extern "C" fn bluefin_decode_qr_image(input: *const u8, len: usize) -
 /// Existing network operations retain their separate 64 KiB envelope limit.
 #[no_mangle]
 pub unsafe extern "C" fn bluefin_call(input: *const c_char) -> *mut c_char {
-    let result = std::panic::catch_unwind(|| {
+    let (result, input_len) = std::panic::catch_unwind(|| {
         if input.is_null() {
-            return json!({"ok":false,"error":"Null input"});
+            return (json!({"ok":false,"error":"Null input"}), 0);
         }
         let mut n = 0;
         while n <= LIBRARY_INPUT_MAX {
@@ -1488,13 +1561,26 @@ pub unsafe extern "C" fn bluefin_call(input: *const c_char) -> *mut c_char {
             n += 1;
         }
         if n > LIBRARY_INPUT_MAX {
-            return json!({"ok":false,"error":"Input too large"});
+            return (json!({"ok":false,"error":"Input too large"}), 0);
         }
-        envelope(unsafe { std::slice::from_raw_parts(input.cast::<u8>(), n) })
+        (
+            envelope(unsafe { std::slice::from_raw_parts(input.cast::<u8>(), n) }),
+            n,
+        )
     })
-    .unwrap_or_else(|_| json!({"ok":false,"error":"Client internal failure"}));
+    .unwrap_or_else(|_| (json!({"ok":false,"error":"Client internal failure"}), 0));
     let mut out = result.to_string();
-    if out.len() > RESPONSE_MAX {
+    let limit = if out.len() > RESPONSE_MAX && input_len > 0 && input_len <= INPUT_MAX {
+        serde_json::from_slice::<Value>(unsafe {
+            std::slice::from_raw_parts(input.cast::<u8>(), input_len)
+        })
+        .ok()
+        .map(|value| response_size_limit(value["operation"].as_str().unwrap_or_default()))
+        .unwrap_or(RESPONSE_MAX)
+    } else {
+        RESPONSE_MAX
+    };
+    if out.len() > limit {
         out = "{\"ok\":false,\"error\":\"Response too large\"}".into();
     }
     // serde_json escapes NUL, so construction cannot fail.

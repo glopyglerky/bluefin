@@ -511,6 +511,172 @@ mod tests {
         assert_eq!(std::fs::read(fixture.0.join("song.wav")).unwrap(), wav);
     }
 
+    fn peer_offer(fixture: &Fixture, item: &Value, seed: &str, recipient_seed: &str) -> Value {
+        let catalog = call(&fixture.input(), "ownedLibraryList").unwrap();
+        let recipient = crate::call(&json!({
+            "operation":"peerMediaRecipient", "deviceSeed":recipient_seed,
+        }))
+        .unwrap();
+        let mut request = fixture.input();
+        request["operation"] = json!("peerMediaShare");
+        request["libraryId"] = catalog["libraryId"].clone();
+        request["expectedRevision"] = catalog["revision"].clone();
+        request["itemId"] = item.clone();
+        request["deviceSeed"] = json!(seed);
+        request["recipient"] = recipient;
+        request["durationSeconds"] = json!(60);
+        let mut offer = crate::call(&request).unwrap();
+        let listener: std::net::SocketAddr = offer["share"]["address"]["direct_addresses"][0]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        offer["share"]["address"]["direct_addresses"] =
+            json!([format!("127.0.0.1:{}", listener.port())]);
+        offer
+    }
+
+    fn peer_open(seed: &str, offer: &Value) -> Value {
+        crate::call(&json!({
+            "operation":"peerMediaOpen", "deviceSeed":seed, "share":offer["share"],
+        }))
+        .unwrap()["handle"]
+            .clone()
+    }
+
+    fn peer_read(handle: &Value) -> Result<Value> {
+        crate::call(&json!({
+            "operation":"peerMediaRead", "handle":handle, "offset":0, "count":12,
+        }))
+    }
+
+    fn peer_revoke(offer: &Value) {
+        crate::call(&json!({
+            "operation":"peerMediaRevoke", "grantId":offer["share"]["grant_id"],
+        }))
+        .unwrap();
+    }
+
+    #[test]
+    fn peer_media_native_three_devices_keep_independent_shares_and_readers() {
+        let fixture = Fixture::new();
+        let imported = call(&fixture.import(), "ownedLibraryImport").unwrap();
+        let a = "a1".repeat(32);
+        let b = "a2".repeat(32);
+        let c = "a3".repeat(32);
+        let ab = peer_offer(&fixture, &imported["itemId"], &a, &b);
+        let ac = peer_offer(&fixture, &imported["itemId"], &a, &c);
+        assert_ne!(ab["share"]["grant_id"], ac["share"]["grant_id"]);
+        assert_eq!(ab["share"]["address"], ac["share"]["address"]);
+        let list = crate::call(&json!({"operation":"peerMediaShares","deviceSeed":a})).unwrap();
+        assert_eq!(list["shares"].as_array().unwrap().len(), 2);
+        assert!(list.to_string().find("libraryRoot").is_none());
+        assert_eq!(
+            crate::call(&json!({"operation":"peerMediaShares","deviceSeed":c})).unwrap()["shares"],
+            json!([])
+        );
+
+        let b_read = peer_open(&b, &ab);
+        let b_second = peer_open(&b, &ab);
+        let c_read = peer_open(&c, &ac);
+        std::thread::scope(|scope| {
+            let read_b = scope.spawn(|| peer_read(&b_read));
+            let read_c = scope.spawn(|| peer_read(&c_read));
+            assert_eq!(
+                read_b.join().unwrap().unwrap(),
+                read_c.join().unwrap().unwrap()
+            );
+        });
+        crate::call(&json!({"operation":"peerMediaClose","handle":b_second})).unwrap();
+        assert!(peer_read(&b_read).is_ok());
+        assert!(peer_read(&c_read).is_ok());
+
+        // A different local identity cannot retire A's grant through a scoped call.
+        crate::call(&json!({
+            "operation":"peerMediaRevoke", "deviceSeed":c,
+            "grantId":ab["share"]["grant_id"],
+        }))
+        .unwrap();
+        assert!(peer_read(&b_read).is_ok());
+        peer_revoke(&ab);
+        assert!(peer_read(&b_read).is_err());
+        assert!(peer_read(&c_read).is_ok());
+
+        let ab_again = peer_offer(&fixture, &imported["itemId"], &a, &b);
+        let b_again = peer_open(&b, &ab_again);
+        assert!(peer_read(&b_again).is_ok());
+        let catalog = call(&fixture.input(), "ownedLibraryList").unwrap();
+        let mut remove = fixture.input();
+        remove["libraryId"] = catalog["libraryId"].clone();
+        remove["expectedRevision"] = catalog["revision"].clone();
+        remove["itemId"] = imported["itemId"].clone();
+        call(&remove, "ownedLibraryRemove").unwrap();
+        assert!(peer_read(&b_again).is_err());
+        assert!(peer_read(&c_read).is_err());
+        assert_eq!(
+            crate::call(&json!({"operation":"peerMediaShares","deviceSeed":a})).unwrap()["shares"],
+            json!([])
+        );
+        assert_eq!(
+            std::fs::read(fixture.0.join("song.wav")).unwrap(),
+            b"RIFF0000WAVEdataexampleaudio"
+        );
+    }
+
+    #[test]
+    fn peer_media_native_peer_revocation_keeps_other_peers_and_owners_active() {
+        let source_a = Fixture::new();
+        let source_b = Fixture::new();
+        let source_c = Fixture::new();
+        let imported_a = call(&source_a.import(), "ownedLibraryImport").unwrap();
+        let imported_b = call(&source_b.import(), "ownedLibraryImport").unwrap();
+        let imported_c = call(&source_c.import(), "ownedLibraryImport").unwrap();
+        let a = "b1".repeat(32);
+        let b = "b2".repeat(32);
+        let c = "b3".repeat(32);
+        let ab = peer_offer(&source_a, &imported_a["itemId"], &a, &b);
+        let ac = peer_offer(&source_a, &imported_a["itemId"], &a, &c);
+        let ba = peer_offer(&source_b, &imported_b["itemId"], &b, &a);
+        let ca = peer_offer(&source_c, &imported_c["itemId"], &c, &a);
+        let b_from_a = peer_open(&b, &ab);
+        let c_from_a = peer_open(&c, &ac);
+        let a_from_b = peer_open(&a, &ba);
+        let a_from_c = peer_open(&a, &ca);
+        for handle in [&b_from_a, &c_from_a, &a_from_b, &a_from_c] {
+            assert!(peer_read(handle).is_ok());
+        }
+        let peer_b =
+            crate::call(&json!({"operation":"peerMediaRecipient","deviceSeed":b})).unwrap();
+        crate::call(&json!({
+            "operation":"peerMediaRevokePeer", "deviceSeed":a, "peer":peer_b,
+        }))
+        .unwrap();
+        assert!(peer_read(&b_from_a).is_err());
+        assert!(peer_read(&a_from_b).is_err());
+        assert!(peer_read(&c_from_a).is_ok());
+        assert!(peer_read(&a_from_c).is_ok());
+        let shares_a = crate::call(&json!({"operation":"peerMediaShares","deviceSeed":a})).unwrap();
+        assert_eq!(shares_a["shares"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            shares_a["shares"][0]["share"]["grant_id"],
+            ac["share"]["grant_id"]
+        );
+        // A's local revocation never mutates B's independent grant authority.
+        assert_eq!(
+            crate::call(&json!({"operation":"peerMediaShares","deviceSeed":b})).unwrap()["shares"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        for offer in [&ac, &ba, &ca] {
+            peer_revoke(offer);
+        }
+        for handle in [&c_from_a, &a_from_c] {
+            crate::call(&json!({"operation":"peerMediaClose","handle":handle})).unwrap();
+        }
+    }
+
     #[test]
     fn local_import_survives_reopen_and_deduplicates_without_an_account() {
         let fixture = Fixture::new();

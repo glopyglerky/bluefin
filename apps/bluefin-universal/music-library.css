@@ -5,9 +5,9 @@
 .unified-music-search{display:flex}.unified-music-search input{width:100%;font:inherit}
 .unified-music-categories{display:flex;gap:.4rem;overflow-x:auto;padding:.15rem 0 .4rem}
 .unified-music-categories button{flex:0 0 auto;min-height:44px;padding:.5rem .85rem;border-radius:999px}
-.unified-music-categories [aria-pressed="true"]{background:var(--accent);color:var(--on-accent,#fff)}
+.unified-music-categories [aria-pressed="true"]{background:var(--accent);color:var(--on-primary,#061727)}
 .unified-music-results,.unified-music-recommendations{display:grid;gap:0;border-radius:var(--radius,16px);overflow:hidden}
-.unified-music-row{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;padding:.85rem .2rem;border-bottom:1px solid var(--separator,rgba(127,127,127,.24))}
+.unified-music-row{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;padding:.85rem .2rem;border-bottom:1px solid var(--line,#8289a5)}
 .unified-music-row .grow{min-width:0}.unified-music-row small{display:block;overflow-wrap:anywhere;margin-block:.15rem}
 .unified-music-title{font-weight:600;text-align:start;min-height:44px;padding:.3rem 0;max-width:100%;overflow-wrap:anywhere}
 .unified-source-choices{display:flex;flex-wrap:wrap;gap:.5rem;width:100%;padding-block:.3rem}

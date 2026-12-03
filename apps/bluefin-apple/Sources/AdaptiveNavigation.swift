@@ -11,7 +11,15 @@ private struct BluefinExploreKey: EnvironmentKey {
     static let defaultValue: ((BluefinCategory) -> Void)? = nil
 }
 
+private struct BluefinLandscapeShelvesKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
+    var bluefinLandscapeShelves: Bool {
+        get { self[BluefinLandscapeShelvesKey.self] }
+        set { self[BluefinLandscapeShelvesKey.self] = newValue }
+    }
     var bluefinExplore: ((BluefinCategory) -> Void)? {
         get { self[BluefinExploreKey.self] }
         set { self[BluefinExploreKey.self] = newValue }
@@ -287,22 +295,6 @@ private struct TVDescriptionScreen: View {
     }
 }
 
-struct TVDetailAction: View {
-    let title: String
-    let symbol: String
-    var prominent = false
-    @Environment(\.isFocused) private var focused
-
-    var body: some View {
-        Label(title, systemImage: symbol)
-            .font(.callout.weight(prominent ? .bold : .medium))
-            .foregroundStyle(focused ? BluefinStyle.onPrimary : BluefinStyle.text)
-            .padding(.horizontal, 24).padding(.vertical, 14)
-            .background(focused ? BluefinStyle.primaryFill : BluefinStyle.secondaryBackground.opacity(0.95), in: Capsule())
-            .overlay { Capsule().strokeBorder(BluefinStyle.controlBorder.opacity(focused ? 0 : 1), lineWidth: 1) }
-    }
-}
-
 @available(tvOS 16, *)
 struct TVMediaNavigation<Content: View>: View {
     @Binding var path: [MediaDestination]
@@ -332,46 +324,22 @@ private struct TVBackControl: ViewModifier {
     func body(content: Content) -> some View {
         content
             .safeAreaInset(edge: .top, spacing: 0) {
-                HStack {
-                    TVBackButton(action: goBack)
-                        .frame(width: 154, height: 58)
+                HStack(spacing: BluefinTVLayout.controlSpacing) {
+                    Button(action: goBack) { Label("Back", systemImage: "chevron.left") }
+                        .accessibilityIdentifier("bluefinBack")
                     if let showHome {
                         Button(action: showHome) { Label("Home", systemImage: "house") }
-                            .buttonStyle(.bordered)
                             .accessibilityIdentifier("bluefinHome")
                     }
                     Spacer()
-                }.padding(.horizontal, 32).padding(.vertical, 10)
-                    .background(BluefinStyle.background)
+                }
+                .bluefinActionStyle()
+                .padding(.horizontal, BluefinTVLayout.contentInset)
+                .padding(.vertical, 12)
+                .focusSection()
             }
             .onExitCommand(perform: goBack)
     }
-}
-
-private struct TVBackButton: UIViewRepresentable {
-    let action: () -> Void
-
-    final class Coordinator {
-        var action: () -> Void
-        init(action: @escaping () -> Void) { self.action = action }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
-
-    func makeUIView(context: Context) -> UIButton {
-        var style = UIButton.Configuration.gray()
-        style.title = "Back"
-        style.image = UIImage(systemName: "chevron.left")
-        style.imagePadding = 8
-        style.cornerStyle = .capsule
-        let button = UIButton(configuration: style)
-        button.accessibilityIdentifier = "bluefinBack"
-        let coordinator = context.coordinator
-        button.addAction(UIAction { [weak coordinator] _ in coordinator?.action() }, for: .primaryActionTriggered)
-        return button
-    }
-
-    func updateUIView(_ button: UIButton, context: Context) { context.coordinator.action = action }
 }
 #endif
 
@@ -391,6 +359,68 @@ private struct BluefinHomeControl: ViewModifier {
 }
 
 extension View {
+    /// TV tasks need a landscape screen. Phones retain their native sheet and
+    /// dismissal lifecycle, including picker-to-passkey handoffs.
+    @ViewBuilder func bluefinUtilityPresentation<Item: Identifiable, Content: View>(
+        item: Binding<Item?>, onDismiss: (() -> Void)? = nil,
+        @ViewBuilder content: @escaping (Item) -> Content
+    ) -> some View {
+        #if os(tvOS)
+        fullScreenCover(item: item, onDismiss: onDismiss) { destination in
+            content(destination).background(BluefinBackground())
+        }
+        #else
+        sheet(item: item, onDismiss: onDismiss, content: content)
+        #endif
+    }
+
+    @ViewBuilder func bluefinUtilityPresentation<Content: View>(
+        isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+        #if os(tvOS)
+        fullScreenCover(isPresented: isPresented, onDismiss: onDismiss) {
+            content().background(BluefinBackground())
+        }
+        #else
+        sheet(isPresented: isPresented, onDismiss: onDismiss, content: content)
+        #endif
+    }
+
+    /// One presented Connect route owns its Back and Done actions at every step.
+    @ViewBuilder func bluefinConnectControls(back: (() -> Void)? = nil,
+                                            done: @escaping () -> Void) -> some View {
+        #if os(tvOS)
+        safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                if let back {
+                    Button(action: back) { Label("Back", systemImage: "chevron.left") }
+                        .accessibilityIdentifier("bluefinConnectBack")
+                }
+                Spacer()
+                Button("Done", action: done).accessibilityIdentifier("bluefinConnectDone")
+            }
+            .bluefinActionStyle()
+            .padding(.horizontal, BluefinTVLayout.contentInset).padding(.vertical, 12)
+            .focusSection()
+        }
+        .onExitCommand { if let back { back() } else { done() } }
+        #else
+        navigationBarBackButtonHidden(back != nil)
+            .toolbar {
+                if let back {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(action: back) { Label("Back", systemImage: "chevron.left") }
+                            .accessibilityIdentifier("bluefinConnectBack")
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", action: done).accessibilityIdentifier("bluefinConnectDone")
+                }
+            }
+        #endif
+    }
+
     @ViewBuilder func bluefinNavigationChrome() -> some View {
         #if os(iOS)
         if #available(iOS 26, *) {
@@ -403,6 +433,11 @@ extension View {
         #else
         self
         #endif
+    }
+
+    @ViewBuilder func bluefinNavigationTitle(_ title: String, visible: Bool) -> some View {
+        if visible { navigationTitle(title) }
+        else { self }
     }
 
     @ViewBuilder func bluefinBackNavigation(_ action: (() -> Void)? = nil) -> some View {
@@ -449,7 +484,7 @@ struct TVWelcomeView: View {
                             Text("Bluefin").font(.system(size: 56, weight: .bold, design: .rounded))
                         }.accessibilityAddTraits(.isHeader)
                         VStack(spacing: 24) {
-                            Text("Scan a Bluefin QR code or enter its connection code. Your device confirms or creates your passkey here.")
+                            Text("Scan a Bluefin QR code or enter its connection code. Bluefin automatically creates or reuses this device’s built-in identity key.")
                                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
                             Button { meshPairing = true } label: {
                                 AccountActionLabel(title: store.requiresNativeReconnect
@@ -666,9 +701,6 @@ struct TVHomeView: View {
     @EnvironmentObject private var store: LibraryStore
     @Binding var shelfItem: MediaItem?
     @ObservedObject var sports: SportsStore
-    var openSearch: () -> Void = {}
-    var openCollections: () -> Void = {}
-    var openAccount: () -> Void = {}
 
     private var shelfIsPresented: Binding<Bool> {
         Binding(get: { shelfItem != nil }, set: { if !$0 { shelfItem = nil } })
@@ -690,67 +722,61 @@ struct TVHomeView: View {
 
     private var home: some View {
         GeometryReader { viewport in
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 42) {
-                HStack(spacing: 22) {
-                    Text("Home")
-                        .font(.largeTitle.bold())
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("homeHeading")
-                    Spacer()
-                    Button(action: openSearch) { Label("Search", systemImage: "magnifyingglass") }.accessibilityIdentifier("openSearch")
-                    Button(action: openCollections) { Label("Collections", systemImage: "square.stack") }.accessibilityIdentifier("openCollections")
-                    Button(action: openAccount) { Label("Account", systemImage: "person.crop.circle") }.accessibilityIdentifier("openAccount")
-                }.buttonStyle(.bordered).padding(.horizontal, 32).focusSection()
-                if store.preview {
-                    Label("Sample library", systemImage: "sparkles")
-                        .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 32)
-                }
-                if let featured = store.home.featured { TVFeaturedItem(item: featured) }
-                if (store.loading || (!store.initialHomeLoaded && !store.preview)) && store.home.latest.isEmpty && store.home.resume.isEmpty && store.home.nextUp.isEmpty {
-                    ProgressView("Loading your library").padding(.horizontal, 32)
-                }
-                if !store.home.resume.isEmpty { MediaShelf(title: "Continue watching", items: store.home.resume, landscape: true) }
-                if !store.home.nextUp.isEmpty { MediaShelf(title: "Up next", items: store.home.nextUp, landscape: true) }
-                ForEach(store.home.recommendations) { shelf in
-                    if !shelf.items.isEmpty { MediaShelf(title: shelf.title, items: shelf.items) }
-                }
-                let movies = store.home.latest.filter { $0.Type == "Movie" }
-                let shows = store.home.latest.filter { ["Series", "Season", "Episode"].contains($0.Type ?? "") }
-                if !movies.isEmpty { MediaShelf(title: store.homeFromCatalog ? "Movies" : "Recently added movies", items: movies) }
-                if !shows.isEmpty { MediaShelf(title: store.homeFromCatalog ? "TV Shows" : "Recently added shows", items: shows) }
-                if !store.preview { HomePersonalSources() }
-                if let issue = store.libraryProblem {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Label(issue, systemImage: "arrow.clockwise").font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                        Button("Refresh library") { Task { await store.refresh() } }.disabled(store.loading)
-                    }.padding(.horizontal, 32)
-                }
-                if !store.preview {
-                    NavigationLink(destination: FreeLibraryDirectoryView()) {
-                        Label("Free libraries", systemImage: "books.vertical")
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: BluefinTVLayout.sectionSpacing) {
+                    BluefinTVBrandHeading()
+                    if store.preview {
+                        Label("Sample library", systemImage: "sparkles")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .padding(.horizontal, BluefinTVLayout.contentInset)
                     }
-                    .buttonStyle(.bordered)
-                    .padding(.horizontal, 32)
-                    .accessibilityIdentifier("homeFreeLibraries")
-                }
-                if !store.preview {
-                    FreeLibraryShelves(scope: .all, viewport: viewport.size)
-                    if sports.feed == nil {
-                        NavigationLink(destination: SportsDashboard(sports: sports).bluefinBackNavigation()) {
-                            Label("Sports guide", systemImage: "sportscourt")
-                        }.buttonStyle(.bordered).padding(.horizontal, 32)
+                    if let featured = store.home.resume.first ?? store.home.featured {
+                        TVFeaturedItem(item: featured, height: min(460, max(320, viewport.size.height * 0.46)))
                     }
-                    SportsHomeSection(sports: sports)
-                }
-                NavigationLink(destination: LibrarySourcePicker().bluefinBackNavigation()) {
-                    Label("Add to Library", systemImage: "plus.circle")
-                }
-                .buttonStyle(.bordered)
-                .padding(.horizontal, 32)
-                .accessibilityIdentifier("homeAddToLibrary")
-            }.padding(.vertical, 28)
-        }
+                    if (store.loading || (!store.initialHomeLoaded && !store.preview)) && store.home.latest.isEmpty && store.home.resume.isEmpty && store.home.nextUp.isEmpty {
+                        ProgressView("Loading your library").padding(.horizontal, BluefinTVLayout.contentInset)
+                    }
+                    if !store.home.resume.isEmpty { MediaShelf(title: "Continue watching", items: store.home.resume, landscape: true) }
+                    if !store.home.nextUp.isEmpty { MediaShelf(title: "Up next", items: store.home.nextUp, landscape: true) }
+                    ForEach(store.home.recommendations) { shelf in
+                        if !shelf.items.isEmpty { MediaShelf(title: shelf.title, items: shelf.items) }
+                    }
+                    let movies = store.home.latest.filter { $0.Type == "Movie" }
+                    let shows = store.home.latest.filter { ["Series", "Season", "Episode"].contains($0.Type ?? "") }
+                    if !movies.isEmpty { MediaShelf(title: store.homeFromCatalog ? "Movies" : "Recently added movies", items: movies) }
+                    if !shows.isEmpty { MediaShelf(title: store.homeFromCatalog ? "TV Shows" : "Recently added shows", items: shows) }
+                    if !store.preview { HomePersonalSources() }
+                    if let issue = store.libraryProblem {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Label(issue, systemImage: "arrow.clockwise").font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                            Button("Refresh library") { Task { await store.refresh() } }.disabled(store.loading)
+                        }.padding(.horizontal, BluefinTVLayout.contentInset)
+                    }
+                    if !store.preview {
+                        NavigationLink(destination: FreeLibraryDirectoryView()) {
+                            Label("Free libraries", systemImage: "books.vertical")
+                        }
+                        .bluefinActionStyle()
+                        .padding(.horizontal, BluefinTVLayout.contentInset)
+                        .accessibilityIdentifier("homeFreeLibraries")
+                    }
+                    if !store.preview {
+                        FreeLibraryShelves(scope: .all, viewport: viewport.size)
+                        if sports.feed == nil {
+                            NavigationLink(destination: SportsDashboard(sports: sports).bluefinBackNavigation()) {
+                                Label("Sports guide", systemImage: "sportscourt")
+                            }.bluefinActionStyle().padding(.horizontal, BluefinTVLayout.contentInset)
+                        }
+                        SportsHomeSection(sports: sports)
+                    }
+                    NavigationLink(destination: LibrarySourcePicker().bluefinBackNavigation()) {
+                        Label("Add to Library", systemImage: "plus.circle")
+                    }
+                    .bluefinActionStyle()
+                    .padding(.horizontal, BluefinTVLayout.contentInset)
+                    .accessibilityIdentifier("homeAddToLibrary")
+                }.padding(.vertical, 24)
+            }
         }
         .background(BluefinBackground())
     }
@@ -759,31 +785,34 @@ struct TVHomeView: View {
 private struct TVFeaturedItem: View {
     @EnvironmentObject private var store: LibraryStore
     let item: MediaItem
+    let height: CGFloat
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            Artwork(item: item, backdrop: true, thumbnailWidth: 1440)
-            LinearGradient(colors: [BluefinStyle.deepNavy.opacity(0.88), BluefinStyle.deepNavy.opacity(0.16), .clear],
+            Artwork(item: item, backdrop: true, thumbnailWidth: 1440, showsFallbackSymbol: false)
+            LinearGradient(colors: [BluefinStyle.deepNavy.opacity(0.97), BluefinStyle.deepNavy.opacity(0.50), .clear],
                            startPoint: .bottomLeading, endPoint: .topTrailing)
             VStack(alignment: .leading, spacing: 14) {
-                Text(item.displayTitle).font(.system(size: 50, weight: .bold)).lineLimit(2)
+                Text(item.displayTitle).font(.largeTitle.weight(.bold)).lineLimit(2)
                 if !item.displaySubtitle.isEmpty { Text(item.displaySubtitle).font(.callout).foregroundStyle(BluefinStyle.moonSilver.opacity(0.8)) }
                 if let overview = item.Overview, !overview.isEmpty {
-                    Text(overview).font(.system(size: 22)).foregroundStyle(BluefinStyle.moonSilver.opacity(0.85)).lineLimit(2).frame(maxWidth: 780, alignment: .leading)
+                    Text(overview).font(.body).foregroundStyle(BluefinStyle.moonSilver.opacity(0.9)).lineLimit(2).frame(maxWidth: 780, alignment: .leading)
                 }
                 HStack(spacing: 20) {
                     if !item.isContainer {
                         Button { Task { await store.play(item) } } label: {
                             Label(item.resumeTicks > 0 ? "Resume" : "Play", systemImage: "play.fill")
-                        }.buttonStyle(.borderedProminent).tint(BluefinStyle.primaryFill).foregroundStyle(BluefinStyle.onPrimary).disabled(store.startingPlayback)
+                        }.bluefinActionStyle(primary: true).disabled(store.startingPlayback)
                     }
                     MediaNavigationLink(destination: .detail(item)) {
                         Text(item.Type == "Series" ? "Episodes" : "Details")
-                    }.buttonStyle(.bordered).tint(BluefinStyle.moonSilver).foregroundStyle(BluefinStyle.moonSilver)
+                    }.bluefinActionStyle()
                 }
-            }.foregroundStyle(BluefinStyle.moonSilver).padding(42)
-        }.frame(height: 520).clipShape(RoundedRectangle(cornerRadius: 28))
-            .padding(.horizontal, 32)
+                .environment(\.colorScheme, .dark)
+                .focusSection()
+            }.foregroundStyle(BluefinStyle.moonSilver).padding(36)
+        }.frame(height: height).clipShape(RoundedRectangle(cornerRadius: 28))
+            .padding(.horizontal, BluefinTVLayout.contentInset)
     }
 }
 
@@ -801,7 +830,7 @@ struct TVVideoLibrary: View {
 
     var body: some View {
         let collections = store.libraries.filter { $0.CollectionType == kind.collectionType }
-        ItemGrid(title: kind.title, parent: nil, includeItemTypes: kind.itemType)
+        ItemGrid(title: kind.title, parent: nil, includeItemTypes: kind.itemType, showsHeading: false)
             .safeAreaInset(edge: .top) {
                 if collections.count > 1 {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -809,9 +838,9 @@ struct TVVideoLibrary: View {
                             ForEach(collections) { collection in
                                 MediaNavigationLink(destination: .collection(title: collection.title, parent: collection, types: kind.itemType)) {
                                     Label(collection.title, systemImage: kind.icon)
-                                }.buttonStyle(.bordered)
+                                }.bluefinActionStyle()
                             }
-                        }.padding(.horizontal, 34).padding(.vertical, 10)
+                        }.padding(.horizontal, BluefinTVLayout.contentInset).padding(.vertical, 10)
                     }.background(BluefinStyle.background).focusSection()
                 }
             }
@@ -878,3 +907,13 @@ struct TVEpisodeShelf: View {
     }
 }
 #endif
+
+extension View {
+    @ViewBuilder func bluefinMediaCardStyle() -> some View {
+        #if os(tvOS)
+        buttonStyle(.card).tint(BluefinStyle.brand).foregroundStyle(BluefinStyle.text)
+        #else
+        buttonStyle(.plain)
+        #endif
+    }
+}

@@ -149,7 +149,7 @@ export function SportsDiscoveryView({client, palette, backAction, onOpenSource, 
     const lostRow = screen.focus.startsWith('row-') && !controls.current.has(screen.focus);
     if (restoredPage.current === focusPage && !returnToRow && !lostRow) return;
     if (window && !window.known && screen.focus.startsWith('row-')) return;
-    const saved = returnToRow?.screen === screen && returnToRow.visit === visit && returnToRow.page === shown
+    const saved = returnToRow && returnToRow.screen === screen && returnToRow.visit === visit && returnToRow.page === shown
       ? returnToRow : null;
     const offset = saved?.offset ?? screen.scrollY;
     const frame = requestAnimationFrame(() => {

@@ -60,7 +60,7 @@ test('stop while waiting for worker activation prevents registration',async()=>{
 });
 test('a different controller never receives authorization and activation times out',async()=>{
   const s=setup({foreignWorker:true});
-  await assert.rejects(s.start(),/media worker did not activate/);
+  await assert.rejects(s.start(),/Close all Bluefin tabs and windows/);
   assert.equal(s.listeners.size,0);
   assert.deepEqual(s.foreignMessages,[]);
   assert.equal(s.plays.length,0);

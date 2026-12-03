@@ -51,6 +51,11 @@ fn lifecycle_controls_bypass_busy_ffi_admission_without_admitting_remote_work() 
         "meshRevoke",
         "meshBegin",
         "meshDeviceEnroll",
+        "meshDeviceEnrollResolve",
+        "meshApprovalReturnPrepare",
+        "meshApprovalReturnListen",
+        "meshApprovalReturnDeliver",
+        "meshApprovalReturnPersisted",
     ] {
         let request = serde_json::to_vec(&json!({"operation":operation})).unwrap();
         assert_eq!(
@@ -59,6 +64,15 @@ fn lifecycle_controls_bypass_busy_ffi_admission_without_admitting_remote_work() 
             "local lifecycle exemption must not grant remote request admission"
         );
     }
+    let cancellation = crate::envelope(br#"{"operation":"meshApprovalReturnCancel"}"#);
+    assert_eq!(
+        cancellation["ok"], false,
+        "Invalid cleanup still fails validation"
+    );
+    assert_ne!(
+        cancellation["error"], "Client busy",
+        "Local cancellation cannot wait behind remote admission"
+    );
     super::close_resources().unwrap();
 }
 
@@ -297,4 +311,94 @@ fn captured_apple_api_and_deferred_ffi_mutations_stay_retired_after_local_signou
     incoming.abort();
     runtime.block_on(endpoint.close());
     crate::mesh_connection::close_resources().unwrap();
+}
+
+#[test]
+fn device_enrollment_rejection_requires_the_exact_saved_operation_and_key() {
+    use bluefin_mesh_connect::native::DeviceIdentity;
+    use bluefin_mesh_connect::protocol::Request;
+    use bluefin_mesh_connect::{ConnectInvite, InviteIntent};
+    use sha2::{Digest, Sha256};
+    let _ffi = crate::tests::FFI_TEST_LOCK.lock().unwrap();
+    let device = DeviceIdentity::from_seed([73; 32]).unwrap();
+    let invitation = ConnectInvite {
+        authority_id: [1; 32],
+        authority_generation: 1,
+        authority_epoch: [2; 32],
+        endpoint_id: [3; 32],
+        server_certificate_sha256: [4; 32],
+        invitation_id: [5; 32],
+        secret: [6; 32],
+        expires_at_unix_ms: 1,
+        service: "bluefin/connect/1".into(),
+        intent: InviteIntent::DeviceConnect,
+        account_hint: Some([7; 32]),
+        relay_urls: vec![],
+        direct_addresses: vec!["127.0.0.1:1".parse().unwrap()],
+    };
+    let request = Request::DeviceEnroll {
+        request_id: [8; 32],
+        invitation: invitation.clone(),
+        device_label: "Bluefin test device".into(),
+    };
+    let fingerprint: [u8; 32] = Sha256::digest(device.public_key()).into();
+    let rejection = json!({"kind":"device_enroll_rejected",
+        "requestId":super::hex(&request.request_id()),
+        "requestHash":super::hex(&request.fingerprint().unwrap()),
+        "invitationId":super::hex(&invitation.invitation_id),
+        "deviceFingerprint":super::hex(&fingerprint)});
+    let input = json!({"operation":"meshDeviceEnrollRejectionValidate",
+        "deviceSeed":super::hex(&[73;32]), "code":invitation.to_code().unwrap(),
+        "requestId":super::hex(&request.request_id()), "deviceLabel":"Bluefin test device",
+        "rejection":rejection});
+    let output = crate::envelope(&serde_json::to_vec(&input).unwrap());
+    assert_eq!(output["ok"], true);
+    assert_eq!(output["value"], rejection);
+    for field in [
+        "requestId",
+        "requestHash",
+        "invitationId",
+        "deviceFingerprint",
+    ] {
+        let mut changed = input.clone();
+        changed["rejection"][field] = json!("9".repeat(64));
+        assert_eq!(
+            crate::envelope(&serde_json::to_vec(&changed).unwrap())["ok"],
+            false,
+            "{field}"
+        );
+    }
+    for (field, value) in [
+        ("deviceSeed", json!(super::hex(&[74; 32]))),
+        ("requestId", json!("9".repeat(64))),
+        ("deviceLabel", json!("A different device")),
+    ] {
+        let mut changed = input.clone();
+        changed[field] = value;
+        assert_eq!(
+            crate::envelope(&serde_json::to_vec(&changed).unwrap())["ok"],
+            false,
+            "{field}"
+        );
+    }
+    let mut other_invitation = invitation;
+    other_invitation.secret = [9; 32];
+    let mut changed = input.clone();
+    changed["code"] = json!(other_invitation.to_code().unwrap());
+    assert_eq!(
+        crate::envelope(&serde_json::to_vec(&changed).unwrap())["ok"],
+        false
+    );
+    for invalid in [json!({"kind":"unavailable"}), json!({"kind":"used"}), {
+        let mut extra = rejection.clone();
+        extra["session"] = json!({"kind":"session"});
+        extra
+    }] {
+        let mut changed = input.clone();
+        changed["rejection"] = invalid;
+        assert_eq!(
+            crate::envelope(&serde_json::to_vec(&changed).unwrap())["ok"],
+            false
+        );
+    }
 }

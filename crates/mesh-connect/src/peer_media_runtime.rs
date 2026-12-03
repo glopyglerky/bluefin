@@ -1,33 +1,35 @@
-//! Foreground, one-owner reads of a single locally owned media resource.
+//! Independently authorized reads of locally owned media resources.
 //! A recipient profile is approved out of band by the local owner. A share
 //! address or grant ID alone is insufficient to authorize any read.
 
 use super::{DeviceIdentity, PqcConnection, PqcEndpoint, RelayPolicy};
+#[path = "native/media_group.rs"]
+mod group;
 use crate::{
     Error, Result, ServerAddress, protocol,
     resource_grant::{Grant, Liveness, Scope, Subject, authorize},
 };
 #[cfg(target_arch = "wasm32")]
 use n0_future::{
-    task::{JoinHandle, JoinSet, spawn},
+    task::{JoinHandle, spawn},
     time::{Instant, sleep_until, timeout},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(target_arch = "wasm32")]
+use std::future::Future;
 use std::net::SocketAddr;
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use subtle::ConstantTimeEq;
 use tokio::sync::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::{
-    task::{JoinHandle, JoinSet, spawn},
+    task::{JoinHandle, spawn},
     time::{Instant, sleep_until, timeout},
 };
 
 const SERVICE: &str = "bluefin/peer-media/1";
 pub const MAX_READ: usize = protocol::MAX_FRAME_BYTES - 1;
-const MAX_CONNECTIONS: usize = 4;
 const SEND_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_LIFETIME: Duration = Duration::from_secs(30 * 60);
 
@@ -110,11 +112,19 @@ struct Authority {
     deadline: Instant,
     live: Mutex<Liveness>,
     read: Box<Reader>,
+    retirement: tokio::sync::watch::Sender<bool>,
+    channels: Arc<tokio::sync::Semaphore>,
+}
+
+impl Authority {
+    fn retired(&self) -> bool {
+        *self.retirement.borrow()
+    }
 }
 
 pub struct PeerMediaHost {
     share: Share,
-    endpoint: PqcEndpoint,
+    group: Arc<group::Group>,
     authority: Arc<Authority>,
     worker: JoinHandle<()>,
 }
@@ -134,10 +144,10 @@ impl PeerMediaHost {
         read: impl Fn(u64, &mut [u8]) -> std::io::Result<usize> + Send + Sync + 'static,
     ) -> Result<Self> {
         validate_input(approved, resource, lifetime)?;
-        let endpoint = PqcEndpoint::bind_server(identity, bind, relays, SERVICE).await?;
-        Self::start_endpoint(
+        Self::start_group(
             identity,
-            endpoint,
+            Some(bind),
+            relays,
             approved,
             resource,
             lifetime,
@@ -162,10 +172,10 @@ impl PeerMediaHost {
         F: Future<Output = std::io::Result<Vec<u8>>> + 'static,
     {
         validate_input(approved, resource, lifetime)?;
-        let endpoint = PqcEndpoint::device_server(identity, relays, SERVICE).await?;
-        Self::start_endpoint(
+        Self::start_group(
             identity,
-            endpoint,
+            None,
+            relays,
             approved,
             resource,
             lifetime,
@@ -174,54 +184,41 @@ impl PeerMediaHost {
         .await
     }
 
-    async fn start_endpoint(
+    async fn start_group(
         identity: &DeviceIdentity,
-        endpoint: PqcEndpoint,
+        bind: Option<SocketAddr>,
+        relays: Vec<String>,
         approved: Recipient,
         resource: [u8; 32],
         lifetime: Duration,
         read: Box<Reader>,
     ) -> Result<Self> {
-        let prepared = async {
-            let owner = Recipient::from_device(identity)?.subject();
-            let mut grant_id = [0; 32];
-            getrandom::fill(&mut grant_id).map_err(|_| Error::Randomness)?;
-            if grant_id == [0; 32] {
-                return Err(Error::Randomness);
-            }
-            let address = endpoint.ready_peer_address().await?;
-            Ok((owner, grant_id, address))
-        }
-        .await;
-        let (owner, grant_id, address) = match prepared {
-            Ok(value) => value,
+        let authority = authority(identity, approved, resource, lifetime, read)?;
+        let group = group::register(identity, bind, relays, &authority).await?;
+        let grant_id = authority.grant.id;
+        let address = match group.endpoint.ready_peer_address().await {
+            Ok(address) => address,
             Err(error) => {
-                endpoint.close().await;
+                authority.retirement.send_replace(true);
+                group::retire(&group, &grant_id).await;
                 return Err(error);
             }
         };
-        let started = Instant::now();
-        let authority = Arc::new(Authority {
-            grant: Grant {
-                id: grant_id,
-                issuer: owner,
-                subject: approved.subject(),
-                resource,
-                scope: Scope::MediaRead,
-                generation: 1,
-                not_before_ms: 0,
-                expires_ms: lifetime.as_millis() as u64,
-            },
-            owner,
-            started,
-            deadline: started + lifetime,
-            live: Mutex::new(Liveness::Active { generation: 1 }),
-            read,
+        let deadline = authority.deadline;
+        let expiring = Arc::downgrade(&authority);
+        let retiring_group = Arc::downgrade(&group);
+        let worker = spawn(async move {
+            sleep_until(deadline).await;
+            if let Some(authority) = expiring.upgrade() {
+                authority.retirement.send_replace(true);
+            }
+            if let Some(group) = retiring_group.upgrade() {
+                group::retire(&group, &grant_id).await;
+            }
         });
-        let worker = spawn(serve(endpoint.clone(), authority.clone()));
         Ok(Self {
             share: Share { address, grant_id },
-            endpoint,
+            group,
             authority,
             worker,
         })
@@ -238,75 +235,68 @@ impl PeerMediaHost {
     }
 
     pub fn is_active(&self) -> bool {
-        !self.worker.is_finished() && Instant::now() < self.authority.deadline
+        !self.worker.is_finished()
+            && !self.authority.retired()
+            && Instant::now() < self.authority.deadline
     }
 
     pub async fn revoke(mut self) {
         *self.authority.live.lock().await = Liveness::Revoked;
-        self.endpoint.close().await;
+        self.authority.retirement.send_replace(true);
+        self.worker.abort();
+        group::retire(&self.group, &self.share.grant_id).await;
         let _ = (&mut self.worker).await;
     }
 }
 
 impl Drop for PeerMediaHost {
     fn drop(&mut self) {
+        self.authority.retirement.send_replace(true);
+        self.group.remove(&self.share.grant_id);
         self.worker.abort();
     }
 }
 
-async fn serve(endpoint: PqcEndpoint, authority: Arc<Authority>) {
-    let mut tasks = JoinSet::new();
-    let deadline = sleep_until(authority.deadline);
-    let mut deadline = std::pin::pin!(deadline);
-    enum Event {
-        Expired,
-        Completed,
-        Incoming(Box<Result<super::PendingConnection>>),
+fn authority(
+    identity: &DeviceIdentity,
+    approved: Recipient,
+    resource: [u8; 32],
+    lifetime: Duration,
+    read: Box<Reader>,
+) -> Result<Arc<Authority>> {
+    let owner = Recipient::from_device(identity)?.subject();
+    let mut id = [0; 32];
+    getrandom::fill(&mut id).map_err(|_| Error::Randomness)?;
+    if id == [0; 32] {
+        return Err(Error::Randomness);
     }
-    loop {
-        let incoming = endpoint.incoming();
-        let mut incoming = std::pin::pin!(incoming);
-        let event = std::future::poll_fn(|cx| {
-            if deadline.as_mut().poll(cx).is_ready() {
-                return std::task::Poll::Ready(Event::Expired);
-            }
-            if !tasks.is_empty() {
-                let completed = tasks.join_next();
-                let mut completed = std::pin::pin!(completed);
-                if completed.as_mut().poll(cx).is_ready() {
-                    return std::task::Poll::Ready(Event::Completed);
-                }
-            }
-            incoming
-                .as_mut()
-                .poll(cx)
-                .map(|incoming| Event::Incoming(Box::new(incoming)))
-        })
-        .await;
-        match event {
-            Event::Expired => break,
-            Event::Completed => (),
-            Event::Incoming(incoming) => {
-                let Ok(incoming) = *incoming else { break };
-                if tasks.len() >= MAX_CONNECTIONS {
-                    incoming.refuse();
-                    continue;
-                }
-                let authority = Arc::clone(&authority);
-                tasks.spawn(async move {
-                    if let Ok(mut connection) = incoming.authenticate().await {
-                        let _ = serve_reads(&mut connection, &authority).await;
-                        connection.close().await;
-                    }
-                });
-            }
-        }
-    }
-    tasks.shutdown().await;
-    endpoint.close().await;
+    let started = Instant::now();
+    Ok(Arc::new(Authority {
+        grant: Grant {
+            id,
+            issuer: owner,
+            subject: approved.subject(),
+            resource,
+            scope: Scope::MediaRead,
+            generation: 1,
+            not_before_ms: 0,
+            expires_ms: lifetime.as_millis() as u64,
+        },
+        owner,
+        started,
+        deadline: started + lifetime,
+        live: Mutex::new(Liveness::Active { generation: 1 }),
+        read,
+        retirement: tokio::sync::watch::channel(false).0,
+        channels: Arc::new(tokio::sync::Semaphore::new(4)),
+    }))
 }
 
-async fn serve_reads(connection: &mut PqcConnection, authority: &Authority) -> Result<()> {
+async fn serve_reads(
+    connection: &mut PqcConnection,
+    authority: &Authority,
+    mut first: Option<Read>,
+) -> Result<()> {
     let peer = Recipient {
         endpoint_id: *connection.outer.remote_id().as_bytes(),
         certificate_sha256: connection
@@ -316,12 +306,16 @@ async fn serve_reads(connection: &mut PqcConnection, authority: &Authority) -> R
     }
     .subject();
     loop {
-        let request: Read = connection.receive().await?;
+        let request: Read = match first.take() {
+            Some(request) => request,
+            None => connection.receive().await?,
+        };
         // A revoke waits for this bounded emission before returning. Subsequent
         // reads cannot emit bytes. The deadline cancels a send still in flight.
         let live = authority.live.lock().await;
         let now_ms = authority.started.elapsed().as_millis() as u64;
-        let allowed = bool::from(request.grant_id.ct_eq(&authority.grant.id))
+        let allowed = !authority.retired()
+            && bool::from(request.grant_id.ct_eq(&authority.grant.id))
             && request.count > 0
             && request.count <= MAX_READ
             && request.offset.checked_add(request.count as u64).is_some()
@@ -364,7 +358,8 @@ async fn serve_reads(connection: &mut PqcConnection, authority: &Authority) -> R
         // have blocked. Never poll a positive send with an already expired
         // deadline: a zero timeout can still poll an immediately ready future.
         if frame[0] == 1
-            && (Instant::now() >= authority.deadline
+            && (authority.retired()
+                || Instant::now() >= authority.deadline
                 || !authorize(
                     Some(&authority.grant),
                     authority.owner,

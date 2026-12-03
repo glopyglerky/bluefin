@@ -123,27 +123,27 @@
       "observedAt": "2026-11-29",
       "upstreamSnapshot": "college-football-summary.json",
       "upstreamSha256": "82538c7f5f5450b02318bc9700110433ee005c7dbd9bd29e0e8eda796d3ca94f",
-      "fixtureSha256": "54027000cab788c1d454e845cc295e7b4a35243175dc60fd2d94ccaa4066c35a",
-      "bytes": 79369,
-      "reduction": "Exact factual identity/stat/score/position structure retained. Articles, news, video and unrelated fields removed. Play text replaced with explicitly synthetic Fixture play <provider ID> labels. Header league identity and competition status are retained from the same verified snapshot."
+      "fixtureSha256": "45179444c56a827847185901427c5f38be9c8d514255f53c176b76f328b8ce54",
+      "bytes": 79130,
+      "reduction": "Exact factual identity/stat/score/position structure retained. Articles, news, video and unrelated fields removed. Play text replaced with explicitly synthetic Fixture play <provider ID> labels."
     },
     {
       "file": "laliga-summary.json",
       "observedAt": "2026-11-29",
       "upstreamSnapshot": "laliga-summary.json",
       "upstreamSha256": "a925e827554782ff34421672d9570863c5d2caed5d217aebfbbdaf576f2520c7",
-      "fixtureSha256": "b6846346161a0d0ba175a1ae4ed604d4e7872eb0189f7e81fff8cf528d18dca2",
-      "bytes": 11163,
-      "reduction": "Exact factual identity/stat/score/position structure retained. Articles, news, video and unrelated fields removed. Play text replaced with explicitly synthetic Fixture play <provider ID> labels. Header league identity and competition status are retained from the same verified snapshot."
+      "fixtureSha256": "6152e6b2eeaa43eab291bc26e2313beab29fb0d6c029e05897d0ebe8ed3f154d",
+      "bytes": 10931,
+      "reduction": "Exact factual identity/stat/score/position structure retained. Articles, news, video and unrelated fields removed. Play text replaced with explicitly synthetic Fixture play <provider ID> labels."
     },
     {
       "file": "womens-basketball-summary.json",
       "observedAt": "2026-11-29",
       "upstreamSnapshot": "womens-basketball-summary.json",
       "upstreamSha256": "e9df51187c1b6c89518cb530237a6ee217097cdbc2eb1c2868bcffca97470d57",
-      "fixtureSha256": "a3eb44ac04806bd4c856c0c66367ed7804e00e5ed23d32390ca5b9a58bce0117",
-      "bytes": 117080,
-      "reduction": "Exact factual identity/stat/score/position structure retained. Articles, news, video and unrelated fields removed. Play text replaced with explicitly synthetic Fixture play <provider ID> labels. Header league identity and competition status are retained from the same verified snapshot."
+      "fixtureSha256": "11b92ad77907df463f09a9167fa89dafbb5512a0effa21fcbb3fc297eab17a37",
+      "bytes": 116693,
+      "reduction": "Exact factual identity/stat/score/position structure retained. Articles, news, video and unrelated fields removed. Play text replaced with explicitly synthetic Fixture play <provider ID> labels."
     }
   ]
 }

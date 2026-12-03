@@ -49,13 +49,13 @@ import kotlinx.coroutines.launch
     }
     LaunchedEffect(coordinator) { action { catalog = coordinator.importedAudio() } }
     LaunchedEffect(query) { visible = 20 }
-    val canChange = !busy && !unavailable && view != null && !view.pending
+    val canChange = !busy && !unavailable && view != null
     HorizontalDivider()
     Text("Share a local song", style = MaterialTheme.typography.titleLarge)
-    Text("Choose an imported audio file and one linked device. Its song code allows playback for up to ten minutes while Bluefin stays open.")
+    Text("Choose an imported audio file and a linked device. You can share with several devices at once and stop each share separately. Each song code allows playback for up to ten minutes while Bluefin stays open.")
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    view?.music?.sharing?.let { active ->
+    view?.music?.shares?.forEach { active ->
         Text("Sharing " + active.offer.item.title + " with " + active.peer.label)
         if (active.expiresAtUnixMs > System.currentTimeMillis()) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -91,7 +91,7 @@ import kotlinx.coroutines.launch
                 Text(track.format.uppercase() + " · imported on this device", style = MaterialTheme.typography.bodySmall)
             }
             TextButton(onClick = { selectedPeer?.let { selection = it to track } },
-                enabled = canChange && selectedPeer in view?.peers.orEmpty() && view?.music?.sharing == null) { Text("Share") }
+                enabled = canChange && selectedPeer in view?.peers.orEmpty() && view!!.music.shares.size < peerAudioMaximumShares) { Text("Share") }
             TextButton(onClick = { removal = track }, enabled = canChange) { Text("Remove") }
         }
     }
@@ -129,7 +129,7 @@ import kotlinx.coroutines.launch
     }
     removal?.let { track ->
         AlertDialog(onDismissRequest = { removal = null }, title = { Text("Remove imported audio?") },
-            text = { Text("Remove " + track.title + " from Bluefin and stop its active share. The original selected file stays on your device.") },
+            text = { Text("Remove " + track.title + " from Bluefin and stop all of its active shares. The original selected file stays on your device.") },
             confirmButton = { TextButton(onClick = { removal = null; scope.launch { action { catalog = coordinator.removeAudio(track.id) } } }) { Text("Remove import") } },
             dismissButton = { TextButton(onClick = { removal = null }) { Text("Keep import") } })
     }

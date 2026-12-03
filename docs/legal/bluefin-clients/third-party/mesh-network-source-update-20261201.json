@@ -1,0 +1,510 @@
+{
+  "schema": "bluefin-mesh-network-source-update/v1",
+  "date": "2026-12-01",
+  "scope": "Original legal texts and source identity for the Iroh 1.4.2 security update and native LAN discovery. Earlier inventories and build receipts remain bound to their original sources. This is not a claim of target link membership, packaging, or installed acceptance.",
+  "transport": "The custom pinned PQ authentication and Bluefin protocol handlers remain required. Native OS adapters supply Apple and Android LAN discovery; mdns-sd is selected by native desktop and NAS integrations.",
+  "packages": [
+    {
+      "package": "flume",
+      "version": "0.12.0",
+      "declared_license": "Apache-2.0/MIT",
+      "repository": "https://github.com/zesterer/flume",
+      "archive_url": "https://static.crates.io/crates/flume/flume-0.12.0.crate",
+      "archive_sha256": "5e139bc46ca777eb5efaf62df0ab8cc5fd400866427e56c68b22e414e53bd3be",
+      "published_vcs": {
+        "git": {
+          "sha1": "58e0c09b7af2c135d13017c1fd56b8ed9d0c76a5"
+        },
+        "path_in_vcs": ""
+      },
+      "scope": "Native desktop and NAS LAN-discovery source candidate.",
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "d8621ec2eee5b9ca3c65f8492505f3590de8574fac0fdf5132a77232dba47abc",
+          "text": "texts/d8621ec2eee5b9ca3c65f8492505f3590de8574fac0fdf5132a77232dba47abc.txt",
+          "origin": "https://static.crates.io/crates/flume/flume-0.12.0.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "30fefc3a7d6a0041541858293bcbea2dde4caa4c0a5802f996a7f7e8c0085652",
+          "text": "texts/30fefc3a7d6a0041541858293bcbea2dde4caa4c0a5802f996a7f7e8c0085652.txt",
+          "origin": "https://static.crates.io/crates/flume/flume-0.12.0.crate : LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "package": "if-addrs",
+      "version": "0.15.0",
+      "declared_license": "MIT OR BSD-3-Clause",
+      "repository": "https://github.com/messense/if-addrs",
+      "archive_url": "https://static.crates.io/crates/if-addrs/if-addrs-0.15.0.crate",
+      "archive_sha256": "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b",
+      "published_vcs": {
+        "git": {
+          "sha1": "3cdbc8b7cfc70a328102bd8b1efdd3408c5d75b2"
+        },
+        "path_in_vcs": ""
+      },
+      "scope": "Native desktop and NAS LAN-discovery source candidate.",
+      "texts": [
+        {
+          "name": "LICENSE-BSD",
+          "sha256": "588713c78138d7d6985b87275724f7047949a71a007b16b352d7745499976f7f",
+          "text": "texts/588713c78138d7d6985b87275724f7047949a71a007b16b352d7745499976f7f.txt",
+          "origin": "https://static.crates.io/crates/if-addrs/if-addrs-0.15.0.crate : LICENSE-BSD"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "3990ddb78a5a2cfd64a5ffe5cebc3306f3298f6880c644afdf15043ef7d702d9",
+          "text": "texts/3990ddb78a5a2cfd64a5ffe5cebc3306f3298f6880c644afdf15043ef7d702d9.txt",
+          "origin": "https://static.crates.io/crates/if-addrs/if-addrs-0.15.0.crate : LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "package": "iroh",
+      "version": "1.4.2",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/n0-computer/iroh",
+      "archive_url": "https://static.crates.io/crates/iroh/iroh-1.4.2.crate",
+      "archive_sha256": "2e1545c340dba72e088caa87937c917f59c6f68b108153750f21e18cef8ddb0e",
+      "published_vcs": {
+        "git": {
+          "sha1": "2131f266da11d37700e7afb6b6b59925cdaa7037"
+        },
+        "path_in_vcs": "iroh"
+      },
+      "scope": "Transport security update source candidate; platform selection is separate.",
+      "texts": [
+        {
+          "name": "LICENSE-BSD3",
+          "sha256": "7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a",
+          "text": "texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt",
+          "origin": "https://static.crates.io/crates/iroh/iroh-1.4.2.crate : LICENSE-BSD3"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050",
+          "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/iroh/2131f266da11d37700e7afb6b6b59925cdaa7037/LICENSE-MIT"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab",
+          "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/iroh/2131f266da11d37700e7afb6b6b59925cdaa7037/LICENSE-APACHE"
+        }
+      ],
+      "owned_source_path": "vendor/iroh-server-1.4.2",
+      "owned_source_differences_sha256": {
+        "BLUEFIN-RELAY-RECOVERY.txt": "b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785",
+        "BLUEFIN-SECURITY-UPDATE.txt": "223878957c0af11c138d4f6a741ea5352cbdbbefbccb946d607af00fcc752f74",
+        "BLUEFIN-SERVER-PATCH.txt": "314ca5ae5d9828b560f485d67eecede957ff9234a340aaa2647946f64245be97",
+        "Cargo.toml": "2f2b011e5cf4a611eb39327fc5b3bc63a83c346991b54bfa100761f050c835b0",
+        "LICENSE-APACHE": "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab",
+        "LICENSE-MIT": "f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050",
+        "src/endpoint/quic.rs": "b7fbad7a4338964eab6ed1096f8a0ba0d6889cfc78141fb963675e56b3ce6376",
+        "src/socket/remote_map/remote_state.rs": "fef58cf169ca6c4a64500f01f8bcd54d60207d500b02e571f4735c178b42374f",
+        "src/socket/transports/relay/actor/retry_signal.rs": "2d98062452370c1a56f3a8f6d7f13d1aee9757b8cad41514cfd477d9ecfb0533",
+        "src/socket/transports/relay/actor.rs": "2a0e21e341a616a0fa145d6e9d24b121cca658f883708318db2f1e2c007ecfab",
+        "src/socket.rs": "f1ea602b5493f7b6ebc191d3aae61af257e9e92b32b79cd05041a4b75b21ae7c"
+      },
+      "removed_upstream_files": [],
+      "modification_notices": [
+        {
+          "name": "BLUEFIN-RELAY-RECOVERY.txt",
+          "sha256": "b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785",
+          "text": "texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt",
+          "origin": "vendor/iroh-server-1.4.2/BLUEFIN-RELAY-RECOVERY.txt"
+        },
+        {
+          "name": "BLUEFIN-SECURITY-UPDATE.txt",
+          "sha256": "223878957c0af11c138d4f6a741ea5352cbdbbefbccb946d607af00fcc752f74",
+          "text": "texts/223878957c0af11c138d4f6a741ea5352cbdbbefbccb946d607af00fcc752f74.txt",
+          "origin": "vendor/iroh-server-1.4.2/BLUEFIN-SECURITY-UPDATE.txt"
+        },
+        {
+          "name": "BLUEFIN-SERVER-PATCH.txt",
+          "sha256": "314ca5ae5d9828b560f485d67eecede957ff9234a340aaa2647946f64245be97",
+          "text": "texts/314ca5ae5d9828b560f485d67eecede957ff9234a340aaa2647946f64245be97.txt",
+          "origin": "vendor/iroh-server-1.4.2/BLUEFIN-SERVER-PATCH.txt"
+        }
+      ]
+    },
+    {
+      "package": "iroh-base",
+      "version": "1.4.2",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/n0-computer/iroh",
+      "archive_url": "https://static.crates.io/crates/iroh-base/iroh-base-1.4.2.crate",
+      "archive_sha256": "e6b71d9162b4f9b5a75f83b39eed7da050a67c6297836e49ca360aca9cc4d50b",
+      "published_vcs": {
+        "git": {
+          "sha1": "2131f266da11d37700e7afb6b6b59925cdaa7037"
+        },
+        "path_in_vcs": "iroh-base"
+      },
+      "scope": "Transport security update source candidate; platform selection is separate.",
+      "texts": [
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050",
+          "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/iroh/2131f266da11d37700e7afb6b6b59925cdaa7037/LICENSE-MIT"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab",
+          "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/iroh/2131f266da11d37700e7afb6b6b59925cdaa7037/LICENSE-APACHE"
+        }
+      ]
+    },
+    {
+      "package": "iroh-dns",
+      "version": "1.4.2",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/n0-computer/iroh",
+      "archive_url": "https://static.crates.io/crates/iroh-dns/iroh-dns-1.4.2.crate",
+      "archive_sha256": "5ea9a1443985f9f678df3a0ad149e43d79172b3e8add4fe3fb4f11bdb1b775c9",
+      "published_vcs": {
+        "git": {
+          "sha1": "2131f266da11d37700e7afb6b6b59925cdaa7037"
+        },
+        "path_in_vcs": "iroh-dns"
+      },
+      "scope": "Transport security update source candidate; platform selection is separate.",
+      "texts": [
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050",
+          "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/iroh/2131f266da11d37700e7afb6b6b59925cdaa7037/LICENSE-MIT"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab",
+          "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/iroh/2131f266da11d37700e7afb6b6b59925cdaa7037/LICENSE-APACHE"
+        }
+      ]
+    },
+    {
+      "package": "iroh-metrics",
+      "version": "1.0.3",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/n0-computer/iroh-metrics",
+      "archive_url": "https://static.crates.io/crates/iroh-metrics/iroh-metrics-1.0.3.crate",
+      "archive_sha256": "e136dab0f56d67ae1e8e4de75f84e271b6b2ccf0cdbed1be79936783247c1590",
+      "published_vcs": {
+        "git": {
+          "sha1": "7f65d6d4e96838de5d15c239d4bc33a6c411cf0c"
+        },
+        "path_in_vcs": ""
+      },
+      "scope": "Transport security update source candidate; platform selection is separate.",
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc",
+          "text": "texts/7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc.txt",
+          "origin": "https://static.crates.io/crates/iroh-metrics/iroh-metrics-1.0.3.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5",
+          "text": "texts/339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5.txt",
+          "origin": "https://static.crates.io/crates/iroh-metrics/iroh-metrics-1.0.3.crate : LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "package": "iroh-relay",
+      "version": "1.4.2",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/n0-computer/iroh",
+      "archive_url": "https://static.crates.io/crates/iroh-relay/iroh-relay-1.4.2.crate",
+      "archive_sha256": "ffa03fd9a865148bd5d2f4a617232bcb77cf23956da50ef4f8204d6772f72c79",
+      "published_vcs": {
+        "git": {
+          "sha1": "2131f266da11d37700e7afb6b6b59925cdaa7037"
+        },
+        "path_in_vcs": "iroh-relay"
+      },
+      "scope": "Transport security update source candidate; platform selection is separate.",
+      "texts": [
+        {
+          "name": "LICENSE-BSD3",
+          "sha256": "bcaa9acadee6c20991d4b5eb56e226191411a3f6ceb92587b272f2ef0221ed71",
+          "text": "texts/bcaa9acadee6c20991d4b5eb56e226191411a3f6ceb92587b272f2ef0221ed71.txt",
+          "origin": "https://static.crates.io/crates/iroh-relay/iroh-relay-1.4.2.crate : LICENSE-BSD3"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050",
+          "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/iroh/2131f266da11d37700e7afb6b6b59925cdaa7037/LICENSE-MIT"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab",
+          "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/iroh/2131f266da11d37700e7afb6b6b59925cdaa7037/LICENSE-APACHE"
+        }
+      ]
+    },
+    {
+      "package": "mdns-sd",
+      "version": "0.22.0",
+      "declared_license": "Apache-2.0 OR MIT",
+      "repository": "https://github.com/keepsimple1/mdns-sd",
+      "archive_url": "https://static.crates.io/crates/mdns-sd/mdns-sd-0.22.0.crate",
+      "archive_sha256": "9aaf7ecb589a3bb5e9642c3e5f79e1e54a8ea8c1c48bc9975c39d77fa640764c",
+      "published_vcs": {
+        "git": {
+          "sha1": "1de5aaf636d8d951d6a70ce195e961bfaa8622df"
+        },
+        "path_in_vcs": ""
+      },
+      "scope": "Native desktop and NAS LAN-discovery source candidate.",
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "1118360170ac75117538c65db992cfec5d0ffa28a6b990e46ab45602b638c8fd",
+          "text": "texts/1118360170ac75117538c65db992cfec5d0ffa28a6b990e46ab45602b638c8fd.txt",
+          "origin": "https://static.crates.io/crates/mdns-sd/mdns-sd-0.22.0.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "cf0547f95d22b91b11540bc053d4973ad8beed39f98b614254c074ca4ed6b6af",
+          "text": "texts/cf0547f95d22b91b11540bc053d4973ad8beed39f98b614254c074ca4ed6b6af.txt",
+          "origin": "https://static.crates.io/crates/mdns-sd/mdns-sd-0.22.0.crate : LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "package": "n0-dns-resolver",
+      "version": "0.1.1",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/n0-computer/iroh",
+      "archive_url": "https://static.crates.io/crates/n0-dns-resolver/n0-dns-resolver-0.1.1.crate",
+      "archive_sha256": "0381996935dc55768ae8b13e7db69d3a90f13afb51dde80f870484027968bcd2",
+      "published_vcs": {
+        "git": {
+          "sha1": "357c7e7b7f2da00d35b47c782721554f418fe880"
+        },
+        "path_in_vcs": ""
+      },
+      "scope": "Transport security update source candidate; platform selection is separate.",
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab",
+          "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
+          "origin": "https://static.crates.io/crates/n0-dns-resolver/n0-dns-resolver-0.1.1.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050",
+          "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt",
+          "origin": "https://static.crates.io/crates/n0-dns-resolver/n0-dns-resolver-0.1.1.crate : LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "package": "netdev",
+      "version": "0.47.0",
+      "declared_license": "MIT",
+      "repository": "https://github.com/shellrow/netdev",
+      "archive_url": "https://static.crates.io/crates/netdev/netdev-0.47.0.crate",
+      "archive_sha256": "98a4d13f8061600697d721c5fd45262aba533a7d4a7670e7c64fd02d68e4a9fb",
+      "published_vcs": {
+        "git": {
+          "sha1": "363c76860cd7da926c49a7f49a45325743aa054c"
+        },
+        "path_in_vcs": ""
+      },
+      "scope": "Transport security update source candidate; platform selection is separate.",
+      "texts": [
+        {
+          "name": "LICENSE",
+          "sha256": "766312a83b497b8b83b68df0dc3a99e87480ad9019f54d5a53a5deeb9150d635",
+          "text": "texts/766312a83b497b8b83b68df0dc3a99e87480ad9019f54d5a53a5deeb9150d635.txt",
+          "origin": "https://static.crates.io/crates/netdev/netdev-0.47.0.crate : LICENSE"
+        }
+      ],
+      "owned_source_path": "apps/bluefin-apple/iroh-modern/vendor/netdev-0.47.0",
+      "owned_source_differences_sha256": {
+        "BLUEFIN-PATCHES.md": "d2221839c7b9bb4b7b66f0db0a2c5021013740630f13449e3732c3606949d3fc",
+        "Cargo.toml": "4d7920553d5acc426ec414869364659e6161c63b257cb76756b6995601010bb8",
+        "README.md": "28b4eeacc5138a46ee35afbfc4788d9173b6582d9bc70d280689f0c02c38f002",
+        "src/interface/mod.rs": "fbcf5d7e0d70ef310cd101e08273f14258acf393d7da919ebed359629515c7d9",
+        "src/os/darwin/ipv6_addr_flags.rs": "889b9e710fc90c304486a707403130693fb8c1732a582c10641f0fca82b5f0ee",
+        "src/os/mod.rs": "a0f9713a8bd5b219ffb383a9b6949d3e5b7da7b6de2f75548a52d31754a082d3",
+        "src/os/unix/dns.rs": "eab7b8aed2922b01526a4dfc76e54ff0d510d9ee84cafa5e0e1044850f59e819",
+        "src/os/unix/interface.rs": "bb59fe6bd23db5f123bd951f32b6e5300847eac44b90145a18bcce78a3539938",
+        "src/os/unix/link_speed.rs": "edf001eb8714da81c5121ad50ee3cb997caf1883f4a7067639c7765086db45b3"
+      },
+      "removed_upstream_files": [],
+      "modification_notices": [
+        {
+          "name": "BLUEFIN-PATCHES.md",
+          "sha256": "d2221839c7b9bb4b7b66f0db0a2c5021013740630f13449e3732c3606949d3fc",
+          "text": "texts/d2221839c7b9bb4b7b66f0db0a2c5021013740630f13449e3732c3606949d3fc.txt",
+          "origin": "apps/bluefin-apple/iroh-modern/vendor/netdev-0.47.0/BLUEFIN-PATCHES.md"
+        }
+      ]
+    },
+    {
+      "package": "netlink-proto",
+      "version": "0.13.0",
+      "declared_license": "MIT",
+      "repository": "https://github.com/rust-netlink/netlink-proto",
+      "archive_url": "https://static.crates.io/crates/netlink-proto/netlink-proto-0.13.0.crate",
+      "archive_sha256": "97e03ae6247c6cdb499e8f14e98c72b83954d85822b687056e3a21150b438f2b",
+      "published_vcs": {
+        "git": {
+          "sha1": "cf3a2a2777dc53815b664b19cb17e230e4bb4dc5"
+        },
+        "path_in_vcs": ""
+      },
+      "scope": "Transport security update source candidate; platform selection is separate.",
+      "texts": [
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "964a53330f9cd970c1790311024281a994644f9b554ff6d37e233672287bf767",
+          "text": "texts/964a53330f9cd970c1790311024281a994644f9b554ff6d37e233672287bf767.txt",
+          "origin": "https://static.crates.io/crates/netlink-proto/netlink-proto-0.13.0.crate : LICENSE-MIT"
+        }
+      ]
+    },
+    {
+      "package": "netwatch",
+      "version": "0.20.2",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/n0-computer/net-tools",
+      "archive_url": "https://static.crates.io/crates/netwatch/netwatch-0.20.2.crate",
+      "archive_sha256": "2acf7a1ca9205d7c1fc9a1595193a8cbaa7537b4a07dca93c6ae3de7c8d0e597",
+      "published_vcs": {
+        "git": {
+          "sha1": "334793cfdaf3487db0c721b9312179a8ae3b0dcb"
+        },
+        "path_in_vcs": "netwatch"
+      },
+      "scope": "Transport security update source candidate; platform selection is separate.",
+      "texts": [
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae",
+          "text": "texts/33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/net-tools/334793cfdaf3487db0c721b9312179a8ae3b0dcb/LICENSE-MIT"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888",
+          "text": "texts/7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/net-tools/334793cfdaf3487db0c721b9312179a8ae3b0dcb/LICENSE-APACHE"
+        }
+      ],
+      "owned_source_path": "apps/bluefin-apple/iroh-modern/vendor/netwatch-0.20.2",
+      "owned_source_differences_sha256": {
+        "BLUEFIN-PATCHES.md": "8e09f458bf60744d25e06208250f6ce3ad1445ca25ba9f6e9f3e35112a401a16",
+        "Cargo.toml": "e52bdf7f038e4a255d6de1f01bc91bf1f3d13752397054b65d90baf8fed6ed07",
+        "LICENSE-APACHE": "7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888",
+        "LICENSE-MIT": "33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae",
+        "build.rs": "532ef9ef56b07d82c46bf990edb0c75ed45389b9b775b2aa1e5ca2f3b585ee7a",
+        "src/interfaces/apple_mobile.rs": "7b4056f5909539268dfc31c4da17406cdc63fa482a974391b338ebbdd84ecbe4",
+        "src/interfaces/netdev_impl.rs": "40e6da1a95b3ff4dc0e5bdd274f87c8b38f4b8742557ab4202136a06afd7bd01",
+        "src/interfaces.rs": "4b7bb22b307f2b8ad670f05ac7e9163352d5ab42d9ebba3753c80e8d9d47791c",
+        "src/netmon/actor.rs": "c5ad2205676adae56345b0c8012d9ef48f1f2eabf0f45b93db3929c9f5bb0c1a",
+        "src/netmon/apple_mobile.rs": "8e02e7784339c4009feba2d27d1ca5aa6a4402cf2dedbbb8e2f3aa0b5f067599",
+        "src/netmon.rs": "fcf5ce0266230de943acb945acfba5a14050805592acff65a29ff9d1f0e5d978"
+      },
+      "removed_upstream_files": [],
+      "modification_notices": [
+        {
+          "name": "BLUEFIN-PATCHES.md",
+          "sha256": "8e09f458bf60744d25e06208250f6ce3ad1445ca25ba9f6e9f3e35112a401a16",
+          "text": "texts/8e09f458bf60744d25e06208250f6ce3ad1445ca25ba9f6e9f3e35112a401a16.txt",
+          "origin": "apps/bluefin-apple/iroh-modern/vendor/netwatch-0.20.2/BLUEFIN-PATCHES.md"
+        }
+      ]
+    },
+    {
+      "package": "portmapper",
+      "version": "0.20.2",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/n0-computer/net-tools",
+      "archive_url": "https://static.crates.io/crates/portmapper/portmapper-0.20.2.crate",
+      "archive_sha256": "d36ce759df600731dd2511cd2d640bd551086b2f7b68bceb9bbcfd8c7ff86053",
+      "published_vcs": {
+        "git": {
+          "sha1": "334793cfdaf3487db0c721b9312179a8ae3b0dcb"
+        },
+        "path_in_vcs": "portmapper"
+      },
+      "scope": "Declared optional upstream dependency; not selected in the five active application lockfiles at this update.",
+      "texts": [
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae",
+          "text": "texts/33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/net-tools/334793cfdaf3487db0c721b9312179a8ae3b0dcb/LICENSE-MIT"
+        },
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888",
+          "text": "texts/7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/net-tools/334793cfdaf3487db0c721b9312179a8ae3b0dcb/LICENSE-APACHE"
+        }
+      ]
+    },
+    {
+      "package": "simple-dns",
+      "version": "0.13.1",
+      "declared_license": "MIT",
+      "repository": "https://github.com/balliegojr/simple-dns",
+      "archive_url": "https://static.crates.io/crates/simple-dns/simple-dns-0.13.1.crate",
+      "archive_sha256": "8aea2b78df6bbe38fb98d2c8140ada65fb63a314246a0c38626140dd21c69ff7",
+      "published_vcs": {
+        "git": {
+          "sha1": "5585c07629584fd7e98235bd1ea889ecefcf2a04"
+        },
+        "path_in_vcs": "simple-dns"
+      },
+      "scope": "Transport security update source candidate; platform selection is separate.",
+      "texts": [
+        {
+          "name": "LICENSE",
+          "sha256": "c6550232507f928b83ef50f4be1e64c434da5ac2f434cdf9a2d89344af33e8fd",
+          "text": "texts/c6550232507f928b83ef50f4be1e64c434da5ac2f434cdf9a2d89344af33e8fd.txt",
+          "origin": "https://static.crates.io/crates/simple-dns/simple-dns-0.13.1.crate : LICENSE"
+        }
+      ]
+    },
+    {
+      "package": "socket-pktinfo",
+      "version": "0.4.2",
+      "declared_license": "MIT",
+      "repository": "https://github.com/pixsper/socket-pktinfo",
+      "archive_url": "https://static.crates.io/crates/socket-pktinfo/socket-pktinfo-0.4.2.crate",
+      "archive_sha256": "512f5c35377cf69f350b106df2366c3a1df6bd01b047a7a58c8390b70d28838d",
+      "published_vcs": {
+        "git": {
+          "sha1": "c6e67877f079411bb1de395b2843a12ddc6f555b"
+        },
+        "path_in_vcs": ""
+      },
+      "scope": "Native desktop and NAS LAN-discovery source candidate.",
+      "texts": [
+        {
+          "name": "LICENSE",
+          "sha256": "1ea20122ffdda9e68f47eb121b811011757f332d41d97f610ea91c598beff733",
+          "text": "texts/1ea20122ffdda9e68f47eb121b811011757f332d41d97f610ea91c598beff733.txt",
+          "origin": "https://static.crates.io/crates/socket-pktinfo/socket-pktinfo-0.4.2.crate : LICENSE"
+        }
+      ]
+    }
+  ]
+}

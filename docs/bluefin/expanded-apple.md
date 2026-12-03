@@ -45,6 +45,14 @@ is established by target creation or typechecking.
 
 ## Independent Watch app
 
+**Current limitation:** the native Connect cutover disables the legacy Watch
+URL/password entry and blocks its NAS request path. The descriptions below
+record the earlier implementation and retained compatibility checks; they are
+not instructions for the current app. Standalone native Watch authorization
+and trusted cleanup remain unfinished. See the
+[Watch boundary](apple-native-connect-entry.md#watch-boundary) before enabling
+or qualifying a Watch flow.
+
 BluefinWatch is a watch-only independent app, not an embedded iPhone companion.
 Device packages contain both arm64 and arm64_32 slices for the selected
 watchOS deployment floor. The simulator package uses the host's arm64 slice.

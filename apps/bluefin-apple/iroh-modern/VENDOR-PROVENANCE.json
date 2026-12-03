@@ -1,9 +1,14 @@
 [
   {
-    "crate": "netdev-0.46.3",
-    "registry_archive_sha256": "c3c52c2584961c68f5a6e3356797344061f818c93b8acc9cd6d7e284795e563e",
+    "crate": "netdev-0.47.0",
+    "registry_archive_url": "https://static.crates.io/crates/netdev/netdev-0.47.0.crate",
+    "registry_archive_sha256": "98a4d13f8061600697d721c5fd45262aba533a7d4a7670e7c64fd02d68e4a9fb",
+    "upstream_revision": "363c76860cd7da926c49a7f49a45325743aa054c",
+    "upstream_path": "",
     "changes": [
+      "BLUEFIN-PATCHES.md",
       "Cargo.toml",
+      "README.md",
       "src/interface/mod.rs",
       "src/os/darwin/ipv6_addr_flags.rs",
       "src/os/mod.rs",
@@ -11,21 +16,60 @@
       "src/os/unix/interface.rs",
       "src/os/unix/link_speed.rs"
     ],
-    "license": "MIT"
+    "license": "MIT",
+    "modification_notice": "vendor/netdev-0.47.0/BLUEFIN-PATCHES.md",
+    "previous_bluefin_port": {
+      "crate": "netdev-0.46.3",
+      "registry_archive_sha256": "c3c52c2584961c68f5a6e3356797344061f818c93b8acc9cd6d7e284795e563e",
+      "changes": [
+        "Cargo.toml",
+        "src/interface/mod.rs",
+        "src/os/darwin/ipv6_addr_flags.rs",
+        "src/os/mod.rs",
+        "src/os/unix/dns.rs",
+        "src/os/unix/interface.rs",
+        "src/os/unix/link_speed.rs"
+      ],
+      "license": "MIT"
+    },
+    "port_date": "2026-12-01"
   },
   {
-    "crate": "netwatch-0.19.3",
-    "registry_archive_sha256": "39da9cad5f23aa43401f09497d3b280e51b5feba115d9ffbf38ca35d6ff95e96",
+    "crate": "netwatch-0.20.2",
+    "registry_archive_url": "https://static.crates.io/crates/netwatch/netwatch-0.20.2.crate",
+    "registry_archive_sha256": "2acf7a1ca9205d7c1fc9a1595193a8cbaa7537b4a07dca93c6ae3de7c8d0e597",
+    "upstream_revision": "334793cfdaf3487db0c721b9312179a8ae3b0dcb",
+    "upstream_path": "netwatch",
     "changes": [
+      "BLUEFIN-PATCHES.md",
       "Cargo.toml",
+      "LICENSE-APACHE",
+      "LICENSE-MIT",
       "build.rs",
-      "src/interfaces.rs",
       "src/interfaces/apple_mobile.rs",
       "src/interfaces/netdev_impl.rs",
-      "src/netmon.rs",
+      "src/interfaces.rs",
       "src/netmon/actor.rs",
-      "src/netmon/apple_mobile.rs"
+      "src/netmon/apple_mobile.rs",
+      "src/netmon.rs"
     ],
-    "license": "MIT OR Apache-2.0"
+    "license": "MIT OR Apache-2.0",
+    "modification_notice": "vendor/netwatch-0.20.2/BLUEFIN-PATCHES.md",
+    "previous_bluefin_port": {
+      "crate": "netwatch-0.19.3",
+      "registry_archive_sha256": "39da9cad5f23aa43401f09497d3b280e51b5feba115d9ffbf38ca35d6ff95e96",
+      "changes": [
+        "Cargo.toml",
+        "build.rs",
+        "src/interfaces.rs",
+        "src/interfaces/apple_mobile.rs",
+        "src/interfaces/netdev_impl.rs",
+        "src/netmon.rs",
+        "src/netmon/actor.rs",
+        "src/netmon/apple_mobile.rs"
+      ],
+      "license": "MIT OR Apache-2.0"
+    },
+    "port_date": "2026-12-01"
   }
 ]

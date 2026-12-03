@@ -144,7 +144,8 @@ async fn concurrent_key(f: &Fixture, user: Uuid) -> WebauthnAuthenticator<SoftPa
     let mut authenticator = WebauthnAuthenticator::new(SoftPasskey::new(true));
     let (options, private) = f
         .service
-        .webauthn
+        .ceremony_owner(false)
+        .unwrap()
         .start_passkey_registration(user, &account.username, &account.username, None)
         .unwrap();
     let proof = authenticator
@@ -152,7 +153,8 @@ async fn concurrent_key(f: &Fixture, user: Uuid) -> WebauthnAuthenticator<SoftPa
         .unwrap();
     let key = f
         .service
-        .webauthn
+        .ceremony_owner(false)
+        .unwrap()
         .finish_passkey_registration(&proof, &private)
         .unwrap();
     sqlx::query("INSERT INTO BluefinPasskeys(CredentialId,UserId,Credential) VALUES(?,?,?)")

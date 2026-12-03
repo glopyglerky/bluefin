@@ -1,15 +1,12 @@
-# Native Bluefin passkey distribution
+# Native WebAuthn compatibility distribution
 
-Bluefin Connect resolves a QR or connection code into a pinned iroh endpoint.
-The NAS does not need a public website, and the person connecting does not
-enter a server URL. Account verification, passkey options, and the signed
-connection result travel through the existing authenticated post-quantum
-mesh channel.
+Normal Bluefin Connect creates or reuses Bluefin's own installation key.
+It does not need an Apple/Android platform passkey, RP domain or Associated
+Domains. See [Bluefin identity and Connect](BLUEFIN_IDENTITY_CONNECT.md).
 
-The operating system still requires a relying-party identity for a passkey.
-This identity belongs to the Bluefin app distribution. It is not the NAS's
-network address. The apps and NAS configuration must agree on it before a
-release is shipped. A code cannot change the app's trusted identity.
+The instructions below apply only to optional legacy WebAuthn distribution
+tooling. They are not prerequisites for normal Connect or for packaging an
+application that uses the built-in Bluefin identity.
 
 ## Prepare the distribution identity
 
@@ -69,35 +66,15 @@ The app sends the credential's original client data to the NAS unchanged.
 Android supplies its own signing-certificate origin. Neither the app nor a QR
 may replace that origin or select an extra allowed origin.
 
-## Apple packaging
+## Apple compatibility packaging
 
-The provisioned iPhone/iPad, Apple TV, Mac Catalyst and visionOS targets contain
-the `webcredentials:$(BLUEFIN_PASSKEY_RP_ID)` entitlement and the matching
-`BluefinPasskeyRelyingPartyID` bundle value. Supply the verified RP setting to
-the admitted Xcode command. Enable Associated Domains on the actual app IDs
-and use provisioning profiles that authorize that entitlement.
+A distribution deliberately enabling the older AuthenticationServices flow
+needs its reviewed RP identity and matching signed Associated Domains
+entitlement. Its profile and association file must authorize the actual app.
 
-The app uses AuthenticationServices for registration and assertion. The system
-owns credential storage and user verification; Bluefin receives only the
-credential response. The NAS binds it to the same pending connection and
-original device identity.
-
-The source keeps Personal Team packaging separate. An unentitled Personal Team
-build cannot activate native passkeys by adding an Info.plist value. A release
-must use the provisioned target with its real entitlement. TestFlight packaging
-fails if the RP setting is absent or malformed. Unsigned qualification may leave
-the setting empty; that candidate must not be reported as a working passkey
-distribution.
-
-Before release, inspect the final signed app, not only project settings:
-
-1. The bundle RP value equals the reviewed distribution RP.
-2. The signed entitlement contains the exact matching `webcredentials` entry.
-3. The provisioning profile authorizes that app and entitlement.
-4. The published association includes the actual application identifier.
-5. A physical device performs registration and assertion without a web page.
-
-These are distribution checks, not steps presented to the person connecting.
+Normal Bluefin identity-key builds need no such capability. Do not reject
+them for an absent RP, label them a QA fallback or ask the person connecting
+to configure a domain. Inspect ordinary signing and installation separately.
 
 ## Android packaging
 
@@ -115,8 +92,10 @@ behalf of another party.
 
 ## Server and existing credentials
 
-Merge the generated `native_passkeys` object into
-`BLUEFIN_MESH_CONNECT_CONFIG`. The native profile has an exact RP ID, HTTPS
+For an explicitly enabled legacy provider, merge its generated
+`native_passkeys` object into `BLUEFIN_MESH_CONNECT_CONFIG`. Built-in-key
+mesh startup does not require this object or a published web domain.
+The legacy native profile has an exact RP ID, HTTPS
 origin, and bounded list of approved Android signing origins. It does not
 change the pinned endpoint in a QR or permit another server identity.
 
@@ -127,10 +106,10 @@ credential in the platform provider. Switching a pending claim to the native
 profile does not relax account password, lockout, remote access, invitation,
 device-proof, expiry, or single-use checks.
 
-A server without the native profile must report that native passkey setup is
-unavailable. An app must retain its connection for retry or let the person
-choose another code. It must not redirect to a browser, reinterpret the code
-as a URL, or downgrade to an HTTP bearer session.
+A legacy request without a matching profile cannot start another WebAuthn
+ceremony. Retain any exact prepared Finish for recovery and request a current
+Connect code for a new enrollment. Normal device-key Connect does not depend
+on this profile and never converts to an HTTP bearer session.
 
 ## Platform references
 

@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 pub const VERSION: u16 = 1;
 pub const MAX_FRAME_BYTES: usize = 65_536;
+/// The installation control route has a bounded compact JSON import envelope.
+pub const DEVICE_CONTROL_PATH: &str = "/Bluefin/Connect/Devices";
+pub const DEVICE_CONTROL_MAX_BYTES: usize = 60_000;
+pub const DEVICE_CONTROL_RESPONSE_MAX_BYTES: usize = 16 * 1024 * 1024;
+pub const GOSSIP_SERVICE: &str = "bluefin/gossip/1";
 pub const ML_DSA_65_PUBLIC_KEY_BYTES: usize = 1_952;
 pub const ML_DSA_65_SIGNATURE_BYTES: usize = 3_309;
 
@@ -52,6 +57,47 @@ pub enum Request {
         device_signature: Vec<u8>,
     },
 }
+
+/// Explicitly reconcile and retire one saved enrollment attempt without minting
+/// a new session. A prior active grant is returned for exact recovery/revocation.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceEnrollResolutionRequest {
+    #[serde(rename = "type")]
+    kind: DeviceEnrollResolutionKind,
+    /// The complete original enrollment body; its canonical digest stays unchanged.
+    pub enrollment: Request,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DeviceEnrollResolutionKind {
+    DeviceEnrollResolve,
+}
+impl DeviceEnrollResolutionRequest {
+    /// Construct resolution only for an exact saved DeviceEnroll operation.
+    ///
+    /// # Errors
+    /// Rejects any other operation or invalid original enrollment fields.
+    pub fn new(enrollment: Request) -> Result<Self> {
+        let value = Self {
+            kind: DeviceEnrollResolutionKind::DeviceEnrollResolve,
+            enrollment,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+    /// Check the complete nested operation before reaching durable storage.
+    ///
+    /// # Errors
+    /// Rejects non-enrollment operations and malformed original bindings.
+    pub fn validate(&self) -> Result<()> {
+        if !matches!(self.enrollment, Request::DeviceEnroll { .. }) {
+            return Err(Error::InvalidMessage);
+        }
+        self.enrollment.validate()
+    }
+}
+
 /// Ephemeral native ceremony input. It is separate from receipted requests so
 /// an account password can never enter a Begin/Finish digest or saved receipt.
 #[derive(Serialize, Deserialize)]
@@ -94,6 +140,18 @@ impl<Password> PasskeyOptionsRequest<Password> {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Response {
+    /// Exact operation/key proof that no active grant remains. Only produced by
+    /// the durable enrollment resolver, never from a generic transport failure.
+    DeviceEnrollRejected {
+        /// Identifier of the exact saved enrollment operation.
+        request_id: [u8; 32],
+        /// Canonical fingerprint of that complete original operation.
+        request_hash: [u8; 32],
+        /// The original one-use owner capability.
+        invitation_id: [u8; 32],
+        /// SHA-256 of the authenticated installation public key.
+        device_fingerprint: [u8; 32],
+    },
     BeginResult {
         request_id: [u8; 32],
         challenge_id: String,
@@ -135,6 +193,44 @@ pub enum FinishRejectionReason {
     ClaimExpired,
 }
 impl Response {
+    /// Verify a terminal no-active-grant proof from the pinned authenticated NAS.
+    /// Generic Used, epoch or transport errors never satisfy this proof.
+    ///
+    /// # Errors
+    /// Rejects a different operation, key, request digest, ID or invitation.
+    pub fn verified_device_enroll_rejection(
+        &self,
+        request: &Request,
+        device_public_key: &[u8],
+    ) -> Result<bool> {
+        let Self::DeviceEnrollRejected {
+            request_id,
+            request_hash,
+            invitation_id,
+            device_fingerprint,
+        } = self
+        else {
+            return Ok(false);
+        };
+        let Request::DeviceEnroll {
+            request_id: expected_id,
+            invitation,
+            ..
+        } = request
+        else {
+            return Err(Error::InvalidMessage);
+        };
+        if device_public_key.len() != ML_DSA_65_PUBLIC_KEY_BYTES
+            || request_id != expected_id
+            || *request_hash != request.fingerprint()?
+            || *invitation_id != invitation.invitation_id
+            || *device_fingerprint != <[u8; 32]>::from(Sha256::digest(device_public_key))
+        {
+            return Err(Error::InvalidMessage);
+        }
+        Ok(true)
+    }
+
     /// A transport error or a generic denial is never evidence of no grant.
     /// Call this only on a response from the pinned, authenticated owner.
     pub fn verified_finish_rejection(
@@ -216,8 +312,10 @@ impl Request {
                 ..
             } => {
                 invitation.validate()?;
-                if invitation.intent != crate::InviteIntent::DeviceApproval
-                    || !valid_device_label(device_label)
+                if !matches!(
+                    invitation.intent,
+                    crate::InviteIntent::DeviceApproval | crate::InviteIntent::DeviceConnect
+                ) || !valid_device_label(device_label)
                 {
                     return Err(Error::InvalidMessage);
                 }
@@ -230,7 +328,10 @@ impl Request {
                 ..
             } => {
                 invitation.validate()?;
-                if invitation.intent == crate::InviteIntent::DeviceApproval {
+                if matches!(
+                    invitation.intent,
+                    crate::InviteIntent::DeviceApproval | crate::InviteIntent::DeviceConnect
+                ) {
                     return Err(Error::InvalidMessage);
                 }
                 if let Some(name) = account_name

@@ -1,4 +1,4 @@
-//! Explicit browser sharing of one imported audio file with one saved peer.
+//! Independent browser grants for explicitly imported audio and saved peers.
 use crate::{
     device_link_journal::{Profile, hex},
     peer_audio::{self, AudioHasher, HASH_CHUNK, Offer, STREAM_CHUNK},
@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeMap,
     rc::Rc,
     time::Duration,
 };
@@ -101,32 +102,28 @@ impl Drop for Received {
 }
 #[derive(Default)]
 pub(crate) struct Resources {
-    host: Option<Hosted>,
+    hosts: BTreeMap<String, Hosted>,
     reader: Option<Rc<Received>>,
 }
 impl Resources {
-    pub fn busy(&self) -> bool {
-        self.host.is_some() || self.reader.is_some()
-    }
     pub async fn reconcile(&mut self) {
-        if self
-            .host
-            .as_ref()
-            .is_some_and(|value| !value.host.is_active())
-        {
-            if let Some(value) = self.host.take() {
+        let expired: Vec<_> = self
+            .hosts
+            .iter()
+            .filter(|(_, value)| !value.host.is_active())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in expired {
+            if let Some(value) = self.hosts.remove(&id) {
                 value.host.revoke().await;
             }
         }
     }
     pub fn view(&self) -> Result<Value> {
-        let shared = match &self.host {
-            Some(value) => Some(
-                json!({"id":value.id,"recipient":hex(&value.recipient.endpoint_id),
-                "item":value.offer.item,"code":value.offer.code()?,"expiresAtUnixMs":value.expires}),
-            ),
-            None => None,
-        };
+        let shared: Vec<_> = self.hosts.values().map(|value| {
+            Ok(json!({"id":value.id,"recipient":hex(&value.recipient.endpoint_id),
+                "item":value.offer.item,"code":value.offer.code()?,"expiresAtUnixMs":value.expires}))
+        }).collect::<Result<_>>()?;
         Ok(
             json!({"shared":shared,"playing":self.reader.as_ref().map(|value|json!({
                 "handle":value.handle,"issuer":hex(&value.offer.peer().endpoint_id),"item":value.offer.item
@@ -145,8 +142,8 @@ impl Resources {
         peer_id: &str,
         file: JsValue,
     ) -> Result<()> {
-        if self.busy() {
-            return Err("Stop the active shared song before creating another grant.".into());
+        if self.hosts.len() >= 64 {
+            return Err("Stop an existing share before creating another.".into());
         }
         let peer = *profile
             .peers
@@ -242,14 +239,18 @@ impl Resources {
             host.revoke().await;
             return Err(error);
         }
-        self.host = Some(Hosted {
-            host,
-            _file: owned,
-            offer,
-            id: uuid::Uuid::new_v4().simple().to_string(),
-            recipient: peer,
-            expires,
-        });
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        self.hosts.insert(
+            id.clone(),
+            Hosted {
+                host,
+                _file: owned,
+                offer,
+                id,
+                recipient: peer,
+                expires,
+            },
+        );
         Ok(())
     }
     pub async fn open(
@@ -258,8 +259,8 @@ impl Resources {
         relays: Vec<String>,
         code: &str,
     ) -> Result<Value> {
-        if self.busy() {
-            return Err("Stop the active shared song before opening another.".into());
+        if self.reader.is_some() {
+            return Err("Stop the current playback before playing another song.".into());
         }
         let offer = Offer::decode(code)?;
         offer.require_linked(&profile.peers)?;
@@ -314,22 +315,22 @@ impl Resources {
         Ok(())
     }
     pub async fn revoke(&mut self, id: &str) -> Result<()> {
-        if self.host.as_ref().is_none_or(|value| value.id != id) {
-            return Err("The sharing grant changed.".into());
-        }
-        if let Some(value) = self.host.take() {
+        if let Some(value) = self.hosts.remove(id) {
             value.host.revoke().await;
         }
         Ok(())
     }
     pub async fn forget(&mut self, peer_id: &str) -> Result<()> {
-        if self
-            .host
-            .as_ref()
-            .is_some_and(|value| hex(&value.recipient.endpoint_id) == peer_id)
-        {
-            let value = self.host.take().ok_or("Sharing grant changed.")?;
-            value.host.revoke().await;
+        let grants: Vec<_> = self
+            .hosts
+            .iter()
+            .filter(|(_, value)| hex(&value.recipient.endpoint_id) == peer_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in grants {
+            if let Some(value) = self.hosts.remove(&id) {
+                value.host.revoke().await;
+            }
         }
         if let Some(handle) = self
             .reader
@@ -343,7 +344,7 @@ impl Resources {
     }
     pub async fn retire(&mut self) {
         cancel_pending();
-        if let Some(value) = self.host.take() {
+        for (_, value) in std::mem::take(&mut self.hosts) {
             value.host.revoke().await;
         }
         if let Some(handle) = self.reader.as_ref().map(|value| value.handle.clone()) {

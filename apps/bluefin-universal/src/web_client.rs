@@ -27,7 +27,8 @@ fn progress(value: mesh::Progress) -> String {
         mesh::Progress::Pairing(step) => {
             json!({"kind":"pairing","awaitingPassword":step.awaiting_password,"accountName":step.account_name,
             "awaitingApproval":step.awaiting_approval,"needsBeginRetry":step.needs_begin_retry,
-            "needsFinishRetry":step.needs_finish_retry})
+            "needsFinishRetry":step.needs_finish_retry,"deviceEnrollment":step.device_enrollment,
+            "needsFreshCode":step.needs_fresh_code,"awaitingDeviceApproval":step.awaiting_device_approval})
         }
         mesh::Progress::Connected(session) => json!({"kind":"connected","handle":session.token,
             "origin":session.base,"user":session.user}),
@@ -306,6 +307,42 @@ pub async fn proceed(password: Option<String>) -> Result<String, JsValue> {
         .map(progress)
         .map_err(error)
 }
+
+#[wasm_bindgen(js_name = webMeshDiscard)]
+pub async fn discard() -> Result<String, JsValue> {
+    mesh::discard().await.map(progress).map_err(error)
+}
+#[wasm_bindgen(js_name = webMeshRequestAccess)]
+pub async fn request_access(remember: bool) -> Result<String, JsValue> {
+    mesh::request_access(remember)
+        .await
+        .map(serialize)
+        .map_err(error)
+}
+#[wasm_bindgen(js_name = webMeshApprovalStatus)]
+pub async fn approval_status() -> Result<String, JsValue> {
+    mesh::request_status().await.map(serialize).map_err(error)
+}
+#[wasm_bindgen(js_name = webMeshApprovalDeliver)]
+pub async fn approval_deliver(request_code: String, code: String) -> Result<String, JsValue> {
+    if request_code.len() > 2048 || code.len() > 3072 {
+        return Err(JsValue::from_str("Device approval size limit."));
+    }
+    mesh::deliver_approval(request_code, code)
+        .await
+        .map(serialize)
+        .map_err(error)
+}
+#[wasm_bindgen(js_name = webMeshApprovalDeliveryResume)]
+pub async fn approval_delivery_resume() -> Result<String, JsValue> {
+    mesh::resume_delivery().await.map(serialize).map_err(error)
+}
+
+#[wasm_bindgen(js_name = webMeshApprovalSuspend)]
+pub fn approval_suspend() {
+    mesh::suspend_approval();
+}
+
 #[wasm_bindgen(js_name = webMeshCancelPasskey)]
 pub fn cancel_passkey() {
     mesh::cancel_passkey();
@@ -327,12 +364,16 @@ pub async fn request(
     query: String,
     body: Option<String>,
 ) -> Result<String, JsValue> {
-    if query.len() > 8192 || body.as_ref().is_some_and(|body| body.len() > 8192) {
+    if query.len() > 8192 {
+        return Err(JsValue::from_str("Request limit."));
+    }
+    let query: Vec<(String, String)> =
+        serde_json::from_str(&query).map_err(|_| JsValue::from_str("Invalid query."))?;
+    let body_limit = crate::web_request::body_limit(&method, &path, query.is_empty());
+    if body.as_ref().is_some_and(|body| body.len() > body_limit) {
         return Err(JsValue::from_str("Request limit."));
     }
     let session = mesh::restored_session(&handle).map_err(error)?;
-    let query: Vec<(String, String)> =
-        serde_json::from_str(&query).map_err(|_| JsValue::from_str("Invalid query."))?;
     let refs: Vec<_> = query
         .iter()
         .map(|(key, value)| (key.as_str(), value.clone()))

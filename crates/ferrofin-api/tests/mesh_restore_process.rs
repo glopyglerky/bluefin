@@ -143,6 +143,20 @@ impl Process {
     }
 
     async fn start_with_native_profile(root: &Path, relays: &[String], native: bool) -> Self {
+        Self::start_with_controls(root, relays, native, false, None).await
+    }
+
+    async fn start_with_local_owner(root: &Path, media_account: Option<uuid::Uuid>) -> Self {
+        Self::start_with_controls(root, &[], false, true, media_account).await
+    }
+
+    async fn start_with_controls(
+        root: &Path,
+        relays: &[String],
+        native: bool,
+        local_owner: bool,
+        media_account: Option<uuid::Uuid>,
+    ) -> Self {
         let executable = candidate();
         for directory in ["data", "config", "cache", "web", "identity"] {
             std::fs::create_dir_all(root.join(directory)).unwrap();
@@ -202,6 +216,18 @@ impl Process {
             .env("BLUEFIN_MESH_CONNECT_CONFIG", mesh_config)
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
+        if local_owner {
+            let directory = root.join("local-owner");
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+            command.env(
+                "BLUEFIN_LOCAL_CONNECT_SOCKET",
+                directory.join("device.sock"),
+            );
+            if let Some(account) = media_account {
+                command.env("BLUEFIN_LOCAL_CONNECT_MEDIA_ACCOUNT", account.to_string());
+            }
+        }
         for (fixture, setting) in [
             ("BLUEFIN_TEST_FFMPEG", "FERROFIN_FFMPEG_PATH"),
             ("BLUEFIN_TEST_FFPROBE", "FERROFIN_FFPROBE_PATH"),
@@ -1770,3 +1796,9 @@ async fn actual_binary_device_approval_enrolls_and_recovers_without_passkey_prof
          server restart; isolated idempotent revocation; zero OS/WebAuthn passkeys"
     );
 }
+
+#[path = "mesh_restore_process/standalone_peer.rs"]
+mod standalone_peer;
+
+#[path = "mesh_restore_process/local_owner.rs"]
+mod local_owner;

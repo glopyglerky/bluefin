@@ -217,6 +217,29 @@ pub fn qr_png_for_text(text: &str, theme: &QrTheme) -> Result<Vec<u8>> {
     QrRenderer::new(text)?.png(theme)
 }
 
+/// Native vector instructions for the established Bluefin QR artwork.
+///
+/// Version 1 uses the original fin and wave paths in the declared view box.
+/// Module coordinates are integers relative to origin, scaled by step.
+/// Rounded modules and decoration have a radius of 0.32 module units. Clip only
+/// decorations to the fin; payload modules retain their full locator clearance.
+/// This carries the encoded capability and needs the same custody as its image.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QrVectorPlan {
+    pub version: u8,
+    pub view_box: [f64; 4],
+    pub origin: [f64; 2],
+    pub step: f64,
+    pub decorations: Vec<[i32; 2]>,
+    pub square_modules: Vec<[i32; 2]>,
+    pub rounded_modules: Vec<[i32; 2]>,
+    pub background: [u8; 3],
+    pub paper: [u8; 3],
+    pub ink: [u8; 3],
+    pub accent: [u8; 3],
+}
+
 /// A locally encoded payload reusable for appearance and image exports.
 ///
 /// This owns only the encoded matrix, does not perform network requests, and
@@ -241,6 +264,12 @@ impl QrRenderer {
     /// Render a lossless three-color PNG for this same payload.
     pub fn png(&self, theme: &QrTheme) -> Result<Vec<u8>> {
         render_png(&self.code, theme)
+    }
+
+    /// Return the same branded geometry for resolution-independent native drawing.
+    /// General unbranded themes are not part of this versioned artwork contract.
+    pub fn vector(&self, theme: &QrTheme) -> Result<QrVectorPlan> {
+        render_vector(&self.code, theme)
     }
 }
 
@@ -516,6 +545,48 @@ fn push_use(svg: &mut String, x: i32, y: i32) {
     // A shared rounded symbol keeps dense invitation SVGs small; no thousands
     // of duplicate corner paths or independent style attributes are emitted.
     write!(svg, "<use href=\"#dot\" x=\"{x}\" y=\"{y}\"/>").unwrap();
+}
+
+fn render_vector(qr: &QrCode, theme: &QrTheme) -> Result<QrVectorPlan> {
+    theme.validate()?;
+    if !theme.bluefin_branding {
+        return Err(Error::InvalidTheme);
+    }
+    let layout = Layout::new(qr.width(), theme)?;
+    let functions = functional_patterns(qr);
+    let origin = layout.icon_point(f64::from(layout.origin_x), f64::from(layout.origin_y));
+    let mut plan = QrVectorPlan {
+        version: 1,
+        view_box: [LOGO_LEFT, LOGO_TOP, LOGO_SIDE as f64, LOGO_SIDE as f64],
+        origin: [origin.x, origin.y],
+        step: f64::from(layout.step) * LOGO_SIDE as f64 / f64::from(layout.side),
+        decorations: Vec::new(),
+        square_modules: Vec::new(),
+        rounded_modules: Vec::new(),
+        background: theme.background,
+        paper: theme.symbol_paper(),
+        ink: theme.foreground,
+        accent: theme.accent,
+    };
+    let mark = BrandMark::new();
+    let rows = fin_rows(&mark, &layout);
+    decorations(qr.width(), theme, &layout, &rows, |x, y| {
+        plan.decorations.push([x, y]);
+    });
+    for y in 0..qr.width() {
+        for x in 0..qr.width() {
+            if qr[(x, y)] == Color::Light {
+                continue;
+            }
+            let modules = if cell(qr, theme, &functions, x, y).rounded {
+                &mut plan.rounded_modules
+            } else {
+                &mut plan.square_modules
+            };
+            modules.push([x as i32, y as i32]);
+        }
+    }
+    Ok(plan)
 }
 
 fn render_svg(qr: &QrCode, theme: &QrTheme) -> Result<String> {

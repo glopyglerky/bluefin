@@ -22,6 +22,8 @@ fn bridge(listener: &TcpListener) -> Bridge {
             end_date: None,
             channel_name: None,
             channel_id: None,
+            run_time_ticks: None,
+            user_data: None,
         },
         url: base.join(&format!("{prefix}stream")).unwrap(),
         prefix,

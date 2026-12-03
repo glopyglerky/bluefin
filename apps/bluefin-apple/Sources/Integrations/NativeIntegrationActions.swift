@@ -57,7 +57,7 @@ struct NativeProviderLink: Identifiable, Hashable {
                     name: link.title, url: link.url, storeID: link.storeID),
                     label: "Open on \(link.title)")
                 #if os(tvOS)
-                .buttonStyle(.plain)
+                .bluefinActionStyle()
                 #endif
             }
             NativeWatchTogetherButton(item: item)
@@ -67,7 +67,7 @@ struct NativeProviderLink: Identifiable, Hashable {
                     Task { do { try await NativeIntegrations.shared.startSharing(item) } catch { message = error.localizedDescription } }
                 } label: { integrationLabel("SharePlay", symbol: "shareplay") }
                 #if os(tvOS)
-                .buttonStyle(.plain)
+                .bluefinActionStyle()
                 #endif
             }
             #endif
@@ -80,7 +80,7 @@ struct NativeProviderLink: Identifiable, Hashable {
     @ViewBuilder
     private func integrationLabel(_ title: String, symbol: String) -> some View {
         #if os(tvOS)
-        TVDetailAction(title: title, symbol: symbol)
+        Label(title, systemImage: symbol)
         #else
         Text(title)
         #endif

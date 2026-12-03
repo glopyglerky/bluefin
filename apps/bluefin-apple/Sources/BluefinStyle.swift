@@ -39,15 +39,38 @@ enum BluefinStyle {
     }
 
     @MainActor static func configureChrome() {
-        let background = adaptiveUIColor(light: silver, dark: navy)
         let foreground = adaptiveUIColor(light: navy, dark: silver)
         UIView.appearance(whenContainedInInstancesOf: [UIAlertController.self]).tintColor = foreground
+        #if os(tvOS)
+        let navigation = UITabBarAppearance()
+        let label = uiColor(navy)
+        navigation.selectionIndicatorTintColor = uiColor(periwinkle)
+        for item in [navigation.stackedLayoutAppearance, navigation.inlineLayoutAppearance,
+                     navigation.compactInlineLayoutAppearance] {
+            for state in [item.normal, item.selected, item.disabled] {
+                state.titleTextAttributes = [.foregroundColor: foreground]
+                state.iconColor = foreground
+            }
+            item.focused.titleTextAttributes = [.foregroundColor: label]
+            item.focused.iconColor = label
+        }
+        UITabBar.appearance().standardAppearance = navigation
+        let segmented = UISegmentedControl.appearance()
+        segmented.selectedSegmentTintColor = uiColor(periwinkle)
+        segmented.setTitleTextAttributes([.foregroundColor: foreground], for: .normal)
+        segmented.setTitleTextAttributes([.foregroundColor: label], for: .selected)
+        #endif
+        #if os(iOS)
+        let background = adaptiveUIColor(light: silver, dark: navy)
+        let accent = uiColor(periwinkle)
         UITableView.appearance().backgroundColor = background
         UITableViewCell.appearance().backgroundColor = background
         UICollectionView.appearance().backgroundColor = background
-        #if os(iOS)
-        UISlider.appearance().thumbTintColor = uiColor(periwinkle)
-        UISlider.appearance().minimumTrackTintColor = uiColor(periwinkle)
+        UISwitch.appearance().thumbTintColor = foreground
+        UISwitch.appearance().onTintColor = accent
+        UITabBar.appearance().unselectedItemTintColor = foreground
+        UISlider.appearance().thumbTintColor = accent
+        UISlider.appearance().minimumTrackTintColor = accent
         UISlider.appearance().maximumTrackTintColor = foreground.withAlphaComponent(0.22)
         UINavigationBar.appearance().titleTextAttributes = [.foregroundColor: foreground]
         UINavigationBar.appearance().largeTitleTextAttributes = [.foregroundColor: foreground]
@@ -130,6 +153,53 @@ struct BluefinGlassSurface: ViewModifier {
     }
 }
 
+#if os(tvOS)
+enum BluefinTVLayout {
+    static let contentInset: CGFloat = 36
+    static let sectionSpacing: CGFloat = 38
+    static let controlSpacing: CGFloat = 20
+}
+
+struct BluefinTVBrandHeading: View {
+    var body: some View {
+        HStack(spacing: 14) {
+            BluefinMark().frame(width: 56, height: 56)
+            Text("Bluefin")
+                .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("homeHeading")
+        }
+        .padding(.horizontal, BluefinTVLayout.contentInset)
+    }
+}
+
+extension View {
+    func bluefinTVChoice(selected: Bool) -> some View {
+        bluefinActionStyle(primary: selected)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+#endif
+
+extension View {
+    @ViewBuilder func bluefinActionStyle(primary: Bool = false) -> some View {
+        #if os(tvOS)
+        if #available(tvOS 26.0, *) {
+            if primary {
+                buttonStyle(.glassProminent).tint(BluefinStyle.brand).foregroundStyle(BluefinStyle.onPrimary)
+            } else {
+                buttonStyle(.glass(.regular.tint(BluefinStyle.background))).foregroundStyle(BluefinStyle.text)
+            }
+        } else if primary {
+            buttonStyle(.borderedProminent).tint(BluefinStyle.brand).foregroundStyle(BluefinStyle.onPrimary)
+        } else { buttonStyle(.bordered).tint(BluefinStyle.background).foregroundStyle(BluefinStyle.text) }
+        #else
+        if primary { buttonStyle(.borderedProminent).tint(BluefinStyle.primaryFill).foregroundStyle(BluefinStyle.onPrimary) }
+        else { buttonStyle(.bordered) }
+        #endif
+    }
+}
+
 /// Allocate the actual bar height before laying out every navigation destination.
 /// This also accounts for Dynamic Type and a second row of playback controls.
 struct BluefinBottomChromeLayout<Content: View, Chrome: View>: View {
@@ -155,12 +225,7 @@ struct BluefinBottomChromeLayout<Content: View, Chrome: View>: View {
 
 struct BluefinMark: View {
     var body: some View {
-        Image("BluefinOfficialLogo")
-            .renderingMode(.original)
-            .resizable()
-            .scaledToFit()
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .accessibilityHidden(true)
+        BluefinVectorArtwork()
     }
 }
 

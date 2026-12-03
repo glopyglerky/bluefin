@@ -160,4 +160,93 @@ import XCTest
         }
     }
 
+    func testDirectoryKeepsItsCurrentPageWhenReturningToTheTab() async throws {
+        let configuration = PublicLiveDirectoryConfiguration(enabled: true, freeTVEnabled: true, country: "unselected")
+        let revision = UUID()
+        let advanced = expectation(description: "The next channel page loaded")
+        var requests: [String?] = []
+        let model = PublicLiveDirectoryModel { _, _, cursor in
+            requests.append(cursor)
+            if cursor == "page-2" {
+                advanced.fulfill()
+                return Self.directoryFixture(2, next: nil)
+            }
+            return Self.directoryFixture(1, next: "page-2")
+        }
+
+        await model.load(configuration: configuration, query: "", revision: revision)
+        model.nextPage()
+        await fulfillment(of: [advanced], timeout: 2)
+        XCTAssertEqual(model.items.map(\.name), ["Channel 2"])
+        XCTAssertTrue(model.hasPrevious)
+
+        model.cancel()
+        await model.load(configuration: configuration, query: "", revision: revision)
+
+        XCTAssertEqual(requests.count, 2, "A retained tab must not reload a completed page")
+        XCTAssertEqual(model.items.map(\.name), ["Channel 2"])
+        XCTAssertTrue(model.hasPrevious, "Returning must preserve the paging history")
+        XCTAssertFalse(model.hasNext)
+    }
+
+    func testDirectoryReloadsWhenCountryOrExplicitRevisionChanges() async {
+        let initial = PublicLiveDirectoryConfiguration(enabled: true, freeTVEnabled: true, country: "unselected")
+        let selected = PublicLiveDirectoryConfiguration(enabled: true, freeTVEnabled: true, country: "US")
+        let revision = UUID()
+        var countries: [String] = []
+        let model = PublicLiveDirectoryModel { configuration, _, _ in
+            countries.append(configuration.country)
+            return Self.directoryFixture(countries.count, next: nil)
+        }
+
+        await model.load(configuration: initial, query: "", revision: revision)
+        model.cancel()
+        await model.load(configuration: selected, query: "", revision: revision)
+        await model.load(configuration: selected, query: "", revision: UUID())
+
+        XCTAssertEqual(countries, ["unselected", "US", "US"])
+        XCTAssertEqual(model.items.map(\.name), ["Channel 3"])
+    }
+
+    func testDirectoryRestartsAnIncompleteLoadAndRejectsTheRetiredResponse() async throws {
+        let configuration = PublicLiveDirectoryConfiguration(enabled: true, freeTVEnabled: true, country: "unselected")
+        let revision = UUID()
+        let started = expectation(description: "The first page request started")
+        var held: CheckedContinuation<PublicLiveDirectoryPage, Error>?
+        var requests = 0
+        let model = PublicLiveDirectoryModel { _, _, _ in
+            requests += 1
+            if requests == 1 {
+                return try await withCheckedThrowingContinuation { continuation in
+                    held = continuation
+                    started.fulfill()
+                }
+            }
+            return Self.directoryFixture(2, next: nil)
+        }
+
+        let retired = Task { await model.load(configuration: configuration, query: "", revision: revision) }
+        await fulfillment(of: [started], timeout: 2)
+        model.cancel()
+        await model.load(configuration: configuration, query: "", revision: revision)
+        held?.resume(returning: Self.directoryFixture(1, next: "page-2"))
+        held = nil
+        await retired.value
+
+        XCTAssertEqual(requests, 2)
+        XCTAssertEqual(model.items.map(\.name), ["Channel 2"])
+        XCTAssertFalse(model.hasNext, "A retired response cannot restore its old cursor")
+        XCTAssertNil(model.failure)
+    }
+
+    private static func directoryFixture(_ number: Int, next: String?) -> PublicLiveDirectoryPage {
+        let channel = PublicLiveChannel(
+            id: "public-live-iptv-" + String(repeating: "0", count: 23) + String(number),
+            name: "Channel \(number)", description: "", streamUrl: "https://media.example.org/live.m3u8",
+            sourceUrl: "https://example.org/", licenseUrl: "https://github.com/iptv-org/iptv#legal",
+            credit: "Fixture", country: "US", categories: [])
+        return PublicLiveDirectoryPage(schema: 1, providerId: "iptv-org", items: [channel],
+            nextCursor: next, total: 2, sourceUrl: "https://example.org/", notice: "")
+    }
+
 }

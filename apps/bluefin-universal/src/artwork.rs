@@ -9,6 +9,7 @@ use std::{
 use uuid::Uuid;
 
 type Key = (Uuid, bool);
+type LoadResult = std::result::Result<Decoded, protocol::ArtworkError>;
 const MAX_ENTRIES: usize = 96;
 const MAX_PIXELS_BYTES: usize = 24 * 1024 * 1024;
 struct Decoded {
@@ -20,6 +21,8 @@ struct Asset {
     texture: Option<egui::TextureHandle>,
     used: u64,
     cost: usize,
+    failures: u8,
+    retry_at: Option<f64>,
     #[cfg(target_arch = "wasm32")]
     url: Option<String>,
 }
@@ -45,18 +48,20 @@ impl Drop for Asset {
 }
 pub struct Cache {
     generation: u64,
+    denied: bool,
     clock: u64,
     assets: HashMap<Key, Asset>,
     queue: VecDeque<Key>,
     active: HashMap<Key, AbortHandle>,
-    tx: mpsc::Sender<(u64, Key, Result<Decoded>)>,
-    rx: mpsc::Receiver<(u64, Key, Result<Decoded>)>,
+    tx: mpsc::Sender<(u64, Key, LoadResult)>,
+    rx: mpsc::Receiver<(u64, Key, LoadResult)>,
 }
 impl Default for Cache {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
             generation: 0,
+            denied: false,
             clock: 0,
             assets: HashMap::new(),
             queue: VecDeque::new(),
@@ -78,6 +83,7 @@ impl Cache {
     pub fn clear(&mut self) {
         self.cancel_pending();
         self.assets.clear();
+        self.denied = false;
     }
     #[cfg(target_arch = "wasm32")]
     pub fn request_visible(&mut self) {
@@ -90,11 +96,16 @@ impl Cache {
         }
     }
     pub fn request(&mut self, id: Uuid, backdrop: bool) {
+        if self.denied {
+            return;
+        }
         let key = (id, backdrop);
         self.clock = self.clock.wrapping_add(1);
         if let Some(asset) = self.assets.get_mut(&key) {
             asset.used = self.clock;
-            return;
+            if asset.texture.is_some() || asset.retry_at.is_none() {
+                return;
+            }
         }
         if !id.is_nil()
             && !self.active.contains_key(&key)
@@ -126,6 +137,8 @@ impl Cache {
                 texture: None,
                 used: self.clock,
                 cost: 0,
+                failures: 0,
+                retry_at: None,
                 #[cfg(target_arch = "wasm32")]
                 url: None,
             };
@@ -141,6 +154,26 @@ impl Cache {
                     decoded.image,
                     egui::TextureOptions::LINEAR,
                 ));
+            } else if matches!(result, Err(protocol::ArtworkError::Unauthorized)) {
+                self.denied = true;
+                self.cancel_pending();
+            } else if matches!(
+                result,
+                Err(protocol::ArtworkError::Denied | protocol::ArtworkError::Invalid)
+            ) {
+                // Terminal for this key until cache invalidation or eviction.
+            } else if matches!(result, Err(protocol::ArtworkError::Missing)) {
+                let delay = std::time::Duration::from_secs(300);
+                asset.retry_at = Some(ctx.input(|input| input.time) + delay.as_secs_f64());
+                ctx.request_repaint_after(delay);
+            } else {
+                asset.failures = self
+                    .assets
+                    .get(&key)
+                    .map_or(1, |previous| previous.failures.saturating_add(1).min(5));
+                let delay = std::time::Duration::from_secs((5_u64 << (asset.failures - 1)).min(60));
+                asset.retry_at = Some(ctx.input(|input| input.time) + delay.as_secs_f64());
+                ctx.request_repaint_after(delay);
             }
             while self.assets.len() >= MAX_ENTRIES
                 || self.assets.values().map(|a| a.cost).sum::<usize>() + asset.cost
@@ -158,16 +191,13 @@ impl Cache {
             }
             self.assets.insert(key, asset);
         }
-        let Some(session) = session else {
+        let Some(session) = session.filter(|_| !self.denied) else {
             return;
         };
         while self.active.len() < 2 {
-            let Some(key) = self.queue.pop_front() else {
+            let Some(key) = self.next_ready(ctx) else {
                 break;
             };
-            if self.assets.contains_key(&key) {
-                continue;
-            }
             let session = session.clone();
             let tx = self.tx.clone();
             let ctx = ctx.clone();
@@ -176,16 +206,17 @@ impl Cache {
             self.active.insert(key, handle);
             let task = async move {
                 let work = async move {
-                    let bytes = protocol::artwork(&session, key.0, key.1).await?;
+                    let bytes = protocol::artwork_for_cache(&session, key.0, key.1).await?;
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         tokio::task::spawn_blocking(move || decode(bytes, key.1))
                             .await
-                            .map_err(|_| "Artwork decoder stopped".to_owned())?
+                            .map_err(|_| protocol::ArtworkError::from("Artwork decoder stopped"))?
+                            .map_err(|_| protocol::ArtworkError::Invalid)
                     }
                     #[cfg(target_arch = "wasm32")]
                     {
-                        decode(bytes, key.1)
+                        decode(bytes, key.1).map_err(|_| protocol::ArtworkError::Invalid)
                     }
                 };
                 if let Ok(result) = Abortable::new(work, registration).await {
@@ -209,6 +240,25 @@ impl Cache {
             #[cfg(target_arch = "wasm32")]
             wasm_bindgen_futures::spawn_local(task);
         }
+    }
+    fn next_ready(&mut self, ctx: &egui::Context) -> Option<Key> {
+        if self.denied {
+            return None;
+        }
+        let now = ctx.input(|input| input.time);
+        while let Some(key) = self.queue.pop_front() {
+            if let Some(asset) = self.assets.get(&key) {
+                if asset.texture.is_some() || asset.retry_at.is_none() {
+                    continue;
+                }
+                if let Some(retry_at) = asset.retry_at.filter(|retry_at| *retry_at > now) {
+                    ctx.request_repaint_after(std::time::Duration::from_secs_f64(retry_at - now));
+                    continue;
+                }
+            }
+            return Some(key);
+        }
+        None
     }
 }
 impl Drop for Cache {
@@ -256,6 +306,164 @@ fn decode(bytes: Vec<u8>, backdrop: bool) -> Result<Decoded> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn at(ctx: &egui::Context, time: f64, action: impl FnOnce()) {
+        ctx.begin_pass(egui::RawInput {
+            time: Some(time),
+            ..Default::default()
+        });
+        action();
+        let _ = ctx.end_pass();
+    }
+    fn failed(cache: &mut Cache, ctx: &egui::Context, key: Key) {
+        cache
+            .tx
+            .send((cache.generation, key, Err("Artwork interrupted".into())))
+            .unwrap();
+        cache.poll(ctx, None);
+    }
+    #[test]
+    fn failed_artwork_retries_after_cooldown_and_recovers() {
+        let mut cache = Cache::default();
+        let ctx = egui::Context::default();
+        let key = (Uuid::from_u128(1), false);
+        at(&ctx, 0.0, || failed(&mut cache, &ctx, key));
+        at(&ctx, 4.0, || {
+            for _ in 0..100 {
+                cache.request(key.0, key.1);
+            }
+            assert_eq!(cache.queue.len(), 1);
+            assert_eq!(cache.next_ready(&ctx), None);
+        });
+        at(&ctx, 5.0, || {
+            cache.request(key.0, key.1);
+            assert_eq!(cache.next_ready(&ctx), Some(key));
+            cache
+                .tx
+                .send((
+                    cache.generation,
+                    key,
+                    Ok(Decoded {
+                        image: egui::ColorImage::new([1, 1], vec![egui::Color32::WHITE]),
+                        #[cfg(target_arch = "wasm32")]
+                        bytes: vec![137],
+                    }),
+                ))
+                .unwrap();
+            cache.poll(&ctx, None);
+            assert!(cache.texture(key.0, key.1).is_some());
+            assert_eq!(cache.assets[&key].failures, 0);
+            cache.request(key.0, key.1);
+            assert!(cache.queue.is_empty());
+        });
+    }
+    #[test]
+    fn repeated_failures_back_off_without_blocking_other_artwork() {
+        let mut cache = Cache::default();
+        let ctx = egui::Context::default();
+        let key = (Uuid::from_u128(1), false);
+        let other = (Uuid::from_u128(2), false);
+        let mut now = 0.0;
+        for delay in [5.0, 10.0, 20.0, 40.0, 60.0, 60.0] {
+            at(&ctx, now, || {
+                failed(&mut cache, &ctx, key);
+                assert_eq!(cache.assets[&key].retry_at, Some(now + delay));
+                cache.request(key.0, key.1);
+                cache.request(other.0, other.1);
+                assert_eq!(cache.next_ready(&ctx), Some(other));
+                assert!(cache.queue.is_empty());
+            });
+            now += delay;
+        }
+        cache.clear();
+        cache.request(key.0, key.1);
+        at(&ctx, now, || assert_eq!(cache.next_ready(&ctx), Some(key)));
+    }
+    #[test]
+    fn denial_stops_pending_traffic_until_account_clear() {
+        let mut cache = Cache::default();
+        let ctx = egui::Context::default();
+        let key = (Uuid::from_u128(1), false);
+        let (handle, _registration) = AbortHandle::new_pair();
+        cache.active.insert(key, handle.clone());
+        cache.request(Uuid::from_u128(2), false);
+        cache
+            .tx
+            .send((
+                cache.generation,
+                key,
+                Err(protocol::ArtworkError::Unauthorized),
+            ))
+            .unwrap();
+        at(&ctx, 0.0, || cache.poll(&ctx, None));
+        assert!(handle.is_aborted());
+        assert!(cache.queue.is_empty());
+        assert!(cache.active.is_empty());
+        at(&ctx, 1000.0, || {
+            cache.request(key.0, key.1);
+            assert_eq!(cache.next_ready(&ctx), None);
+            cache.clear();
+            cache.request(key.0, key.1);
+            assert_eq!(cache.next_ready(&ctx), Some(key));
+        });
+    }
+    #[test]
+    fn denied_or_invalid_item_does_not_block_adjacent_authorized_art() {
+        let mut cache = Cache::default();
+        let ctx = egui::Context::default();
+        let denied = (Uuid::from_u128(1), false);
+        let allowed = (Uuid::from_u128(2), false);
+        for error in [
+            protocol::ArtworkError::Denied,
+            protocol::ArtworkError::Invalid,
+        ] {
+            cache
+                .tx
+                .send((
+                    cache.generation,
+                    denied,
+                    Ok(Decoded {
+                        image: egui::ColorImage::new([1, 1], vec![egui::Color32::WHITE]),
+                        #[cfg(target_arch = "wasm32")]
+                        bytes: vec![137],
+                    }),
+                ))
+                .unwrap();
+            at(&ctx, 0.0, || cache.poll(&ctx, None));
+            assert!(cache.texture(denied.0, denied.1).is_some());
+            cache
+                .tx
+                .send((cache.generation, denied, Err(error)))
+                .unwrap();
+            at(&ctx, 1.0, || cache.poll(&ctx, None));
+            assert!(cache.texture(denied.0, denied.1).is_none());
+            at(&ctx, 1000.0, || {
+                cache.request(denied.0, denied.1);
+                cache.request(allowed.0, allowed.1);
+                assert_eq!(cache.next_ready(&ctx), Some(allowed));
+                assert_eq!(cache.next_ready(&ctx), None);
+            });
+            cache.clear();
+        }
+    }
+    #[test]
+    fn missing_artwork_has_longer_expiry_and_can_appear_later() {
+        let mut cache = Cache::default();
+        let ctx = egui::Context::default();
+        let key = (Uuid::from_u128(1), false);
+        cache
+            .tx
+            .send((cache.generation, key, Err(protocol::ArtworkError::Missing)))
+            .unwrap();
+        at(&ctx, 0.0, || cache.poll(&ctx, None));
+        at(&ctx, 299.0, || {
+            cache.request(key.0, key.1);
+            assert_eq!(cache.next_ready(&ctx), None);
+        });
+        at(&ctx, 300.0, || {
+            cache.request(key.0, key.1);
+            assert_eq!(cache.next_ready(&ctx), Some(key));
+        });
+    }
     #[test]
     fn rejects_oversized_or_unsupported_images_without_allocating_a_texture() {
         assert!(decode(vec![0; 2 * 1024 * 1024 + 1], false).is_err());

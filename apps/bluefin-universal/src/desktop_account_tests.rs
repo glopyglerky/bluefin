@@ -1,6 +1,53 @@
 use super::*;
 use std::{collections::VecDeque, sync::Mutex};
 
+#[test]
+fn suspension_fences_reentry_until_the_previous_operation_and_close_receipt_finish() {
+    use std::sync::mpsc;
+    let queue = Arc::new(OperationQueue::default());
+    let cancellation = Arc::new(Cancellation::default());
+    let active = queue.acquire(cancellation.clone(), false).unwrap();
+    let (close, fresh) = queue.begin_close().unwrap();
+    assert!(fresh);
+    assert!(cancellation.canceled());
+    assert!(
+        queue
+            .acquire(Arc::new(Cancellation::default()), false)
+            .is_err()
+    );
+    let (entered, closing) = mpsc::channel();
+    let (release, drain) = mpsc::channel();
+    queue.spawn_close(close.clone(), move || {
+        entered.send(()).unwrap();
+        drain
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| "The test close was not released.".to_owned())
+    });
+    assert!(
+        closing.recv_timeout(Duration::from_millis(20)).is_err(),
+        "close must not outrun the canceled in-flight operation"
+    );
+    drop(active);
+    closing.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(
+        queue
+            .acquire(Arc::new(Cancellation::default()), false)
+            .is_err(),
+        "Resume must not install a new owner while the old global close is blocked"
+    );
+    let (same, fresh) = queue.begin_close().unwrap();
+    assert!(!fresh);
+    assert!(Arc::ptr_eq(&same, &close));
+    release.send(()).unwrap();
+    close.wait().unwrap();
+    let next = Arc::new(Cancellation::default());
+    let _new_owner = queue.acquire(next.clone(), false).unwrap();
+    assert!(
+        !next.canceled(),
+        "completed cleanup has no later work that can retire the new owner"
+    );
+}
+
 #[derive(Clone)]
 struct Trace(Arc<Mutex<Vec<String>>>);
 impl Trace {

@@ -19,6 +19,9 @@ extern "C" {
  * persisted. Cache roots must have no symlink path components.
  * Original report ticks = player ticks + startOffsetTicks. See Rust README. */
 char *bluefin_call(const char *json);
+/* Pure, bounded local progress policy; safe on the UI thread. No network or I/O.
+ * event: 0 observe/read, 1 completed, 2 clear/restart. Returns ticks or zero. */
+int64_t bluefin_public_progress_ticks(int64_t position, int64_t duration, uint32_t event);
 /* Input is a readable PNG/JPEG buffer, 1..8 MiB. Output owns invitation secrets.
  * Call off the main thread and release the result with bluefin_free. */
 char *bluefin_decode_qr_image(const uint8_t *input, size_t len);

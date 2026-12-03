@@ -2,7 +2,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
 const {packageWeb,MAX_ASSET_BYTES}=require('../../../scripts/package-bluefin-web.cjs');
-const connectLogos=['bluefin-connect-light.png','bluefin-connect-dark.png'];
+const connectLogos=['bluefin-connect-light.svg','bluefin-connect-dark.svg'];
 function fixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'bluefin-package-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const source=path.join(root,'source'),app=path.join(source,'apps/bluefin-universal'),engine=path.join(root,'engine'),output=path.join(root,'bundle');
@@ -58,8 +58,9 @@ test('packaging pins the complete engine and every worker consumer while retaini
  const bootstrap=manifest.assets.find(file=>/^bootstrap-/.test(file.path));
  const boot=fs.readFileSync(path.join(f.output,bootstrap.path),'utf8');
  assert(boot.includes('./'+manifest.engine+'/bluefin_universal.js'));
- const reference='./media-worker.js?release='+manifest.workerSha256;
+ const reference='./media-worker-'+manifest.workerSha256+'.js';
  assert(boot.includes(reference));
+ assert(!fs.existsSync(path.join(f.output,'media-worker.js')));
  for(const name of ['mesh-platform.js','web-player.js','device-peer-media-platform.js']){
   assert(fs.readFileSync(path.join(f.output,manifest.engine,'snippets/bridge',name),'utf8').includes(reference));
  }
@@ -78,6 +79,27 @@ test('a bridge-only source change gets a different engine address even with the 
  const second=packageWeb(f.engine,path.join(path.dirname(f.output),'second'),f.source);
  assert.equal(first.wasmSha256,second.wasmSha256);assert.notEqual(first.engine,second.engine);
 });
+test('worker updates have distinct immutable resource paths for open older pages',t=>{
+ const f=fixture(t),first=packageWeb(f.engine,f.output,f.source);
+ fs.appendFileSync(path.join(f.app,'media-worker.js'),'\n// next media release\n');
+ const secondOutput=path.join(path.dirname(f.output),'second');
+ const second=packageWeb(f.engine,secondOutput,f.source);
+ function workerURL(manifest,output){
+  const bootstrap=manifest.assets.find(file=>/^bootstrap-/.test(file.path));
+  const boot=fs.readFileSync(path.join(output,bootstrap.path),'utf8');
+  const reference=boot.match(/new URL\('([^']*media-worker[^']*)',document.baseURI\)/)?.[1];
+  assert(reference,'The document must name its own media worker.');
+  return new URL(reference,'https://client.example/');
+ }
+ const oldURL=workerURL(first,f.output),newURL=workerURL(second,secondOutput);
+ assert.notEqual(oldURL.pathname,newURL.pathname,'A query parameter cannot pin a mutable worker resource.');
+ assert.equal(oldURL.search,'');assert.equal(newURL.search,'');
+ assert.equal(first.wasmSha256,second.wasmSha256);assert.notEqual(first.engine,second.engine);
+ for(const [manifest,output,url]of [[first,f.output,oldURL],[second,secondOutput,newURL]]){
+  const bytes=fs.readFileSync(path.join(output,url.pathname.slice(1)));
+  assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),manifest.workerSha256);
+ }
+});
 test('Connect resolves both exact palette logos from the packaged browser view',t=>{
  const f=fixture(t),manifest=packageWeb(f.engine,f.output,f.source);
  const view=manifest.assets.find(file=>/^native-view-/.test(file.path));
@@ -85,7 +107,7 @@ test('Connect resolves both exact palette logos from the packaged browser view',
  for(const logo of connectLogos){
   const source=fs.readFileSync(path.join(f.app,'assets',logo));
   const digest=crypto.createHash('sha256').update(source).digest('hex');
-  const packaged='assets/'+logo.replace('.png','-'+digest+'.png');
+  const packaged='assets/'+logo.replace('.svg','-'+digest+'.svg');
   assert(js.includes('./'+packaged));
   assert(!js.includes('./assets/'+logo));
   assert(manifest.assets.some(file=>file.path===packaged&&file.sha256===digest));

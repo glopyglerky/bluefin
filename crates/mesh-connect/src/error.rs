@@ -25,6 +25,10 @@ pub enum Error {
     InvalidMessage,
     #[error("the connection service does not match")]
     ServiceMismatch,
+    #[error("the installation already has a listener for this service")]
+    ServiceInUse,
+    #[error("the requested transport policy conflicts with the live installation")]
+    TransportConflict,
     #[error("a requested relay is not permitted by the application policy")]
     RelayNotAllowed,
     #[error("the operating system could not supply cryptographic randomness")]

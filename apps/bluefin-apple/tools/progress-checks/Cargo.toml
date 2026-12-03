@@ -1,0 +1,11 @@
+[package]
+name = "bluefin-public-progress-checks"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace]
+
+[lib]
+path = "../PublicProgressChecks.rs"

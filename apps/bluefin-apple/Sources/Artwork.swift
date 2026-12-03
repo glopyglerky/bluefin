@@ -70,7 +70,8 @@ private final class SameOriginImages: NSObject, URLSessionTaskDelegate, URLSessi
         return cache
     }()
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard let original = task.originalRequest?.url, let next = request.url,
+        guard response.value(forHTTPHeaderField: "Retry-After") == nil,
+              let original = task.originalRequest?.url, let next = request.url,
               original.scheme == next.scheme, original.host == next.host, original.port == next.port else { completionHandler(nil); return }
         completionHandler(request)
     }
@@ -85,11 +86,23 @@ struct Artwork: View {
     var backdrop = false
     var thumbnailWidth: Int? = nil
     var contentMode: ContentMode = .fill
+    var atmosphereIdentity: String? = nil
+    var showsFallbackSymbol = true
     @EnvironmentObject private var store: LibraryStore
     @State private var image: UIImage?
     @State private var imageKey: String?
     @State private var requestGeneration = UUID()
     @MainActor private static var inFlight: [String: Task<UIImage?, Never>] = [:]
+
+    private enum FetchResult {
+        case image(UIImage), missing, stop, transient
+    }
+    @MainActor private final class Flight {
+        let id = UUID()
+        var task: Task<Void, Never>?
+        var waiters: [UUID: (retry: Bool, continuation: CheckedContinuation<FetchResult, Never>)] = [:]
+    }
+    @MainActor private static var flights: [String: Flight] = [:]
 
     private typealias Source = ArtworkSource
 
@@ -107,13 +120,14 @@ struct Artwork: View {
                 LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
                 if item.Id.hasPrefix("preview") { PreviewArtwork(music: ["Audio", "MusicAlbum", "MusicArtist"].contains(item.Type ?? "")) }
                 else if let image, imageKey == key { Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode) }
-                else {
+                else if showsFallbackSymbol {
                     VStack(spacing: 12) {
                         Image(systemName: symbol).font(.system(size: backdrop ? 72 : 40, weight: .ultraLight)).opacity(0.5)
                     }.foregroundStyle(BluefinStyle.secondaryText)
                 }
             }.frame(width: geometry.size.width, height: geometry.size.height).clipped()
         }
+        .preference(key: DisplayedMusicArtworkKey.self, value: displayedAtmosphere)
         .accessibilityHidden(true)
         .task(id: key) {
             let request = UUID()
@@ -125,6 +139,11 @@ struct Artwork: View {
             image = nil
             imageKey = nil
         }
+    }
+    private var displayedAtmosphere: DisplayedMusicArtwork? {
+        guard let atmosphereIdentity, !item.Id.hasPrefix("preview"),
+              let image, imageKey == key else { return nil }
+        return DisplayedMusicArtwork(identity: atmosphereIdentity, image: Image(uiImage: image))
     }
     private var symbol: String {
         switch item.Type { case "Audio", "MusicAlbum", "MusicArtist": return "waveform"; case "TvChannel": return "dot.radiowaves.left.and.right"; case "Series", "Episode": return "tv"; default: return "film" }
@@ -143,6 +162,13 @@ struct Artwork: View {
     @MainActor static func nativeImage(
         for item: MediaItem, session: AccountSession, backdrop: Bool = false, thumbnailWidth: Int? = nil
     ) async -> UIImage? {
+        await nativeImage(for: item, session: session, backdrop: backdrop, thumbnailWidth: thumbnailWidth, retryTransient: true)
+    }
+
+    @MainActor private static func nativeImage(
+        for item: MediaItem, session: AccountSession, backdrop: Bool = false, thumbnailWidth: Int? = nil,
+        retryTransient: Bool
+    ) async -> UIImage? {
         // Device-owned IDs contain a private content digest. They are local
         // routing identifiers, never server item IDs or permission grants.
         // Keep all callers (rows, player, and now-playing artwork) offline.
@@ -156,23 +182,71 @@ struct Artwork: View {
             let version = source.tag ?? "untagged-\(Int(Date().timeIntervalSince1970 / 900))"
             let key = "\(OfflineLibrary.identity(session))/\(session.meshSessionId ?? "https")/\(source.id)/\(source.kind)/\(version)/\(pixelWidth)"
             if let cached = cache.cachedImage(key as NSString, generation: generation) { return cached }
-            if let pending = inFlight[key] {
-                let image = await pending.value
-                guard !Task.isCancelled, generation == cache.generation() else { return nil }
-                if let image { return image }
-                continue
+            let result = await sharedImage(source: source, session: session, width: pixelWidth,
+                                           key: key, generation: generation, retryTransient: retryTransient)
+            guard !Task.isCancelled, generation == cache.generation() else { return nil }
+            switch result {
+            case .image(let image): return image
+            case .missing: continue
+            case .stop, .transient: return nil
             }
-            let pending = Task.detached(priority: .userInitiated) {
-                await fetch(source: source, session: session, width: pixelWidth, key: key, generation: generation)
-            }
-            inFlight[key] = pending
-            let image = await pending.value
-            guard generation == cache.generation() else { return nil }
-            inFlight[key] = nil
-            guard !Task.isCancelled else { return nil }
-            if let image { return image }
         }
         return nil
+    }
+
+    @MainActor private static func sharedImage(source: Source, session: AccountSession, width: Int,
+                                               key: String, generation: UUID, retryTransient: Bool) async -> FetchResult {
+        let waiter = UUID()
+        return await withTaskCancellationHandler(operation: {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled, generation == SameOriginImages.shared.generation() else {
+                    continuation.resume(returning: .stop); return
+                }
+                if let flight = flights[key] {
+                    flight.waiters[waiter] = (retryTransient, continuation)
+                    return
+                }
+                let flight = Flight()
+                flight.waiters[waiter] = (retryTransient, continuation)
+                flights[key] = flight
+                flight.task = Task {
+                    var result = await fetch(source: source, session: session, width: width, key: key, generation: generation)
+                    if case .transient = result,
+                       flight.waiters.values.contains(where: { $0.retry }),
+                       !Task.isCancelled, generation == SameOriginImages.shared.generation() {
+                        do {
+                            try await Task.sleep(nanoseconds: 1_000_000_000)
+                            guard !Task.isCancelled, generation == SameOriginImages.shared.generation() else {
+                                finishFlight(key: key, flight: flight, result: .stop); return
+                            }
+                            if flight.waiters.values.contains(where: { $0.retry }) {
+                                result = await fetch(source: source, session: session, width: width, key: key, generation: generation)
+                            }
+                        } catch { result = .stop }
+                    }
+                    guard !Task.isCancelled, generation == SameOriginImages.shared.generation() else {
+                        finishFlight(key: key, flight: flight, result: .stop); return
+                    }
+                    finishFlight(key: key, flight: flight, result: result)
+                }
+            }
+        }, onCancel: {
+            Task { @MainActor in
+                guard let flight = flights[key], let removed = flight.waiters.removeValue(forKey: waiter) else { return }
+                removed.continuation.resume(returning: .stop)
+                if flight.waiters.isEmpty {
+                    flights[key] = nil
+                    flight.task?.cancel()
+                }
+            }
+        })
+    }
+
+    @MainActor private static func finishFlight(key: String, flight: Flight, result: FetchResult) {
+        if flights[key]?.id == flight.id { flights[key] = nil }
+        let waiters = flight.waiters
+        flight.waiters.removeAll()
+        for waiter in waiters.values { waiter.continuation.resume(returning: result) }
     }
 
     nonisolated private static func decode(_ file: URL, width: Int) -> UIImage? {
@@ -187,24 +261,24 @@ struct Artwork: View {
         return UIImage(cgImage: cg)
     }
 
-    nonisolated private static func fetch(source: Source, session: AccountSession, width: Int, key: String, generation: UUID) async -> UIImage? {
+    nonisolated private static func fetch(source: Source, session: AccountSession, width: Int, key: String, generation: UUID) async -> FetchResult {
         guard !Task.isCancelled, var components = URLComponents(string: session.server), components.host != nil,
-              source.id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return nil }
+              source.id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return .stop }
         while components.path.hasSuffix("/") { components.path.removeLast() }
         components.path += "/Items/\(source.id)/Images/\(source.kind)"
         components.queryItems = [URLQueryItem(name: "maxWidth", value: String(width)), URLQueryItem(name: "quality", value: "85")]
         if let tag = source.tag { components.queryItems?.append(URLQueryItem(name: "tag", value: tag)) }
-        guard let url = components.url else { return nil }
+        guard let url = components.url else { return .stop }
         return await fetchResource(url: url, session: session, width: width, key: key, generation: generation)
     }
 
     nonisolated private static func fetchResource(url: URL, session: AccountSession, width: Int,
-                                                  key: String, generation: UUID) async -> UIImage? {
+                                                  key: String, generation: UUID) async -> FetchResult {
         let cache = SameOriginImages.shared
         let cacheKey = key as NSString
         if let file = cache.cachedFile(key), let diskImage = decode(file, width: width),
-           !Task.isCancelled, cache.cacheImage(diskImage, key: cacheKey, generation: generation) { return diskImage }
-        guard !Task.isCancelled, generation == cache.generation() else { return nil }
+           !Task.isCancelled, cache.cacheImage(diskImage, key: cacheKey, generation: generation) { return .image(diskImage) }
+        guard !Task.isCancelled, generation == cache.generation() else { return .stop }
         if session.meshSessionId != nil {
             do {
                 let response: MeshArtworkBytes = try await RustBridge.call("meshImage", session: session,
@@ -217,28 +291,43 @@ struct Artwork: View {
                         kCGImageSourceThumbnailMaxPixelSize: width,
                         kCGImageSourceCreateThumbnailWithTransform: true,
                         kCGImageSourceShouldCacheImmediately: true,
-                      ] as CFDictionary) else { return nil }
+                      ] as CFDictionary) else { return .stop }
                 try Task.checkCancellation()
                 let decoded = UIImage(cgImage: cg)
-                guard cache.cacheImage(decoded, key: cacheKey, generation: generation) else { return nil }
+                guard cache.cacheImage(decoded, key: cacheKey, generation: generation) else { return .stop }
                 persist(decoded, key: key, generation: generation)
-                return decoded
-            } catch { return nil }
+                return .image(decoded)
+            } catch { return .stop }
         }
         var request = URLRequest(url: url)
-        guard !session.token.isEmpty, !session.token.contains(where: { $0 == "\"" || $0 == "\\" || $0.asciiValue.map { $0 < 32 || $0 == 127 } == true }) else { return nil }
+        guard !session.token.isEmpty, !session.token.contains(where: { $0 == "\"" || $0 == "\\" || $0.asciiValue.map { $0 < 32 || $0 == 127 } == true }) else { return .stop }
         request.setValue("MediaBrowser Client=\"Bluefin Apple\", Token=\"\(session.token)\"", forHTTPHeaderField: "Authorization")
         do {
             let (file, response) = try await SameOriginImages.session.download(for: request, delegate: cache)
             defer { try? FileManager.default.removeItem(at: file) }
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.mimeType?.hasPrefix("image/") == true,
-                  response.expectedContentLength <= 8 * 1024 * 1024 else { return nil }
+            guard let http = response as? HTTPURLResponse,
+                  response.expectedContentLength <= 8 * 1024 * 1024,
+                  !Task.isCancelled, generation == cache.generation() else { return .stop }
+            // Skip server-directed backoff rather than shortening or guessing it.
+            if http.statusCode != 200, http.value(forHTTPHeaderField: "Retry-After") != nil { return .stop }
+            if [408, 502, 503, 504].contains(http.statusCode) { return .transient }
+            if http.statusCode == 404 || http.statusCode == 410 { return .missing }
+            guard http.statusCode == 200, http.mimeType?.hasPrefix("image/") == true else { return .stop }
             try Task.checkCancellation()
-            guard let decoded = decode(file, width: width), cache.cacheImage(decoded, key: cacheKey, generation: generation) else { return nil }
+            guard let decoded = decode(file, width: width), cache.cacheImage(decoded, key: cacheKey, generation: generation) else { return .stop }
             // Show the decoded artwork before compressing or pruning the persistent cache.
             persist(decoded, key: key, generation: generation)
-            return decoded
-        } catch { return nil }
+            return .image(decoded)
+        } catch let error as URLError {
+            guard !Task.isCancelled, generation == cache.generation() else { return .stop }
+            switch error.code {
+            // Timeouts and lost connections can hide a partially received denial.
+            // Without a returned response, retry only connection-establishment failures.
+            case .cannotConnectToHost:
+                return .transient
+            default: return .stop
+            }
+        } catch { return .stop }
     }
     nonisolated private static func persist(_ image: UIImage, key: String, generation: UUID) {
         Task.detached(priority: .utility) {
@@ -266,8 +355,11 @@ struct Artwork: View {
             guard !Task.isCancelled, generation == cache.generation() else { return nil }
             return image
         }
-        let pending = Task.detached(priority: .userInitiated) {
-            await fetchResource(url: url, session: session, width: 192, key: key, generation: generation)
+        let pending = Task<UIImage?, Never>.detached(priority: .userInitiated) {
+            if case .image(let image) = await fetchResource(url: url, session: session, width: 192, key: key, generation: generation) {
+                return image
+            }
+            return nil as UIImage?
         }
         inFlight[key] = pending
         let image = await pending.value
@@ -285,7 +377,7 @@ struct Artwork: View {
             func enqueue(_ item: MediaItem) {
                 group.addTask {
                     guard !Task.isCancelled else { return }
-                    _ = await nativeImage(for: item, session: session)
+                    _ = await nativeImage(for: item, session: session, retryTransient: false)
                 }
             }
             for _ in 0..<min(2, pending.count) { enqueue(pending[next]); next += 1 }
@@ -297,6 +389,12 @@ struct Artwork: View {
     }
 
     @MainActor static func clearCache() {
+        let retired = flights
+        flights.removeAll()
+        for (key, flight) in retired {
+            flight.task?.cancel()
+            finishFlight(key: key, flight: flight, result: .stop)
+        }
         for request in inFlight.values { request.cancel() }
         inFlight.removeAll()
         SameOriginImages.shared.clear()

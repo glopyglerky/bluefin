@@ -147,7 +147,7 @@ class PublicSportsDiscoveryTest {
     @Test fun publicDiscoveryUsesAnonymousCoreTransportWithExactSelection(): Unit = runBlocking {
         val owner = Account("https://private.invalid", "viewer", "secret", "device")
         val request = selected(detail = true)
-        val core = CoreClient(Store(owner)) { op, fields, authority ->
+        val core = legacyProtocolFixture(Store(owner)) { op, fields, authority ->
             assertEquals(request.operation, op); assertNull(authority)
             assertEquals(jsonComparisonValue(request.fields()), jsonComparisonValue(fields))
             detail(request)
@@ -333,7 +333,7 @@ class PublicSportsDiscoveryTest {
 
     @Test fun accountSwitchAfterPublicReadCannotPublishDiscoveredData(): Unit = runBlocking {
         lateinit var core: CoreClient
-        core = CoreClient(Store(Account("https://private.invalid", "viewer", "secret", "device"))) { _, _, authority ->
+        core = legacyProtocolFixture(Store(Account("https://private.invalid", "viewer", "secret", "device"))) { _, _, authority ->
             assertNull(authority); runBlocking { core.beginSignOut() }; directory()
         }
         try { core.publicSportsDiscovery(PublicSportsDiscoveryRequest()); fail("The old account context must retire.") }

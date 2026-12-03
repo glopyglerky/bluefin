@@ -32,6 +32,10 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
+        Self::with_handshake_delay(Duration::ZERO).await
+    }
+
+    async fn with_handshake_delay(handshake_delay: Duration) -> Self {
         let server = PqcEndpoint::server(
             &DeviceIdentity::from_seed([83; 32]).unwrap(),
             "127.0.0.1:0".parse().unwrap(),
@@ -73,6 +77,9 @@ impl Fixture {
                         let evidence = observed.clone();
                         let session_id = session_id.clone();
                         channels.spawn(async move {
+                            if !handshake_delay.is_zero() {
+                                tokio::time::sleep(handshake_delay).await;
+                            }
                             let Ok(mut connection) = pending.authenticate().await else { return; };
                             evidence.accepted.fetch_add(1, Ordering::SeqCst);
                             evidence.endpoints.lock().unwrap().push(connection.remote_endpoint());
@@ -102,6 +109,17 @@ impl Fixture {
                                     break;
                                 }
                                 let image=path.contains("/Images/");
+                                if path.starts_with("/Bluefin/TV/v1/media/") && ["/1", "/2", "/3"].iter().any(|suffix| path.ends_with(suffix)) {
+                                    // /1 lies about length, /2 omits it, /3 is exactly one bounded chunk.
+                                    let headers = if path.ends_with("/1") { json!([["content-type","video/mp2t"],["content-length","1"]]) }
+                                        else { json!([["content-type","video/mp2t"]]) };
+                                    if connection.send(&json!({"version":1,"body":{"type":"response_head","status":200,"headers":headers}})).await.is_err(){break;}
+                                    for _ in 0..if path.ends_with("/3") {1}else{3} {
+                                        if connection.send(&json!({"version":1,"body":{"type":"response_chunk","bytes":vec![7u8;8192]}})).await.is_err(){break;}
+                                    }
+                                    let _=connection.send(&json!({"version":1,"body":{"type":"response_end"}})).await;
+                                    continue;
+                                }
                                 if connection.send(&json!({"version":1,"body":{"type":"response_head",
                                     "status":200,"headers":[["content-type",if image{"image/png"}else{"application/json"}]]}})).await.is_err() { break; }
                                 if path == "/cancel" {
@@ -151,6 +169,52 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+#[test]
+fn foreground_warmup_survives_delayed_pq_handshake() {
+    let _owner = TEST_OWNER.lock().unwrap();
+    runtime().unwrap().block_on(async {
+        pool::close_all().await.unwrap();
+        // A working cellular path may take longer than the old 10-second
+        // health budget to finish QUIC and the pinned inner PQ handshake.
+        let handshake_delay = Duration::from_secs(12);
+        let mut fixture = Fixture::with_handshake_delay(handshake_delay).await;
+        let request = json!({
+            "operation":"meshWarmConnection",
+            "relayAllowlist":[], "meshOwner":hex(&fixture.config.owner_stamp().unwrap()),
+            "mesh":{
+                "deviceSeed":hex(&[84;32]), "serverAddress":fixture.config.server,
+                "sessionId":fixture.config.session_id, "apiOrigin":fixture.config.origin.as_str()
+            }
+        });
+        let started = std::time::Instant::now();
+        let result = tokio::task::spawn_blocking(move || crate::account::call(&request))
+            .await
+            .unwrap()
+            .unwrap();
+        let elapsed = started.elapsed();
+        let accepted = fixture.evidence.accepted.load(Ordering::SeqCst);
+        let pings = fixture.count("/System/Ping");
+        pool::close_all().await.unwrap();
+        fixture.stop().await;
+
+        eprintln!(
+            "mesh_warmup delayed_handshake_ms={} elapsed_ms={} accepted_channels={} pings={} result={}",
+            handshake_delay.as_millis(),
+            elapsed.as_millis(),
+            accepted,
+            pings,
+            result
+        );
+        assert_eq!(
+            result["connected"], true,
+            "foreground recovery must let a valid delayed PQ handshake finish"
+        );
+        assert!(elapsed >= handshake_delay);
+        assert_eq!(accepted, 1, "recovery must finish the original connection");
+        assert_eq!(pings, 1, "the health probe must not be replayed");
+    });
 }
 
 #[test]
@@ -679,9 +743,7 @@ fn saved_onboarding_replays_only_exact_requests_after_transport_loss() {
                         if (matches!(id, 1 | 2 | 3 | 6) && attempt==1) || id==5 {channel.abort();return;}
                         let response=if id==4 {json!({"version":1,"body":{"type":"error","request_id":request["body"]["request_id"],"code":"denied"}})}
                             else {json!({"version":1,"body":{"type":"fixture_receipt","request_id":request["body"]["request_id"]}})};
-                        channel.send(&response).await.unwrap();
-                        // Keep the reply readable until the noncached client exchange closes.
-                        assert!(channel.receive::<Value>().await.is_err());
+                        let _=channel.send(&response).await;
                         channel.close().await;
                     });
                 }
@@ -741,6 +803,154 @@ fn saved_onboarding_replays_only_exact_requests_after_transport_loss() {
         }
         pool::close_all().await.unwrap();server.close().await;drop(task);
     });
+}
+
+#[test]
+fn tv_lease_decoder_reads_only_through_the_captured_pq_account_and_retires() {
+    let _owner = TEST_OWNER.lock().unwrap();
+    let runtime = runtime().unwrap();
+    runtime.block_on(pool::close_all()).unwrap();
+    let mut fixture = runtime.block_on(Fixture::new());
+    let session = crate::account::SessionConnection::captured(fixture.config.clone());
+    let path = format!("/Bluefin/TV/v1/media/{}/0", "a".repeat(64));
+    let target = Url::parse(&format!("https://accounts.example{path}")).unwrap();
+    let proxy = session.tv_media_proxy(&target, Some(8192)).unwrap();
+    let local = proxy.url(&target).unwrap();
+    let result = runtime.block_on(async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", local.port().unwrap()))
+            .await
+            .unwrap();
+        socket
+            .write_all(
+                format!(
+                    "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+                    local.path(),
+                    local.port().unwrap()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut bytes = Vec::new();
+        tokio::time::timeout(Duration::from_secs(10), socket.read_to_end(&mut bytes))
+            .await
+            .unwrap()
+            .unwrap();
+        bytes
+    });
+    assert!(result.starts_with(b"HTTP/1.1 200"));
+    assert!(result.ends_with(b"{\"ok\":true}\r\n0\r\n\r\n"));
+    assert_eq!(fixture.count(&path), 1);
+    assert!(
+        proxy
+            .url(&Url::parse(&format!("https://elsewhere.example{path}")).unwrap())
+            .is_err()
+    );
+    close_resources().unwrap();
+    let count = fixture.evidence.accepted.load(Ordering::SeqCst);
+    assert!(session.media_proxy().is_err());
+    assert!(
+        runtime
+            .block_on(tokio::net::TcpStream::connect((
+                "127.0.0.1",
+                local.port().unwrap()
+            )))
+            .is_err()
+    );
+    assert_eq!(fixture.evidence.accepted.load(Ordering::SeqCst), count);
+    drop(proxy);
+    runtime.block_on(fixture.stop());
+}
+
+#[test]
+fn tv_decoder_response_budget_is_enforced_without_trusting_content_length() {
+    let _owner = TEST_OWNER.lock().unwrap();
+    let runtime = runtime().unwrap();
+    runtime.block_on(pool::close_all()).unwrap();
+    let mut fixture = runtime.block_on(Fixture::new());
+    let session = crate::account::SessionConnection::captured(fixture.config.clone());
+    let root = format!(
+        "https://accounts.example/Bluefin/TV/v1/media/{}/0",
+        "a".repeat(64)
+    );
+    let target = Url::parse(&root).unwrap();
+    let proxy = session.tv_media_proxy(&target, Some(8192)).unwrap();
+    for resource in [1, 2, 3] {
+        let target = Url::parse(&root.replace("/0", &format!("/{resource}"))).unwrap();
+        let local = proxy.url(&target).unwrap();
+        let result = runtime.block_on(async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", local.port().unwrap()))
+                .await
+                .unwrap();
+            socket
+                .write_all(
+                    format!(
+                        "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+                        local.path(),
+                        local.port().unwrap()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let mut bytes = Vec::new();
+            tokio::time::timeout(Duration::from_secs(10), socket.read_to_end(&mut bytes))
+                .await
+                .unwrap()
+                .unwrap();
+            bytes
+        });
+        let header_end = result
+            .windows(4)
+            .position(|part| part == b"\r\n\r\n")
+            .unwrap()
+            + 4;
+        let headers = std::str::from_utf8(&result[..header_end]).unwrap();
+        assert!(headers.contains("transfer-encoding: chunked"));
+        assert!(!headers.contains("content-length"));
+        assert_eq!(
+            result.len() - header_end,
+            8192 + 8 + if resource == 3 { 5 } else { 0 }
+        );
+        assert_eq!(
+            result.ends_with(b"0\r\n\r\n"),
+            resource == 3,
+            "over-budget replies must not look complete"
+        );
+    }
+    let other = Url::parse(&root.replace(&"a".repeat(64), &"b".repeat(64))).unwrap();
+    assert!(proxy.url(&other).is_err());
+    let local = proxy.url(&target).unwrap();
+    let forged = local.path().replace(
+        &format!("media/{}", "a".repeat(64)),
+        &format!("media/{}", "b".repeat(64)),
+    );
+    let refused = runtime.block_on(async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", local.port().unwrap()))
+            .await
+            .unwrap();
+        socket
+            .write_all(
+                format!(
+                    "GET {forged} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+                    local.port().unwrap()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut bytes = Vec::new();
+        socket.read_to_end(&mut bytes).await.unwrap();
+        bytes
+    });
+    assert!(refused.starts_with(b"HTTP/1.1 403"));
+    assert_eq!(fixture.count(other.path()), 0);
+    proxy.close().unwrap();
+    close_resources().unwrap();
+    runtime.block_on(fixture.stop());
 }
 
 #[test]

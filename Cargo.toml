@@ -88,7 +88,7 @@ getrandom = { version = "=0.4.3", default-features = false }
 getrandom-03 = { package = "getrandom", version = "0.3", default-features = false }
 hkdf = { version = "0.13", default-features = false }
 httparse = { version = "1", default-features = false }
-iroh = { version = "=1.4.1", default-features = false }
+iroh = { version = "=1.4.2", default-features = false }
 libloading = { version = "0.9", default-features = false }
 ml-dsa = { version = "=0.1.1", default-features = false }
 n0-future = { version = "=0.3.2", default-features = false }
@@ -334,7 +334,9 @@ strip = false
 # Exact ICU4X 2.4.0 with a reviewed Jamo dispatch correction for search data.
 [patch.crates-io]
 # Shared owned Iroh source. The server fixed-path extension remains opt-in.
-iroh = { path = "vendor/iroh-server-1.4.1" }
+iroh = { path = "vendor/iroh-server-1.4.2" }
+netwatch = { path = "apps/bluefin-apple/iroh-modern/vendor/netwatch-0.20.2" }
+netdev = { path = "apps/bluefin-apple/iroh-modern/vendor/netdev-0.47.0" }
 icu_collator = { path = "vendor/icu_collator" }
 # SQLx 0.9.0 plus upstream's manifest-only SQLite compatibility fixes.
 # Remove when a released SQLx driver admits libsqlite3-sys 0.39.x.

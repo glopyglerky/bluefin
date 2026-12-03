@@ -20,8 +20,10 @@ extern "C" void bluefin_vega_connect_free(char*);
 
 namespace bluefin {
 namespace {
-constexpr std::size_t InputLimit = 8192;
-constexpr std::size_t ReplyLimit = 8 * 1024 * 1024;
+// Bounded 32 KiB mesh imports use base64 in the common command envelope.
+constexpr std::size_t InputLimit = 64 * 1024;
+// A full bounded grant list can coexist with a 4 MiB verified receive (base64).
+constexpr std::size_t ReplyLimit = 16 * 1024 * 1024;
 
 std::string invokeCore(const std::string& action, const std::string& text) {
     std::unique_ptr<char, decltype(&bluefin_vega_connect_free)> reply(

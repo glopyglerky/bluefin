@@ -21,6 +21,94 @@ private struct FreeLibrarySettings: DynamicProperty {
     }
 }
 
+struct PublicCountrySelectionLink: View {
+    let title: String
+    let unselectedTitle: String
+    @Binding var country: String
+    var options = PublicCatalogRegion.codes
+    var allRegionsTitle: String? = nil
+    var name: (String) -> String = PublicCatalogRegion.name
+
+    private var selected: String {
+        if country == PublicCatalogRegion.all, let allRegionsTitle { return allRegionsTitle }
+        return options.contains(country) ? name(country) : unselectedTitle
+    }
+
+    var body: some View {
+        NavigationLink {
+            PublicCountrySelectionView(title: title, unselectedTitle: unselectedTitle,
+                                       country: $country, options: options,
+                                       allRegionsTitle: allRegionsTitle, name: name)
+                .bluefinBackNavigation()
+        } label: {
+            HStack {
+                Text(title)
+                Spacer(minLength: 12)
+                Text(selected).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityValue(selected)
+    }
+}
+
+private struct PublicCountrySelectionView: View {
+    private struct Country: Identifiable {
+        let id: String
+        let title: String
+    }
+
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let unselectedTitle: String
+    @Binding var country: String
+    let options: [String]
+    let allRegionsTitle: String?
+    let name: (String) -> String
+    @State private var query = ""
+
+    private var matches: [Country] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return options.map { Country(id: $0, title: name($0)) }
+            .filter { term.isEmpty || $0.title.localizedStandardContains(term) || $0.id.localizedStandardContains(term) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    var body: some View {
+        let matches = self.matches
+        BluefinForm {
+            TextField("Search countries", text: $query)
+                .submitLabel(.search)
+                .accessibilityIdentifier("publicCountrySearch")
+            Section {
+                if allRegionsTitle == nil || country == PublicCatalogRegion.initial {
+                    option(PublicCatalogRegion.initial, title: unselectedTitle)
+                }
+                if let allRegionsTitle { option(PublicCatalogRegion.all, title: allRegionsTitle) }
+                ForEach(matches) { choice in option(choice.id, title: choice.title) }
+                if matches.isEmpty { Text("No matching countries").foregroundStyle(.secondary) }
+            }
+        }
+        .navigationTitle(title)
+    }
+
+    private func option(_ code: String, title: String) -> some View {
+        Button {
+            country = code
+            dismiss()
+        } label: {
+            HStack {
+                Text(title)
+                Spacer(minLength: 12)
+                if country == code {
+                    Image(systemName: "checkmark").accessibilityHidden(true)
+                }
+            }
+        }
+        .accessibilityAddTraits(country == code ? .isSelected : [])
+        .accessibilityIdentifier("publicCountryOption-" + code)
+    }
+}
+
 struct FreeLibrarySettingsSections: View {
     private var settings = FreeLibrarySettings()
     @AppStorage(PublicLiveCatalog.enabledPreference) private var freeTVEnabled = true
@@ -33,13 +121,9 @@ struct FreeLibrarySettingsSections: View {
             Section {
                 Toggle("Show free libraries", isOn: settings.$enabled)
                     .accessibilityIdentifier("freeLibrariesEnabled")
-                Picker("Country for availability", selection: Binding(get: { settings.configuration.country }, set: { settings.country = $0 })) {
-                    Text("Select a country").tag(PublicCatalogRegion.initial)
-                    ForEach(PublicCatalogRegion.codes, id: \.self) {
-                        Text(PublicCatalogRegion.name($0)).tag($0)
-                    }
-                }
-                .accessibilityIdentifier("freeLibraryCountry")
+                PublicCountrySelectionLink(title: "Country for availability", unselectedTitle: "Select a country",
+                                           country: Binding(get: { settings.configuration.country }, set: { settings.country = $0 }))
+                    .accessibilityIdentifier("freeLibraryCountry")
                 if settings.configuration.country == "unselected",
                    let suggested = PublicCatalogRegion.suggestion() {
                     Button("Use " + PublicCatalogRegion.name(suggested)) { settings.country = suggested }
@@ -187,30 +271,79 @@ struct SavedLiveLibrarySources: View {
     }
 }
 
-/// Every provider stays discoverable, including sources that need a country choice.
+private enum FreeLibraryMediaFilter: String, CaseIterable, Identifiable {
+    case all = "All media"
+    case movies = "Movies"
+    case shows = "TV shows"
+    case music = "Music"
+    case books = "Books"
+    case audiobooks = "Audiobooks"
+    case liveTV = "Live TV"
+    case images = "Images"
+
+    var id: String { rawValue }
+    var symbol: String {
+        switch self {
+        case .all: return "rectangle.stack"
+        case .movies: return "film"
+        case .shows: return "tv"
+        case .music: return "music.note"
+        case .books: return "book"
+        case .audiobooks: return "headphones"
+        case .liveTV: return "dot.radiowaves.left.and.right"
+        case .images: return "photo"
+        }
+    }
+    func includes(_ types: [String]) -> Bool {
+        switch self {
+        case .all: return true
+        case .movies: return types.contains("movie")
+        case .shows: return types.contains("episode")
+        case .music: return types.contains("audio") || types.contains("musicVideo")
+        case .books: return types.contains("book")
+        case .audiobooks: return types.contains("audiobook")
+        case .liveTV: return types.contains("tvChannel")
+        case .images: return types.contains("image")
+        }
+    }
+    static func summary(_ types: [String]) -> String {
+        allCases.filter { $0 != .all && $0.includes(types) }.map(\.rawValue).joined(separator: " · ")
+    }
+}
+
+/// Filtering changes what is shown, without changing the user's source switches.
 struct FreeLibraryDirectoryView: View {
     private var settings = FreeLibrarySettings()
     @StateObject private var registry = FreeLibraryRegistry()
     @State private var query = ""
+    @State private var media: FreeLibraryMediaFilter = .all
+    @State private var enabledOnly = false
     @State private var retry = UUID()
 
     private var sources: [FreeLibrarySource] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return registry.sources.filter {
-            term.isEmpty || ($0.title + " " + $0.description + " " + $0.mediaTypes.joined(separator: " "))
-                .localizedCaseInsensitiveContains(term)
+        return registry.sources.filter { source in
+            media.includes(source.mediaTypes) &&
+                (!enabledOnly || settings.configuration.enabled(source)) &&
+                (term.isEmpty || (source.title + " " + source.description + " " +
+                    FreeLibraryMediaFilter.summary(source.mediaTypes))
+                    .localizedCaseInsensitiveContains(term))
         }
     }
     var body: some View {
         List {
             Section {
-                TextField("Find a library", text: $query)
+                TextField("Find a source", text: $query)
                     .accessibilityIdentifier("freeLibraryDirectorySearch")
-                NavigationLink(destination: LibrarySourcePicker().bluefinBackNavigation()) {
-                    Label("Manage sources and servers", systemImage: "slider.horizontal.3")
-                }.accessibilityIdentifier("manageFreeLibrarySources")
+                Picker("Media type", selection: $media) {
+                    ForEach(FreeLibraryMediaFilter.allCases) { type in
+                        Label(type.rawValue, systemImage: type.symbol).tag(type)
+                    }
+                }.accessibilityIdentifier("freeLibraryMediaFilter")
+                Toggle("Enabled sources only", isOn: $enabledOnly)
+                    .accessibilityIdentifier("freeLibraryEnabledFilter")
             }
-            Section("Available libraries") {
+            Section("Sources") {
                 ForEach(sources) { source in
                     if settings.configuration.enabled(source) && source.eligibility.eligible {
                         NavigationLink(destination: FreeLibraryBrowseView(source: source)) {
@@ -228,13 +361,21 @@ struct FreeLibraryDirectoryView: View {
                 } else if registry.country == nil {
                     ProgressView("Loading libraries")
                 } else if sources.isEmpty {
-                    Text("No libraries match this search.").foregroundStyle(.secondary)
+                    Text("No sources match these filters.").foregroundStyle(.secondary)
+                    Button("Clear filters") { query = ""; media = .all; enabledOnly = false }
+                        .accessibilityIdentifier("clearFreeLibraryFilters")
                 }
             }
             Section {
                 NavigationLink(destination: PublicLiveTVView { LiveTVView() }.bluefinBackNavigation()) {
-                    Label("Free live TV", systemImage: "dot.radiowaves.left.and.right")
+                    Label("Live TV and guide", systemImage: "dot.radiowaves.left.and.right")
                 }.accessibilityIdentifier("directoryFreeLiveTV")
+                NavigationLink(destination: AddExternalLibraryView()) {
+                    Label("Add a source", systemImage: "plus")
+                }.accessibilityIdentifier("directoryAddSource")
+                NavigationLink(destination: LibrarySourcePicker().bluefinBackNavigation()) {
+                    Label("Manage sources", systemImage: "slider.horizontal.3")
+                }.accessibilityIdentifier("manageFreeLibrarySources")
             }
         }
         .navigationTitle("Free libraries")
@@ -245,19 +386,38 @@ struct FreeLibraryDirectoryView: View {
         }
     }
     private func sourceLabel(_ source: FreeLibrarySource) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(source.title).font(.headline)
-            Text(source.description).font(.subheadline).foregroundStyle(.secondary)
+            Text(FreeLibraryMediaFilter.summary(source.mediaTypes))
+                .font(.subheadline).foregroundStyle(.secondary)
             if !settings.configuration.enabled(source) {
-                Text("Turn on in source settings").font(.caption).foregroundStyle(.secondary)
+                Text("Turned off").font(.caption).foregroundStyle(.secondary)
             } else if !source.eligibility.eligible {
                 Text(source.eligibility.reason ?? "Choose your country to check availability")
                     .font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text(FreeLibraryPresentation.actions(source.permittedActions))
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+private struct FreeLibrarySourceInfoView: View {
+    let source: FreeLibrarySource
+    var body: some View {
+        List {
+            Section(source.title) {
+                Text(source.description)
+                Label(FreeLibraryMediaFilter.summary(source.mediaTypes), systemImage: "rectangle.stack")
+                Text(FreeLibraryPresentation.actions(source.permittedActions))
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                NavigationLink(destination: LibrarySourcePicker().bluefinBackNavigation()) {
+                    Label("Manage sources", systemImage: "slider.horizontal.3")
+                }
+            }
+        }
+        .navigationTitle("About this source")
+        .bluefinScreenSurface().bluefinBackNavigation()
     }
 }
 
@@ -337,13 +497,19 @@ private struct FreeLibrarySourceSearch: View {
 
 /// Source groups work in the editorial Home scroll view and the Music list.
 struct FreeLibraryShelves: View {
+    @Environment(\.bluefinCategoryIsActive) private var categoryIsActive
     let scope: UnifiedSearchScope
     var featured = false
     var viewport = CGSize(width: 390, height: 700)
     private var settings = FreeLibrarySettings()
     @StateObject private var registry = FreeLibraryRegistry()
     @State private var retry = UUID()
+    @State private var selectedSourceID = ""
+    @State private var loadedRegistryKey: String?
 
+    private var registryKey: String {
+        settings.configuration.country + settings.customSources + retry.uuidString + String(settings.enabled)
+    }
     private var available: [FreeLibrarySource] {
         let visible = registry.sources.filter {
             settings.configuration.enabled($0) && $0.eligibility.eligible &&
@@ -351,25 +517,33 @@ struct FreeLibraryShelves: View {
         }
         return visible.filter { $0.id.hasPrefix("custom-") } + visible.filter { !$0.id.hasPrefix("custom-") }
     }
+    private var displayedSources: [FreeLibrarySource] {
+        available.filter { selectedSourceID.isEmpty || $0.id == selectedSourceID }
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
+        VStack(alignment: .leading, spacing: 20) {
             if settings.enabled {
-                NavigationLink(destination: FreeLibraryDirectoryView()) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("Free libraries").font(.title2.bold())
-                            Text("Browse films, music, books, audiobooks and images")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
+                HStack {
+                    Text("Free libraries").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    NavigationLink(destination: FreeLibraryDirectoryView()) {
+                        Label("Browse sources", systemImage: "line.3.horizontal.decrease")
                     }
+                    .accessibilityIdentifier("browseFreeLibraries")
+                }.padding(.horizontal, 20)
+                if available.count > 1 {
+                    Picker("Source", selection: $selectedSourceID) {
+                        Text("All sources").tag("")
+                        ForEach(available) { source in
+                            Text(source.title).tag(source.id)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .accessibilityIdentifier("freeLibraryShelfSource")
                 }
-                .buttonStyle(.plain).padding(.horizontal, 20)
-                .accessibilityIdentifier("browseFreeLibraries")
-                ForEach(available) { source in
+                ForEach(displayedSources) { source in
                     FreeLibrarySourceShelf(source: source, scope: scope,
-                        featured: featured && source.id == available.first?.id, viewport: viewport)
+                        featured: featured && source.id == displayedSources.first?.id, viewport: viewport)
                 }
                 if let failure = registry.failure {
                     VStack(alignment: .leading, spacing: 10) {
@@ -385,13 +559,25 @@ struct FreeLibraryShelves: View {
                 }
             }
         }
-        .task(id: settings.configuration.country + settings.customSources + retry.uuidString + String(settings.enabled)) {
-            if settings.enabled { await registry.load(country: settings.configuration.country) }
+        .task(id: registryKey + String(categoryIsActive)) {
+            guard settings.enabled && categoryIsActive else { return }
+            let key = registryKey
+            guard loadedRegistryKey != key || registry.country == nil else { return }
+            await registry.load(country: settings.configuration.country)
+            if !Task.isCancelled && registry.country == settings.configuration.country {
+                loadedRegistryKey = key
+            }
+        }
+        .onChange(of: available.map(\.id)) { ids in
+            if registry.country != nil && !selectedSourceID.isEmpty && !ids.contains(selectedSourceID) {
+                selectedSourceID = ""
+            }
         }
     }
 }
 
 private struct FreeLibrarySourceShelf: View {
+    @Environment(\.bluefinCategoryIsActive) private var categoryIsActive
     let source: FreeLibrarySource
     let scope: UnifiedSearchScope
     let featured: Bool
@@ -400,11 +586,21 @@ private struct FreeLibrarySourceShelf: View {
     @StateObject private var model = FreeLibraryBrowseModel()
     @State private var retry = UUID()
     @ScaledMetric(relativeTo: .body) private var cardWidth: CGFloat = 180
+    @State private var loadedPageKey: String?
+    private var pageKey: String { settings.configuration.taskKey + retry.uuidString }
     private var items: [FreeLibraryItem] {
         guard model.configuration == settings.configuration else { return [] }
         return model.items.filter {
             settings.configuration.visible($0) && FreeLibraryPresentation.matches($0.kind, scope: scope)
         }
+    }
+
+    private var shelfSpacing: CGFloat {
+        #if os(tvOS)
+        40
+        #else
+        14
+        #endif
     }
 
     var body: some View {
@@ -420,22 +616,57 @@ private struct FreeLibrarySourceShelf: View {
             }.padding(.horizontal, 20)
             let remaining = featured ? Array(items.dropFirst()) : items
             if !remaining.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 14) {
-                        ForEach(remaining) { item in
+                if remaining.allSatisfy({ $0.artworkURL == nil }) {
+                    // Text-led catalogs do not need a shelf of empty poster placeholders.
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: min(280, max(160, viewport.width - 40)), maximum: 500), spacing: 16)],
+                              alignment: .leading, spacing: 12) {
+                        ForEach(Array(remaining.prefix(6))) { item in
                             NavigationLink(destination: FreeLibraryItemDetail(item: item, source: source)) {
-                                VStack(alignment: .leading, spacing: 7) {
-                                    FreeLibraryArtwork(item: item)
-                                        .frame(width: cardWidth, height: cardWidth * 0.65)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                                    Text(item.title).font(.headline).lineLimit(2)
-                                    Text(item.creator).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                                    Text(FreeLibraryPresentation.itemAction(item))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }.frame(width: cardWidth, alignment: .leading)
-                            }.buttonStyle(.plain).accessibilityIdentifier(item.id)
+                                HStack(alignment: .center, spacing: 12) {
+                                    Image(systemName: item.symbol)
+                                        .font(.title3).foregroundStyle(.secondary)
+                                        .frame(width: 32).accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(item.title).font(.headline).lineLimit(2)
+                                        if !item.creator.isEmpty {
+                                            Text(item.creator).font(.subheadline)
+                                                .foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 4)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 8)
+                                .contentShape(Rectangle())
+                            }
+                            .modifier(FreeLibraryPreviewButtonStyle())
+                            .accessibilityIdentifier(item.id)
                         }
                     }.padding(.horizontal, 20)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: shelfSpacing) {
+                            ForEach(remaining) { item in
+                                NavigationLink(destination: FreeLibraryItemDetail(item: item, source: source)) {
+                                    VStack(alignment: .leading, spacing: 7) {
+                                        FreeLibraryArtwork(item: item)
+                                            .frame(width: cardWidth, height: cardWidth * 0.65)
+                                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                                        Text(item.title).font(.headline).lineLimit(2)
+                                        if !item.creator.isEmpty {
+                                            Text(item.creator).font(.subheadline)
+                                                .foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                    }.frame(width: cardWidth, alignment: .leading)
+                                }.bluefinMediaCardStyle().accessibilityIdentifier(item.id)
+                            }
+                        }.padding(.horizontal, 20)
+                        #if os(tvOS)
+                        .padding(24).focusSection()
+                        #endif
+                    }
                 }
             }
             if model.loading && items.isEmpty {
@@ -448,10 +679,26 @@ private struct FreeLibrarySourceShelf: View {
                 }.padding(.horizontal, 20)
             }
         }
-        .task(id: settings.configuration.taskKey + retry.uuidString) {
+        .task(id: pageKey + String(categoryIsActive)) {
+            guard categoryIsActive else { model.cancel(); return }
+            let key = pageKey
+            guard loadedPageKey != key else { return }
             await model.load(source: source, configuration: settings.configuration)
+            if !Task.isCancelled && model.failure == nil {
+                loadedPageKey = key
+            }
         }
         .onDisappear { model.cancel() }
+    }
+}
+
+private struct FreeLibraryPreviewButtonStyle: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        #if os(tvOS)
+        content.buttonStyle(.bordered)
+        #else
+        content.buttonStyle(.plain)
+        #endif
     }
 }
 
@@ -476,9 +723,9 @@ private struct FreeLibraryFeature: View {
             } else if item.permittedActions.contains("play") && !item.childrenAvailable {
                 Button {
                     playbackTask?.cancel()
-                    playbackTask = Task { await store.play(item.mediaItem, fromBeginning: true, freeLibrary: item) }
+                    playbackTask = Task { await store.play(item.mediaItem, freeLibrary: item) }
                 } label: {
-                    Label("Play", systemImage: "play.fill")
+                    Label(store.publicResumeTicks(item.mediaItem) > 0 ? "Resume" : "Play", systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(store.startingPlayback)
@@ -523,6 +770,11 @@ struct FreeLibraryBrowseView: View {
                          !source.eligibility.allowedCountries.contains(settings.configuration.country)) {
                 Text(source.eligibility.reason ?? "This library is unavailable in the selected country.")
             } else {
+                if parent == nil {
+                    NavigationLink(destination: FreeLibrarySourceInfoView(source: source)) {
+                        Label("About this source", systemImage: "info.circle")
+                    }.accessibilityIdentifier("freeLibrarySourceInfo")
+                }
                 if source.supportsSearch && parent == nil {
                     TextField("Search " + source.title, text: $query)
                         .submitLabel(.search).accessibilityIdentifier("freeLibrarySearch")
@@ -637,11 +889,19 @@ struct FreeLibraryItemDetail: View {
                     } else if item.permittedActions.contains("play") {
                         Button {
                     playbackTask?.cancel()
-                    playbackTask = Task { await store.play(item.mediaItem, fromBeginning: true, freeLibrary: item) }
+                    playbackTask = Task { await store.play(item.mediaItem, freeLibrary: item) }
                 } label: {
-                            Label("Play", systemImage: "play.fill")
+                            Label(store.publicResumeTicks(item.mediaItem) > 0 ? "Resume" : "Play", systemImage: "play.fill")
                         }.buttonStyle(.borderedProminent).disabled(!available || store.startingPlayback)
                             .accessibilityIdentifier("play-" + item.id)
+                        if store.publicResumeTicks(item.mediaItem) > 0 {
+                            Button("Start over") {
+                                playbackTask?.cancel()
+                                playbackTask = Task { await store.play(item.mediaItem, fromBeginning: true, freeLibrary: item) }
+                            }.disabled(!available || store.startingPlayback)
+                            Button("Clear progress") { store.clearPublicProgress(item.mediaItem) }
+                                .disabled(store.startingPlayback)
+                        }
                     }
                     if let bookFailure { Text(bookFailure).foregroundStyle(.secondary) }
                     if !available { Text("This item is unavailable with the current library settings.").foregroundStyle(.secondary) }
@@ -778,6 +1038,7 @@ final class FreeLibraryImages: NSObject, URLSessionTaskDelegate {
 
 struct FreeLibraryArtwork: View {
     let item: FreeLibraryItem
+    var atmosphereIdentity: String? = nil
     @State private var image: CGImage?
     @State private var loadedURL: URL?
 
@@ -791,6 +1052,7 @@ struct FreeLibraryArtwork: View {
                     .foregroundStyle(BluefinStyle.secondaryText)
             }
         }
+        .preference(key: DisplayedMusicArtworkKey.self, value: displayedAtmosphere)
         .task(id: item.artworkURL) {
             guard let url = item.artworkURL else { image = nil; loadedURL = nil; return }
             let first = await FreeLibraryImages.load(item)
@@ -806,6 +1068,10 @@ struct FreeLibraryArtwork: View {
             loadedURL = url
         }
         .accessibilityHidden(true)
+    }
+    private var displayedAtmosphere: DisplayedMusicArtwork? {
+        guard let atmosphereIdentity, let image, loadedURL == item.artworkURL else { return nil }
+        return DisplayedMusicArtwork(identity: atmosphereIdentity, image: Image(decorative: image, scale: 1))
     }
 }
 

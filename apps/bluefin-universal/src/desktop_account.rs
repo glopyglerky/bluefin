@@ -1,4 +1,4 @@
-//! Desktop Bluefin Connect: one durable account owner, native credentials and PQ I/O.
+//! Desktop Bluefin Connect: one durable installation identity, account owner and PQ I/O.
 use crate::{
     desktop_account_vault::{Store, Vault, erase},
     desktop_passkey::{Cancellation, Parent, Password, Platform, Provider},
@@ -19,6 +19,9 @@ pub struct PairingStep {
     pub awaiting_approval: bool,
     pub needs_begin_retry: bool,
     pub needs_finish_retry: bool,
+    pub device_enrollment: bool,
+    pub needs_fresh_code: bool,
+    pub awaiting_device_approval: bool,
 }
 pub enum Progress {
     Empty,
@@ -96,8 +99,41 @@ pub fn cancel_passkey() {
 }
 #[derive(Default)]
 struct OperationQueue {
-    current: Mutex<Option<Arc<Cancellation>>>,
+    state: Mutex<OperationState>,
     wake: Condvar,
+}
+#[derive(Default)]
+struct OperationState {
+    current: Option<Arc<Cancellation>>,
+    closing: Option<Arc<ResourceClose>>,
+    close_receipt: Option<Arc<ResourceClose>>,
+}
+#[derive(Default)]
+struct ResourceClose {
+    result: Mutex<Option<Result<()>>>,
+    wake: Condvar,
+}
+impl ResourceClose {
+    #[cfg(any(test, all(target_os = "linux", feature = "vega-device-links")))]
+    fn wait(&self) -> Result<()> {
+        let mut result = self
+            .result
+            .lock()
+            .map_err(|_| "The account close receipt is unavailable.")?;
+        while result.is_none() {
+            result = self
+                .wake
+                .wait(result)
+                .map_err(|_| "The account close receipt is unavailable.")?;
+        }
+        result.as_ref().unwrap().clone()
+    }
+    fn finish(&self, value: Result<()>) {
+        if let Ok(mut result) = self.result.lock() {
+            *result = Some(value);
+            self.wake.notify_all();
+        }
+    }
 }
 struct Operation {
     queue: Arc<OperationQueue>,
@@ -105,33 +141,110 @@ struct Operation {
 }
 impl OperationQueue {
     fn acquire(self: &Arc<Self>, cancel: Arc<Cancellation>, wait: bool) -> Result<Operation> {
-        let mut current = self
-            .current
+        let mut state = self
+            .state
             .lock()
             .map_err(|_| "The account operation owner is unavailable.")?;
-        while current.is_some() {
+        while state.current.is_some() || state.closing.is_some() {
             if !wait {
                 return Err(
                     "Another account operation is still finishing. Resume after it completes."
                         .into(),
                 );
             }
-            current = self
+            state = self
                 .wake
-                .wait(current)
+                .wait(state)
                 .map_err(|_| "The account operation owner is unavailable.")?;
         }
-        *current = Some(cancel.clone());
+        state.current = Some(cancel.clone());
         Ok(Operation {
             queue: self.clone(),
             cancel,
         })
     }
     fn cancel(&self) {
-        let current = self.current.lock().ok().and_then(|value| value.clone());
+        let current = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|value| value.current.clone());
         if let Some(cancel) = current {
             cancel.cancel();
         }
+    }
+    fn begin_close(&self) -> Result<(Arc<ResourceClose>, bool)> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "The account operation owner is unavailable.")?;
+        if let Some(current) = &state.current {
+            current.cancel();
+        }
+        if let Some(close) = &state.closing {
+            return Ok((close.clone(), false));
+        }
+        let close = Arc::new(ResourceClose::default());
+        state.closing = Some(close.clone());
+        state.close_receipt = Some(close.clone());
+        Ok((close, true))
+    }
+    fn finish_close(&self, close: &Arc<ResourceClose>, result: Result<()>) {
+        if let Ok(mut state) = self.state.lock() {
+            if state
+                .closing
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, close))
+            {
+                state.closing = None;
+                // Publish while holding the admission lock: a waiter cannot
+                // observe a successful receipt but still find a closing gate.
+                close.finish(result);
+                self.wake.notify_all();
+            }
+        } else {
+            close.finish(Err("The account close owner is unavailable.".into()));
+        }
+    }
+    fn spawn_close(
+        self: &Arc<Self>,
+        close: Arc<ResourceClose>,
+        effect: impl FnOnce() -> Result<()> + Send + 'static,
+    ) {
+        let queue = self.clone();
+        let receipt = close.clone();
+        let spawned = std::thread::Builder::new()
+            .name("bluefin-account-close".into())
+            .spawn(move || {
+                let result = (|| {
+                    let mut state = queue
+                        .state
+                        .lock()
+                        .map_err(|_| "The account operation owner is unavailable.")?;
+                    while state.current.is_some() {
+                        state = queue
+                            .wake
+                            .wait(state)
+                            .map_err(|_| "The account operation owner is unavailable.")?;
+                    }
+                    drop(state);
+                    effect()
+                })();
+                queue.finish_close(&receipt, result);
+            });
+        if spawned.is_err() {
+            self.finish_close(
+                &close,
+                Err("The account close worker could not start.".into()),
+            );
+        }
+    }
+    #[cfg(all(target_os = "linux", feature = "vega-device-links"))]
+    fn close_receipt(&self) -> Result<Option<Arc<ResourceClose>>> {
+        self.state
+            .lock()
+            .map(|state| state.close_receipt.clone())
+            .map_err(|_| "The account operation owner is unavailable.".into())
     }
 }
 impl Operation {
@@ -144,12 +257,13 @@ impl Operation {
 }
 impl Drop for Operation {
     fn drop(&mut self) {
-        if let Ok(mut current) = self.queue.current.lock() {
-            if current
+        if let Ok(mut state) = self.queue.state.lock() {
+            if state
+                .current
                 .as_ref()
                 .is_some_and(|value| Arc::ptr_eq(value, &self.cancel))
             {
-                *current = None;
+                state.current = None;
                 self.queue.wake.notify_all();
             }
         }
@@ -225,6 +339,9 @@ fn pairing(output: &Value) -> PairingStep {
         awaiting_approval: output["view"]["phase"] == "signup",
         needs_begin_retry: output["journal"]["begin"].is_null(),
         needs_finish_retry: output["view"]["needsFinishRetry"] == true,
+        device_enrollment: output["view"]["deviceEnrollment"] == true,
+        needs_fresh_code: output["view"]["phase"] == "legacy",
+        awaiting_device_approval: output["view"]["phase"] == "device_approval",
     }
 }
 enum Flow {
@@ -341,21 +458,25 @@ async fn run(action: Action) -> Result<Progress> {
                     "Resume or cancel the saved connection before using a new invitation.".into(),
                 );
             }
-            provider.preflight()?;
+        }
+        // Preserve an existing journal identity before any explicit retirement.
+        if store.journal().get("deviceSeed").and_then(Value::as_str).is_some() {
+            let _ = store.installation_seed()?;
         }
         let (ceremony, password, discard) = match action {
             Action::Begin(code, name) => {
+                let device_seed = store.installation_seed()?;
                 transition(
                     store,
                     &Shared,
                     "meshNativeCreate",
                     json!({"code":code,"accountName":name,
-                    "deviceLabel":format!("Bluefin {}",std::env::consts::OS)}),
+                    "deviceSeed":device_seed.as_str(),"deviceLabel":format!("Bluefin {}",std::env::consts::OS)}),
                 )?;
                 (false, None, false)
             }
             Action::Resume => (false, None, false),
-            Action::Proceed(password) => (true, password, false),
+            Action::Proceed(password) => (false, password, false),
             Action::Discard => (false, None, true),
         };
         if store.journal().is_null() {
@@ -381,6 +502,56 @@ async fn run(action: Action) -> Result<Progress> {
     drop(guard);
     result
 }
+async fn approval_operation(prepare: bool) -> Result<Value> {
+    let cancel = Arc::new(Cancellation::default());
+    let guard = CancelOnDrop(cancel.clone());
+    let result = tokio::task::spawn_blocking(move || {
+        let _operation = Operation::enter(cancel.clone())?;
+        let mut slot = VAULT.get_or_init(|| Mutex::new(None)).lock()
+            .map_err(|_| "The account owner is unavailable.")?;
+        if slot.is_none() { *slot = Some(Vault::open()?); }
+        let store = slot.as_mut().ok_or("The account owner is unavailable.")?;
+        if prepare && !store.journal().is_null() {
+            return Err("Resume or discard the saved connection before requesting access.".into());
+        }
+        let input = if prepare {
+            let seed = store.installation_seed()?;
+            json!({"deviceSeed":seed.as_str(),"deviceLabel":format!("Bluefin {}",std::env::consts::OS)})
+        } else { json!({}) };
+        let operation = if prepare { "meshNativeRequestAccess" } else { "meshNativeApprovalStatus" };
+        let mut fields = input;
+        fields["operation"] = json!(operation);
+        fields["journal"] = store.journal().clone();
+        let called = Shared.call(&fields);
+        erase(&mut fields);
+        let mut output = called?;
+        if let Err(error) = store.commit(output["journal"].clone()) {
+            if prepare {
+                let _ = Shared.call(&json!({"operation":"meshApprovalReturnCancel",
+                    "code":output["view"]["deviceRequest"]["code"]}));
+            }
+            erase(&mut output);
+            return Err(error);
+        }
+        if let Some(message) = output["view"]["message"].as_str() { status_set(message); }
+        let mut request = output["view"]["deviceRequest"].clone();
+        let ready = output["journal"]["deviceEnrollment"] == true;
+        erase(&mut output);
+        if cancel.canceled() { return Err("The request is saved. Resume it in Bluefin.".into()); }
+        if !request.is_object() { return Err("There is no saved device approval request.".into()); }
+        request["enrollmentReady"] = json!(ready);
+        Ok(request)
+    }).await.map_err(|_| "The approval request worker stopped. Its saved request is retained.")?;
+    drop(guard);
+    result
+}
+pub async fn request_access(_remember: bool) -> Result<Value> {
+    approval_operation(true).await
+}
+pub async fn request_status() -> Result<Value> {
+    approval_operation(false).await
+}
+
 pub async fn begin(code: String, name: String, _insecure: bool) -> Result<Progress> {
     run(Action::Begin(code, name)).await
 }
@@ -566,17 +737,32 @@ pub fn network_changed() {
 }
 /// Retire process resources while keeping the durable connection for next launch.
 pub fn suspend() {
-    cancel_passkey();
+    let (close, fresh) = match operations().begin_close() {
+        Ok(value) => value,
+        Err(_) => {
+            cancel_passkey();
+            status_set("The account close owner is unavailable. Reopen Bluefin before resuming.");
+            return;
+        }
+    };
     if let Ok(mut active) = active_slot().lock() {
         GENERATION.fetch_add(1, Ordering::AcqRel);
         *active = None;
     }
     network_changed();
-    let _ = std::thread::Builder::new()
-        .name("bluefin-account-close".into())
-        .spawn(|| {
-            let _ = mesh_connect::account::close_resources();
-        });
+    if fresh {
+        operations().spawn_close(close, mesh_connect::account::close_resources);
+    }
+}
+/// Wait for the suspension admitted synchronously by the native control lane.
+#[cfg(all(target_os = "linux", feature = "vega-device-links"))]
+pub(crate) async fn wait_for_suspension() -> Result<()> {
+    let Some(close) = operations().close_receipt()? else {
+        return Ok(());
+    };
+    tokio::task::spawn_blocking(move || close.wait())
+        .await
+        .map_err(|_| "The account close worker stopped.".to_owned())?
 }
 pub async fn request(
     base: &Url,
@@ -608,7 +794,61 @@ pub async fn request(
     .await
     .map_err(|_| "The account request worker stopped.")?
 }
+
+/// A fixed NAS-device control lane captured before the presentation dispatches
+/// any work. It never owns standalone identity or the library's lifecycle.
+#[cfg(feature = "ui")]
+#[derive(Clone)]
+pub(crate) struct ConnectedLibraryOwner(Arc<Active>);
+#[cfg(feature = "ui")]
+pub(crate) fn capture_connected_library(session: &Session) -> Result<ConnectedLibraryOwner> {
+    let owner = lookup(&session.token)?;
+    if owner.session.base != session.base || owner.session.user != session.user || !admitted(&owner)
+    {
+        return Err("The current library connection has changed.".into());
+    }
+    Ok(ConnectedLibraryOwner(owner))
+}
+#[cfg(feature = "ui")]
+impl ConnectedLibraryOwner {
+    pub(crate) fn current(&self) -> bool {
+        admitted(&self.0)
+    }
+    pub(crate) fn matches(&self, session: &Session) -> bool {
+        self.current()
+            && self.0.session.base == session.base
+            && self.0.session.user == session.user
+            && self.0.session.token == session.token
+    }
+    pub(crate) fn request(&self, body: Value) -> Result<Value> {
+        if !self.current() {
+            return Err("The current library connection has changed.".into());
+        }
+        if serde_json::to_vec(&body)
+            .map_err(|_| "Invalid device command.")?
+            .len()
+            > 60_000
+        {
+            return Err("The device command exceeds its limit.".into());
+        }
+        let target = protocol::api_url(&self.0.session.base, "Bluefin/Connect/Devices", &[])?;
+        let result = self.0.wire.request("POST", &target, Some(body))?;
+        if !self.current() {
+            return Err("The current library connection has changed.".into());
+        }
+        Ok(result)
+    }
+}
 pub async fn artwork(token: &str, id: &str, backdrop: bool) -> Result<Vec<u8>> {
+    artwork_for_cache(token, id, backdrop)
+        .await
+        .map_err(|error| error.to_string())
+}
+pub(crate) async fn artwork_for_cache(
+    token: &str,
+    id: &str,
+    backdrop: bool,
+) -> std::result::Result<Vec<u8>, protocol::ArtworkError> {
     let owner = lookup(token)?;
     let id = uuid::Uuid::parse_str(id).map_err(|_| "Invalid artwork identity.")?;
     let target = protocol::api_url(
@@ -628,17 +868,20 @@ pub async fn artwork(token: &str, id: &str, backdrop: bool) -> Result<Vec<u8>> {
         if !admitted(&owner) {
             return Err("The account owner changed.".into());
         }
-        let bytes = owner.wire.image(&target)?;
+        let (status, bytes) = owner.wire.image_with_status(&target)?;
         if !admitted(&owner) {
             return Err("The account owner changed.".into());
         }
+        if let Some(error) = protocol::ArtworkError::status(status) {
+            return Err(error);
+        }
         if bytes.len() > 2 * 1024 * 1024 {
-            return Err("Artwork exceeds its limit.".into());
+            return Err(protocol::ArtworkError::Invalid);
         }
         Ok(bytes)
     })
     .await
-    .map_err(|_| "The artwork worker stopped.")?
+    .map_err(|_| protocol::ArtworkError::from("The artwork worker stopped."))?
 }
 /// A decoder capability whose remote source is always this account's PQ session.
 pub(crate) fn media_proxy(
@@ -650,6 +893,27 @@ pub(crate) fn media_proxy(
         return Err("The media owner changed.".into());
     }
     let proxy = owner.wire.media_proxy()?;
+    let local = proxy.url(target)?.to_string();
+    if !admitted(&owner) {
+        return Err("The media owner changed.".into());
+    }
+    Ok((proxy, local))
+}
+/// TV HLS is read as whole resources by the Kepler Fetch implementation, so
+/// video replies are capped on the PQ-to-loopback writer, before JS allocation.
+#[cfg(feature = "vega-device-links")]
+pub(crate) fn tv_media_proxy(
+    session: &Session,
+    target: &Url,
+    video: bool,
+) -> Result<(mesh_connect::account::MediaProxy, String)> {
+    let owner = lookup(&session.token)?;
+    if session.base != owner.session.base || !admitted(&owner) {
+        return Err("The media owner changed.".into());
+    }
+    let proxy = owner
+        .wire
+        .tv_media_proxy(target, video.then_some(16 * 1024 * 1024))?;
     let local = proxy.url(target)?.to_string();
     if !admitted(&owner) {
         return Err("The media owner changed.".into());

@@ -15,6 +15,25 @@ The two exact HTTPS HLS addresses are advertised by the Commission's own current
 
 The published embed resolves its relative scripts under /corporateplayer/. Bluefin reads no private service or credentials, copies no player implementation, and uses its native media player. Original audio and interpretation tracks remain available when included by the broadcaster.
 
+## Apple navigation
+
+On iPhone and Apple TV, Live TV opens with Guide and Sources controls, followed
+by an All, Free, Library and Playlists source selector. Search filters the free
+lineup and the public directory. The broadcaster-country filter belongs to the
+directory and does not change the user's content-rights country.
+
+Guide opens the connected library's programme schedule directly. It starts with
+a two-hour window and provides date, Earlier, Now, Later and favorite-channel
+controls. Public directory metadata does not contain programme schedules. A
+standalone device can browse and play eligible free channels; it needs a library
+that provides schedule data for the programme guide.
+
+Use Sources to manage source switches and add a playlist. Saved playlists are
+available from the Playlists selection and appear before the public directory
+in All. Library opens the connected channel list on iPhone or the guide on
+Apple TV. Switching categories preserves completed channel pages and cancels
+unfinished requests while the category is hidden.
+
 ## Playback boundary
 
 bluefin-catalog owns the bounded fixed channel catalog and exact identifier resolution. The native publicLiveChannels and publicLiveChannel operations accept no account, caller-supplied URL, authorization header or arbitrary source. Platform adapters decode those records. Playback uses the released channel URL, rechecks device settings and account generation, and never reports public viewing progress to a connected media server.
@@ -71,7 +90,7 @@ from metadata availability and unit tests.
 ## Your own public playlists
 
 Libraries & sources > Add a source also accepts an extended M3U live-channel
-playlist. Saved playlists appear under Live TV > Your channels and retain the
+playlist. Saved playlists appear under Live TV > Playlists on Apple clients and retain the
 same source switch, remove, search and paging controls as other added libraries.
 The app reads at most 8 MiB and 25,000 entries per playlist. It resolves an exact
 item against that playlist again before playing and offers no broadcast download.
@@ -79,5 +98,5 @@ item against that playlist again before playing and offers no broadcast download
 Public HTTPS HLS, MP4, MP3 and AAC entries can play. Private addresses, credentials,
 signed/token-only URLs and entries requiring VLC/Kodi/custom HTTP headers are
 not turned into playable channels. Authenticated library/TV servers continue to
-use the separate Connect a server route with their existing account controls.
+use Bluefin Connect with their existing account controls.
 A media-segment HLS manifest is not treated as a channel list.

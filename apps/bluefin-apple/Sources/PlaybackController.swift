@@ -177,11 +177,13 @@ import SwiftUI
     private var segmentRequest: Task<Void, Never>?
     @Published private(set) var activeSkipSegment: MediaSkipSegment?
     private var initialTicks: Int64
+    var onLocalProgress: ((Int64, UInt32) -> Void)?
+    private var localProgressCompleted = false
     private var timelineOffsetTicks: Int64
     private var lastReport: TimeInterval = 0
 
     init(item: MediaItem, url: URL, plan: PlaybackPlan?, session: AccountSession?,
-         nativeAsset: AVURLAsset? = nil, isSharedSong: Bool = false) throws {
+         nativeAsset: AVURLAsset? = nil, isSharedSong: Bool = false, localStartTicks: Int64 = 0) throws {
         try NativeRoomLoadScope.claim?.validate(item)
         self.item = item
         accountSession = session
@@ -194,7 +196,7 @@ import SwiftUI
         selectedMediaSourceID = plan?.mediaSourceId ?? observedSource?.Id
         playMethod = plan?.playMethod ?? "DirectPlay"
         timelineOffsetTicks = max(0, plan?.startOffsetTicks ?? 0)
-        initialTicks = max(0, (plan?.startTicks ?? 0) - (plan?.startOffsetTicks ?? 0))
+        initialTicks = max(0, (plan?.startTicks ?? localStartTicks) - (plan?.startOffsetTicks ?? 0))
         // Server URLs come from the pinned Rust planner. Local files and
         // the released sample catalog are supplied by their own adapters.
         // No custom AVFoundation keys or third-party software decoder are used.
@@ -290,6 +292,7 @@ import SwiftUI
                 // Let the native queue advance rather than tearing down its successor.
                 if self.nextPrepared != nil { return }
                 if let duration = self.item.RunTimeTicks { self.positionSeconds = Double(duration) / 10_000_000 }
+                self.localProgressCompleted = true
                 self.stop(); self.onFinish?()
             }
         }
@@ -307,6 +310,60 @@ import SwiftUI
         refreshArtwork()
     }
 
+    private struct MediaFailureReply: Decodable, Sendable {
+        struct Detail: Decodable, Sendable {
+            enum Stage: String, Decodable, Sendable {
+                case requestTarget, requestHeaders, pinnedRoute, upstreamRequest, upstreamStatus
+                case playlistRange, playlistBody, playlistRewrite, responseHeaders
+
+                var description: String {
+                    switch self {
+                    case .requestTarget: "local request target"
+                    case .requestHeaders: "local request headers"
+                    case .pinnedRoute: "Bluefin Connect media route"
+                    case .upstreamRequest: "upstream request"
+                    case .upstreamStatus: "upstream response"
+                    case .playlistRange: "partial playlist"
+                    case .playlistBody: "playlist download"
+                    case .playlistRewrite: "playlist processing"
+                    case .responseHeaders: "response headers"
+                    }
+                }
+            }
+
+            let stage: Stage
+            let playlist: Bool?
+            let upstreamStatus: Int?
+            let rangeRequested: Bool
+            let targetHadQuery: Bool
+
+            var description: String {
+                var parts = [stage.description]
+                if let playlist { parts.append(playlist ? "playlist" : "media") }
+                if let upstreamStatus { parts.append("upstream HTTP \(upstreamStatus)") }
+                if rangeRequested { parts.append("byte range requested") }
+                if targetHadQuery { parts.append("query present") }
+                return parts.joined(separator: ", ")
+            }
+        }
+
+        let failure: Detail?
+    }
+
+    private static func streamFailureMessage(for item: AVPlayerItem) -> String {
+        let guidance = "Try a different quality or check the library’s playback settings."
+        if let status = item.errorLog()?.events.last?.errorStatusCode, (400...599).contains(status) {
+            return "A media request failed (HTTP \(status)). \(guidance)"
+        }
+        let error = item.error as NSError?
+        let underlying = error?.userInfo[NSUnderlyingErrorKey] as? NSError
+        let playerDomains = [AVFoundationErrorDomain, NSURLErrorDomain, NSOSStatusErrorDomain, "CoreMediaErrorDomain"]
+        if let failure = [underlying, error].compactMap({ $0 }).first(where: { playerDomains.contains($0.domain) }) {
+            return "The player could not open this stream (\(failure.domain) \(failure.code)). \(guidance)"
+        }
+        return "This stream could not be played. \(guidance)"
+    }
+
     private func observeCurrentStatus() {
         statusObserver?.invalidate()
         statusObserver = currentNativeItem?.observe(\.status, options: [.initial, .new]) { [weak self] playerItem, _ in
@@ -314,8 +371,17 @@ import SwiftUI
                 guard let self, !self.stopped, self.currentNativeItem === playerItem, self.player.currentItem === playerItem else { return }
                 self.isPlaying = self.player.rate > 0
                 if playerItem.status == .failed {
-                    self.failure = self.isSharedSong ? "This shared song is no longer available."
-                        : "This stream could not be played. Try a different quality or check the server's playback settings."
+                    var message = self.isSharedSong ? "This shared song is no longer available."
+                        : Self.streamFailureMessage(for: playerItem)
+                    if let proxyId = self.proxyId, !self.isSharedSong {
+                        let reply: MediaFailureReply? = try? await RustBridge.call(
+                            "playbackProxyFailure", fields: ["proxyId": proxyId])
+                        if let failure = reply?.failure { message += "\n" + failure.description }
+                    }
+                    guard !self.stopped, self.currentNativeItem === playerItem,
+                          self.player.currentItem === playerItem else { return }
+                    self.failure = message
+                    return
                 }
                 if playerItem.status == .readyToPlay, !self.initialSeekDone, !self.seekingInitialPosition {
                     self.seekingInitialPosition = true
@@ -699,6 +765,7 @@ import SwiftUI
     }
 
     private func report(_ operation: String) async {
+        if initialSeekDone && started && !stopped { onLocalProgress?(ticks, 0) }
         guard player.currentItem === currentNativeItem, let reporter else { return }
         do {
             try await reporter.report(operation, ticks: ticks, paused: player.rate == 0)
@@ -724,6 +791,7 @@ import SwiftUI
         durationObserver?.invalidate()
         externalObserver?.invalidate()
         let position = ticks
+        if initialSeekDone && started { onLocalProgress?(position, localProgressCompleted ? 1 : 0) }
         player.pause()
         isPlaying = false
         isBuffering = false
@@ -1074,6 +1142,9 @@ struct NativePlayer: UIViewControllerRepresentable {
     final class Coordinator {
         var segment: MediaSkipSegment?
         weak var playback: PlaybackController?
+        #if os(tvOS)
+        weak var metadataItem: AVPlayerItem?
+        #endif
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -1084,6 +1155,9 @@ struct NativePlayer: UIViewControllerRepresentable {
         controller.showsPlaybackControls = playback.roomControlID == nil
         #if os(tvOS)
         controller.appliesPreferredDisplayCriteriaAutomatically = true
+        controller.view.backgroundColor = BluefinStyle.uiColor(BluefinStyle.navy)
+        controller.view.tintColor = BluefinStyle.uiColor(BluefinStyle.periwinkle)
+        controller.transportBarIncludesTitleView = true
         if let onOptions {
             controller.transportBarCustomMenuItems = [UIAction(title: "Video options", image: UIImage(systemName: "slider.horizontal.3")) { _ in onOptions() }]
         }
@@ -1098,6 +1172,16 @@ struct NativePlayer: UIViewControllerRepresentable {
         if controller.player !== playback.player { controller.player = playback.player }
         controller.showsPlaybackControls = playback.roomControlID == nil
         #if os(tvOS)
+        if let item = playback.player.currentItem, context.coordinator.metadataItem !== item {
+            context.coordinator.metadataItem = item
+            let title = AVMutableMetadataItem()
+            title.identifier = .commonIdentifierTitle
+            title.value = playback.item.displayTitle as NSString
+            let description = AVMutableMetadataItem()
+            description.identifier = .commonIdentifierDescription
+            description.value = playback.item.displaySubtitle as NSString
+            item.externalMetadata = [title, description]
+        }
         let segment = playback.roomControlID == nil ? playback.activeSkipSegment : nil
         guard context.coordinator.segment != segment || context.coordinator.playback !== playback else { return }
         context.coordinator.segment = segment
@@ -1128,7 +1212,7 @@ struct PlaybackScreen: View {
                 VStack(spacing: 20) {
                     Text("Playback interrupted").font(.title2.bold())
                     Text(failure).multilineTextAlignment(.center)
-                    Button("Close player") { dismiss() }.buttonStyle(.borderedProminent).tint(BluefinStyle.primaryFill).foregroundStyle(BluefinStyle.onPrimary)
+                    Button("Close player") { dismiss() }.bluefinActionStyle(primary: true)
                 }.padding(32).modifier(BluefinGlassSurface(cornerRadius: 20)).padding()
             }
         }

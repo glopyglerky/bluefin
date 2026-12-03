@@ -228,8 +228,27 @@ The build-only package helper takes the admitted bindgen directory, a new output
 path and the reviewed source root. It hashes the complete Rust engine (Wasm,
 JavaScript glue and platform snippets) into one engine directory. Styles, shell
 scripts and the vendored HLS decoder use content-addressed file names. Every
-service-worker consumer uses the same worker hash in its registration URL.
+service-worker consumer uses the same content-addressed worker file name.
 The document base and worker scope remain at the original app path.
+
+A new media worker waits for the pages controlled by the previous worker to
+close. It never calls `skipWaiting`, because existing media grants live only
+in the previous worker's memory. A matching older page keeps its controller;
+a newer page asks the user to close all Bluefin tabs and windows and reopen
+Bluefin before playing. The first worker installation can still claim its
+registering page. This follows the [Service Workers activation lifecycle](https://www.w3.org/TR/service-workers/#activation-algorithm).
+
+This prevents replacement during a deployment from discarding live media
+authority. It does not make worker memory durable across browser termination
+or suspension. Lost authority remains unavailable until playback explicitly
+registers a fresh scoped grant; credentials and grants are never copied to a
+replacement worker. Packaging and lifecycle boundary tests cover the source
+contract. An installed browser update and playback across device suspension
+still require platform qualification.
+
+Deployment must retain older content-addressed assets while open pages may
+still request them. The packager emits one release; it does not implement the
+deployment's retention or rollout policy.
 
 The package emits asset-manifest.json with each file's SHA-256 and byte length,
 and fails when any asset exceeds 25 MiB. Deployment adds the exact corresponding

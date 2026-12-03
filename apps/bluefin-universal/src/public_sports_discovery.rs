@@ -2038,7 +2038,7 @@ fn show_visual(
                 let x = field.left() + field.width() * (1.0 - yard as f32 / 100.0);
                 painter.line_segment(
                     [egui::pos2(x, field.top()), egui::pos2(x, field.bottom())],
-                    egui::Stroke::new(1.0_f32, ink),
+                    egui::Stroke::new(1.0, ink),
                 );
             }
             if let Some(line) = first_down {
@@ -2046,7 +2046,7 @@ fn show_visual(
                     + field.width() * (1.0 - sample.first_down.unwrap_or(f32::from(line)) / 100.0);
                 painter.line_segment(
                     [egui::pos2(x, field.top()), egui::pos2(x, field.bottom())],
-                    egui::Stroke::new(4.0_f32, accent),
+                    egui::Stroke::new(4.0, accent),
                 );
             }
             let x = field.left()
@@ -2056,7 +2056,7 @@ fn show_visual(
             painter.circle_stroke(
                 egui::pos2(x, field.center().y),
                 7.0,
-                egui::Stroke::new(2.0_f32, ink),
+                egui::Stroke::new(2.0, ink),
             );
             painter.text(
                 egui::pos2(field.left(), field.bottom() + 6.0),
@@ -2134,7 +2134,7 @@ fn show_visual(
                 [points[1], points[2]],
                 [points[2], home],
             ] {
-                painter.line_segment(pair, egui::Stroke::new(1.0_f32, ink));
+                painter.line_segment(pair, egui::Stroke::new(1.0, ink));
             }
             for (index, (point, occupied)) in points.into_iter().zip(bases).enumerate() {
                 let corners = vec![

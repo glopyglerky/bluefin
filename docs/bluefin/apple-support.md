@@ -93,11 +93,25 @@ appearance, orientation, actions, observed results and any gaps.
   details, check artwork and attribution, and exercise source controls.
 - **Navigation and Connect.** Walk Home, Search, Movies, TV Shows, Music,
   Sports, Live TV, Settings and nested menus in portrait and landscape.
-  Scroll in both directions. Open the top-right More menu and find Bluefin
-  Connect first. Test nearby discovery, protected recovery, manual address
-  entry, and one-use QR issue, redemption and reset with authorized test
-  endpoints. Check focus, text, empty states and the navy, silver and
-  periwinkle palette in both appearances.
+  Scroll in both directions. Open Bluefin Connect and exercise Show my code,
+  Scan or enter code, and Devices & sharing. Verify that Back returns to the
+  Connect landing page and one Done returns to the originating app page.
+  Test camera, photo, file and pasted-code input, saved-library reconnect,
+  protected recovery, cancellation and one-use approval with authorized test
+  devices. No NAS address field belongs in this native flow. Check focus,
+  text, empty states and both appearances.
+- **Live TV and guide.** Find Guide and Sources at the top of Live TV before
+  scrolling. Exercise All, Free, Library and Playlists; verify that source and
+  country filters describe the content they actually filter. Open a channel,
+  return, and switch tabs without losing a completed channel-directory page.
+  With an authorized library and programme data, open Guide, move through
+  time and channels, then choose Now. Check current-time alignment, retained
+  channel position, programme details and playback. A guest prompt or public
+  channel list does not qualify a populated guide.
+- **Library sources.** Filter Free Libraries by media type and enabled sources.
+  Choose a source on a category shelf, open its detail and return. Filtering
+  must not silently enable or disable sources. Check compact text rows for
+  sources without artwork, loading/error states and the full See all route.
 - **Now Playing.** Play a track, swipe down from the artwork and content, and
   confirm that playback continues in the mini player. Check seek, volume,
   taps and the close button. Return to the iPhone Home Screen and verify
@@ -114,24 +128,52 @@ appearance, orientation, actions, observed results and any gaps.
   rerun the affected flows. Simulator and SDK checks complement the
   installed-device result.
 
+## Apple TV release walkthrough
+
+Use the same source and Rust core as the signed TV package. Walk Home, each
+media category, Live TV, Search, Sources, My library, Watch together and
+Settings with the Siri Remote. Check that rail labels fit, every action can
+receive focus, and Back returns to the expected page. Open Connect from its
+normal route: the TV presentation fills the screen, has one Done action, and
+keeps Back within the Connect workflow until it reaches the landing page.
+
+Exercise the populated guide with enough channels and programmes to scroll in
+both directions. Verify focus visibility, channel alignment, the Now control,
+programme details and live playback. Check saved-library reconnect after an
+in-place app update and a fresh app launch. A build, screenshot or unit test
+alone does not establish remote navigation or successful reconnect.
+
 ## Bluefin Connect account authentication
 
-Pasted invitations, camera scans, imported photos and screenshots, and app links
-all use the same connection model. Parsing shows the account invitation first.
-Choosing Connect claims it once, saves the device-bound request, and opens the
-system authentication sheet on iPhone, iPad, Mac and Vision. The server guides an
-existing account through password verification and first-passkey registration
-when needed. An existing passkey follows the assertion flow. Apple TV displays
-the same verified continuation for approval on another device.
+The Connect landing page offers Show my code and Scan or enter code.
+Devices & sharing contains device management and sharing settings. Camera,
+photo and document pickers hand their result back to the same Connect
+presentation after the picker has dismissed. Moving between Connect steps
+does not recreate the invitation owner or add another modal dismissal.
+
+There are two distinct code workflows:
+
+- A device request identifies the requesting installation. A signed-in
+  library owner previews that request and explicitly approves access before
+  Bluefin issues its bound invitation. Scanning a request is not approval.
+- A login or signup invitation enters the existing native account flow
+  directly after deliberate input. It saves the device-bound request and
+  uses the system authentication provider where the signed app configuration
+  supports it. The server may require account verification before first
+  passkey registration. An existing passkey follows the assertion flow.
+
+Neither workflow asks the viewer for a NAS URL or opens a browser. A fresh scan
+must not start an unrelated approval listener or replace an existing or
+quarantined account. Saved recovery retains its existing request and owner.
 
 Canceling authentication leaves the saved request available. Returning to the
-screen prepares it without reopening the sheet; Continue sign-in or Resume
-reopens the same challenge. A consumed invitation is never redeemed again.
+screen prepares it without reopening the system sheet; an explicit resume
+continues the same challenge. A consumed invitation is never redeemed again.
 Account changes and a dismissed presentation cannot start another prompt or
 adopt a session into the wrong account.
 
-A legacy server may still require a passkey before issuing an invitation. Only
-the documented passkey-required response from the invitation endpoint starts
-enrollment inside Bluefin Connect. After verification, the original action is
-retried once for the same account. Other conflicts remain errors. No separate
-settings visit is required.
+Signed application associations and provisioning remain prerequisites for
+native passkeys. Device approval and passkey authentication have separate
+acceptance requirements; success on one path does not qualify the other.
+See [the native entry and custody contract](apple-native-connect-entry.md) and
+[the mesh activation protocol](mesh-activation.md).

@@ -1,4 +1,4 @@
-//! Private Iroh 1.4.1 relay HTTP-callout admission, separate from account auth.
+//! Private Iroh 1.4.2 relay HTTP-callout admission, separate from account auth.
 //!
 //! The trusted account owner must check its live epoch, policy and exact stored
 //! invitation before calling `admit_pairing`, while holding its issuance gate.
@@ -170,7 +170,7 @@ impl CalloutCredential {
     }
 }
 
-/// Iroh v1.4.1 EndpointId Display is exactly 64 lowercase hexadecimal bytes.
+/// Iroh v1.4.2 EndpointId Display is exactly 64 lowercase hexadecimal bytes.
 /// Reject alternative encodings and all-zero IDs at the callout boundary.
 pub fn parse_endpoint(value: &str) -> Option<[u8; 32]> {
     if value.len() != 64 {

@@ -207,6 +207,8 @@ private struct YouTubePreparation {
         guard !busy, active, canOpen(), !requiresNewSelection else { return }
         let owner = generation
         let account = TrailersAccount.identity(library.session)
+        let context = library.accountContext
+        let paired = library.session != nil && !library.preview
         busy = true
         status = "Checking this video’s playback availability…"
         work = Task {
@@ -214,16 +216,20 @@ private struct YouTubePreparation {
             do {
                 try Task.checkCancellation()
                 guard generation == owner, active, canOpen(),
-                      account == TrailersAccount.identity(library.session) else { throw CancellationError() }
+                      account == TrailersAccount.identity(library.session),
+                      library.accountContext == context,
+                      (library.session != nil && !library.preview) == paired else { throw CancellationError() }
                 let prepared: YouTubePreparation?
                 if let publicSelection {
-                    prepared = try await publicPreparation(publicSelection)
+                    prepared = try await publicPreparation(library: library, publicSelection)
                 } else {
                     prepared = try await accountPreparation(library: library, url: url)
                 }
                 try Task.checkCancellation()
                 guard generation == owner, active, canOpen(),
-                      account == TrailersAccount.identity(library.session) else { return }
+                      account == TrailersAccount.identity(library.session),
+                      library.accountContext == context,
+                      (library.session != nil && !library.preview) == paired else { return }
                 guard let prepared, Double(prepared.expiresAt) > Date().timeIntervalSince1970 else { return }
                 claimingPlayback = true
                 defer { claimingPlayback = false }
@@ -232,6 +238,8 @@ private struct YouTubePreparation {
                     try Task.checkCancellation()
                     guard self.generation == owner, self.active, canOpen(),
                           account == TrailersAccount.identity(library.session),
+                          library.accountContext == context,
+                          (library.session != nil && !library.preview) == paired,
                           Double(prepared.expiresAt) > Date().timeIntervalSince1970 else { throw CancellationError() }
                     NotificationCenter.default.post(name: Notification.Name("bluefin.externalPlaybackWillStart"),
                                                     object: nil, userInfo: ["provider": "youtube"])
@@ -245,13 +253,19 @@ private struct YouTubePreparation {
         }
     }
 
-    private func publicPreparation(_ selection: YouTubePublicSelection) async throws -> YouTubePreparation? {
-        guard let origin = YouTubePublicSource.publicOrigin else {
-            reportAvailability("notConfigured")
-            return nil
+    private func publicPreparation(library: LibraryStore, _ selection: YouTubePublicSelection) async throws -> YouTubePreparation? {
+        let response: YouTubePublicEligibility
+        if library.session != nil && !library.preview {
+            response = try await library.authenticated("youtubeHostedEligibility",
+                fields: ["input": selection.watchUrl.absoluteString])
+        } else {
+            guard let origin = YouTubePublicSource.publicOrigin else {
+                reportAvailability("notConfigured")
+                return nil
+            }
+            response = try await RustBridge.call("youtubePublicEligibility",
+                fields: ["input": selection.watchUrl.absoluteString, "publicOrigin": origin])
         }
-        let response: YouTubePublicEligibility = try await RustBridge.call("youtubePublicEligibility",
-            fields: ["input": selection.watchUrl.absoluteString, "publicOrigin": origin])
         try Task.checkCancellation()
         guard response.availability == "ready", let expires = response.expiresAt,
               !response.videos.isEmpty else {
@@ -359,10 +373,10 @@ private struct YouTubeVideoSheet: View {
                     if model.busy { ProgressView() }
                     DisclosureGroup("Bluefin YouTube privacy notice", isExpanded: $privacyExpanded) {
                         VStack(alignment: .leading, spacing: 12) {
-                            if publicSelection != nil {
+                            if publicSelection != nil, library.session == nil || library.preview {
                                 Text("Bluefin uses YouTube API Services. Its public eligibility service sends the selected video or playlist ID to Google to check embedding and Made for Kids status. This check uses no Bluefin account.")
                             } else {
-                                Text("Bluefin uses YouTube API Services. Your Bluefin server sends the video ID to Google to check eligibility and holds the video’s status in memory for up to five minutes.")
+                                Text("Bluefin uses YouTube API Services. Your connected Bluefin library sends the selected video or playlist IDs to Google to check embedding and Made for Kids status.")
                             }
                             Text("YouTube’s player connects directly to Google and may receive your IP address, app identity, device information and cookies under Google’s Privacy Policy. Bluefin does not collect YouTube playback events, add these videos to your watch history, store Google credentials, or download their media. This applies to every video, including videos marked Made for Kids. Close the player to stop playback.")
                             Link("YouTube Terms of Service", destination: URL(string: "https://www.youtube.com/t/terms")!)
@@ -387,6 +401,7 @@ private struct YouTubeVideoSheet: View {
         .onAppear { model.setActive(scenePhase == .active) }
         .onChange(of: scenePhase) { model.setActive($0 == .active) }
         .onChange(of: TrailersAccount.identity(library.session)) { _ in model.stop(); dismiss() }
+        .onChange(of: library.accountContext) { _ in model.stop(); dismiss() }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("bluefin.externalPlaybackWillStart"))) { event in
             if event.userInfo?["provider"] as? String != "youtube", !model.claimingPlayback {
                 model.stop(); dismiss()

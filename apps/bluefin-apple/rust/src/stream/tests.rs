@@ -38,6 +38,29 @@ fn state() -> Session {
     }
 }
 #[test]
+fn media_routes_keep_compact_and_hyphenated_ids_in_the_same_item_scope() {
+    let mut session = state();
+    session.prefix = "/jellyfin/Videos/0000000000000000000000000000beef/".into();
+    let base = Url::parse("https://media.test/jellyfin/").unwrap();
+    let playback = "/jellyfin/videos/00000000-0000-0000-0000-00000000beef/master.m3u8";
+    assert!(session.route(&base, playback).is_ok());
+    assert!(session
+        .route(
+            &base,
+            "/jellyfin/Videos/0000000000000000000000000000beef/hls/main/0.ts"
+        )
+        .is_ok());
+    for unrelated in [
+        "/jellyfin/videos/00000000-0000-0000-0000-00000000beee/master.m3u8",
+        "/jellyfin/videos/00000000-0000-0000-0000-00000000beef-extra/master.m3u8",
+        "/jellyfin/audio/00000000-0000-0000-0000-00000000beef/master.m3u8",
+        "/other/videos/00000000-0000-0000-0000-00000000beef/master.m3u8",
+        "https://other.test/jellyfin/videos/00000000-0000-0000-0000-00000000beef/master.m3u8",
+    ] {
+        assert!(session.route(&base, unrelated).is_err(), "{unrelated}");
+    }
+}
+#[test]
 fn sliding_live_playlists_outlast_the_route_capacity() {
     let s = state();
     let base = s.origin.clone();
@@ -347,6 +370,99 @@ fn vod_master_rewrites_trickplay_renditions() {
 }
 
 #[test]
+fn legacy_m4a_mime_preserves_ranges_body_and_other_content_types() {
+    let _serial = SERIAL.lock().unwrap();
+    for (upstream, expected) in [
+        ("audio/m4a", "audio/mp4"),
+        (
+            "AuDiO/M4A; codecs=\"mp4a.40.2\"; profile=LC",
+            "audio/mp4; codecs=\"mp4a.40.2\"; profile=LC",
+        ),
+        (
+            "audio/mp4; codecs=\"mp4a.40.2\"",
+            "audio/mp4; codecs=\"mp4a.40.2\"",
+        ),
+        ("audio/x-m4a", "audio/x-m4a"),
+        (
+            "video/mp4; codecs=\"avc1.640028\"",
+            "video/mp4; codecs=\"avc1.640028\"",
+        ),
+        ("application/octet-stream", "application/octet-stream"),
+    ] {
+        for (method, status, range, content_range) in [
+            ("GET", 200, "", None),
+            ("GET", 206, "Range: bytes=2-5\r\n", Some("bytes 2-5/10")),
+            ("HEAD", 206, "Range: bytes=2-5\r\n", Some("bytes 2-5/10")),
+            ("GET", 416, "Range: bytes=20-30\r\n", Some("bytes */10")),
+        ] {
+            let listener = Listener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let origin = thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                socket
+                    .set_write_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut bytes = Vec::new();
+                while !bytes.ends_with(b"\r\n\r\n") {
+                    assert!(bytes.len() < 16384);
+                    let mut byte = [0];
+                    socket.read_exact(&mut byte).unwrap();
+                    bytes.push(byte[0]);
+                }
+                let request = String::from_utf8(bytes).unwrap();
+                assert!(request.starts_with(&format!("{method} /Audio/i/stream.m4a?Static=true ")));
+                assert!(request
+                    .to_ascii_lowercase()
+                    .contains("authorization: fixture-only\r\n"));
+                if !range.is_empty() {
+                    assert!(request
+                        .to_ascii_lowercase()
+                        .contains(&range.to_ascii_lowercase()));
+                }
+                write!(
+                    socket,
+                    "HTTP/1.1 {status} Fixture\r\nContent-Type: {upstream}\r\nContent-Length: 4\r\nAccept-Ranges: bytes\r\n{}Connection: close\r\n\r\n",
+                    content_range.map(|value| format!("Content-Range: {value}\r\n")).unwrap_or_default()
+                ).unwrap();
+                if method != "HEAD" {
+                    socket.write_all(b"2345").unwrap();
+                }
+            });
+            let remote =
+                Url::parse(&format!("http://{address}/Audio/i/stream.m4a?Static=true")).unwrap();
+            let (proxy, url) = start(remote, "/Audio/i/".into(), "fixture-only".into()).unwrap();
+            let response = fetch(&url, method, range);
+            stop(&proxy).unwrap();
+            origin.join().unwrap();
+            let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+            assert!(
+                headers.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{response}"
+            );
+            assert!(
+                headers.contains(&format!("\r\ncontent-type: {expected}\r\n")),
+                "{response}"
+            );
+            assert!(headers.contains("\r\ncontent-length: 4\r\n"), "{response}");
+            assert!(headers.ends_with("accept-ranges: bytes"), "{response}");
+            if let Some(value) = content_range {
+                assert!(
+                    headers.contains(&format!("\r\ncontent-range: {value}\r\n")),
+                    "{response}"
+                );
+            } else {
+                assert!(!headers.contains("content-range:"));
+            }
+            assert_eq!(body, if method == "HEAD" { "" } else { "2345" });
+            assert!(!response.contains("fixture-only"));
+        }
+    }
+}
+
+#[test]
 fn range_head_auth_and_stop() {
     let _guard = SERIAL.lock().unwrap();
     for method in ["GET", "HEAD"] {
@@ -384,6 +500,42 @@ fn range_head_auth_and_stop() {
         assert!(Socket::connect(("127.0.0.1", Url::parse(&url).unwrap().port().unwrap())).is_err());
     }
 }
+#[test]
+fn partial_playlist_failure_reports_only_status_and_request_shape() {
+    let _guard = SERIAL.lock().unwrap();
+    let origin = Listener::bind("127.0.0.1:0").unwrap();
+    let address = origin.local_addr().unwrap();
+    let upstream = thread::spawn(move || {
+        let (mut socket, _) = origin.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        while !bytes.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            socket.read_exact(&mut byte).unwrap();
+            bytes.push(byte[0]);
+        }
+        socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/10\r\nConnection: close\r\n\r\n#").unwrap();
+    });
+    let remote = Url::parse(&format!(
+        "http://{address}/Videos/i/master.m3u8?session=fixture"
+    ))
+    .unwrap();
+    let (id, url) = start(remote, "/Videos/i/".into(), "Bearer fixture".into()).unwrap();
+    assert!(fetch(&url, "GET", "Range: bytes=0-0\r\n").starts_with("HTTP/1.1 400"));
+    let observed = serde_json::to_value(last_failure(&id).unwrap().unwrap()).unwrap();
+    assert_eq!(
+        observed,
+        serde_json::json!({
+            "stage": "playlistRange", "playlist": true, "rangeRequested": true,
+            "targetHadQuery": false, "upstreamStatus": 206
+        })
+    );
+    upstream.join().unwrap();
+    stop(&id).unwrap();
+}
+
 #[test]
 fn reject_requests_cancel_and_release_slots() {
     let _guard = SERIAL.lock().unwrap();
@@ -965,6 +1117,7 @@ fn proxy_admission_stays_locked_until_thread_exit_and_error_receipt() {
         Proxy {
             stop: stop_tx,
             join,
+            failure: Arc::new(Mutex::new(None)),
         },
     );
     let stopping = thread::spawn(|| stop("drain-lifetime-fixture"));

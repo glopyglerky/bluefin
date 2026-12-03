@@ -10,6 +10,10 @@ import {createPublicClient, publicMediaPlan, handoffAfterRetirement} from './pub
 import {PublicCatalogView} from './PublicCatalogView';
 import {PublicLiveDirectoryView} from './PublicLiveDirectoryView';
 import {DeviceConnectView, connectMark} from './DeviceConnectView';
+import {deviceLinks} from './DeviceConnectOwner';
+import {account} from './AccountOwner';
+import {AccountArtwork} from './AccountArtwork';
+import {ConnectedLibraryDeviceView} from './ConnectedLibraryDeviceView';
 import directory from './live-directory.cjs';
 import reviewedCatalog from './reviewed-catalog.json';
 import publicService from './public-service.json';
@@ -40,6 +44,7 @@ export function App({deviceId}: Props) {
   const session = useRef<Session | null>(null), video = useRef<VideoPlayer | null>(null);
   const adaptive = useRef<AdaptivePlayer | null>(null), epoch = useRef(0), busy = useRef(false);
   const active = useRef(AppState.currentState === 'active');
+  const accountLifecycle=useRef(0),accountSuspension=useRef<Promise<unknown>|null>(null);
   const [base,setBase] = useState(''), [username,setUsername] = useState(''), [password,setPassword] = useState('');
   const [signed,setSigned] = useState(false), [items,setItems] = useState<Item[]>([]), [term,setTerm] = useState('');
   const [status,setStatus] = useState(''), [playing,setPlaying] = useState(false);
@@ -48,7 +53,8 @@ export function App({deviceId}: Props) {
   const peerInitialization = useRef<Promise<unknown> | undefined>(undefined);
   const peerRetirement = useRef<Promise<void> | undefined>(undefined);
   const deviceConnectOpen = useRef(false);
-  const [connected,setConnected] = useState<{name:string;options:{allowSignups?:boolean; passkeys?:boolean; quickConnect?:boolean}} | null>(null);
+  const connectAppearance = useRef(appearance); connectAppearance.current = appearance;
+  const [connected,setConnected] = useState<any>(null);
   const [mode,setMode] = useState('');
   const [request,setRequest] = useState<any>(null);
   const [focused,setFocused] = useState(''), [selected,setSelected] = useState<Item | null>(null);
@@ -169,56 +175,60 @@ export function App({deviceId}: Props) {
     setFilterPanel(key);if(facets)return;const client=session.current!,result=await client.searchFacets();
     if(client===session.current&&active.current)setFacets(result);
   }
-  async function connectServer() {
-    publicClient.current.cancel();await stop();
-    const address = base.trim().includes('://') ? base.trim() : 'https://' + base.trim();
-    const client = new Session(address, deviceId);
-    const result = await client.connect();
-    if (!active.current) return;
-    session.current = client;
-    setConnected(result); setMode(''); setStatus('');
+  function accountClient() {
+    if(!session.current)session.current=new Session(account);
+    return session.current;
   }
-  async function signIn() {
-    const client = session.current!;
-    const secret = password; setPassword('');
-    const create = mode === 'create';
-    try {
-      if (!await client.signIn(username.trim(), secret, create)) throw Error('TV lease support required.');
-    } catch (error) {
-      if (create) { setMode(''); setConnected(await client.connect()); }
-      throw error;
-    }
-    await accountReady(client);
+  async function applyAccount(result:any,client:Session) {
+    if(session.current!==client)return;
+    if(!active.current){await client.suspend();return;}
+    if(result?.kind==='connected'&&account.session?.handle!==result.handle)return;
+    setConnected(result);setStatus('');
+    if(result?.kind==='connected')await accountReady(client);
+    else {setSigned(false);if(result?.kind==='pairing')setStatus(result.awaitingDeviceApproval?'Approve this TV in a connected Bluefin app, then check again.':'The exact connection request is saved. Resume to finish.');}
+  }
+  async function connectServer() {
+    const generation=accountLifecycle.current;
+    publicClient.current.cancel();await stop();
+    if(!active.current||generation!==accountLifecycle.current)return;
+    const client=accountClient(),code=base.trim();setBase('');
+    await applyAccount(await client.connect(code),client);
   }
   async function accountReady(client: Session) {
+    const owner=account.session;
+    if(!owner||session.current!==client)return;
     publicClient.current.cancel();if(publicOutput.current)await stop();
-    if (!active.current) { await client.logout(); return; }
-    setRequest(null); setSigned(true);setFacets(null);await chooseCategory('Home');
+    if(account.session!==owner||session.current!==client)return;
+    if(!active.current){await client.suspend();return;}
+    setRequest(null);setSigned(true);setGuestConnect(false);setFacets(null);await chooseCategory('Home');
+    if(account.session===owner&&active.current&&!client.playbackAvailable)setStatus(client.playbackUnavailableReason);
   }
-  async function beginDevice(passkey: boolean) {
-    const client = session.current!;
-    const next = await client.beginDeviceSignIn(passkey);
-    if (passkey) {
-      const prefix = client.base + '/Bluefin/Accounts/Passkey/QR/';
-      if (!next.qr_url?.startsWith(prefix) || !/^[a-f0-9]{32}$/.test(next.qr_url.slice(prefix.length))) {
-        await client.cancelDeviceSignIn(next);
-        throw Error('Invalid passkey scan link.');
-      }
-    }
-    if (!active.current) { await client.cancelDeviceSignIn(next); return; }
-    setRequest(next); setMode(passkey ? 'passkey' : 'code');
-    setStatus(passkey ? 'Scan with your phone and confirm the code.' : 'Enter this code in a signed-in client.');
+  async function resumeAccount() {
+    const generation=accountLifecycle.current;
+    await accountSuspension.current;
+    if(!active.current||generation!==accountLifecycle.current)return;
+    const client=accountClient();await applyAccount(await client.resume(),client);
+  }
+  function suspendAccount() {
+    ++accountLifecycle.current;
+    accountSuspension.current=session.current?.suspend()||account.suspend();
+    return accountSuspension.current;
+  }
+  async function beginDevice() {
+    const client=accountClient();const value=await client.requestAccess();
+    if(!active.current){await client.suspend();return;}
+    setRequest(value);setMode('approval');setStatus('Scan with a signed-in Bluefin app and approve this TV.');
   }
   async function finishDevice() {
-    const client = session.current!;
-    const done = await client.finishDeviceSignIn(request, mode === 'passkey');
-    if (done === null) { setStatus('Finish approving the request first.'); return; }
-    if (!done) throw Error('TV lease support required.');
-    await accountReady(client);
+    const client=accountClient(),value=await client.approvalStatus();
+    if(!active.current)return;
+    setRequest(value);
+    if(value.enrollmentReady)await applyAccount(await client.resume(),client);
+    else setStatus('Approval has not arrived yet. Finish it in the other Bluefin app.');
   }
   async function cancelAccount() {
-    await session.current?.cancelDeviceSignIn(request);
-    setRequest(null); setMode(''); setStatus('');
+    ++accountLifecycle.current;
+    const client=accountClient();await client.discard();setRequest(null);setConnected(null);setMode('');setStatus('');
   }
   async function play(item: Item, startTicks = 0, tracks: {audio?:number;subtitle?:number} = {}) {
     await stop();
@@ -406,9 +416,13 @@ export function App({deviceId}: Props) {
     </View>;
   }
   useEffect(() => {
+    const resumeMesh = () => deviceConnectOpen.current
+      ? deviceLinks.activate(connectAppearance.current) : deviceLinks.start(connectAppearance.current);
+    if (AppState.currentState === 'active') {void resumeMesh();void resumeAccount().catch(error=>setStatus(String(error.message||error)));}
     const lifecycle = AppState.addEventListener('change', state => {
       active.current = state === 'active';
-      if (!active.current) { publicClient.current.cancel();browseController.current?.abort();++browseEpoch.current;void session.current?.suspend(); void stop(); setPassword(''); }
+      if (active.current) {void resumeMesh();void resumeAccount().catch(error=>setStatus(String(error.message||error)));}
+      else { setSigned(false);void deviceLinks.deactivate(); publicClient.current.cancel();browseController.current?.abort();++browseEpoch.current;void suspendAccount().catch(error=>setStatus(String(error.message||error))); void stop(); setPassword(''); }
     });
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       if (deviceConnectOpen.current) { closeDeviceConnect(); return true; }
@@ -416,7 +430,7 @@ export function App({deviceId}: Props) {
       if (selection.current) { ++epoch.current; setSelected(null); return true; }
       const account = accountScreen.current;
       if (!account.signed && account.mode) {
-        if (account.request) void session.current?.cancelDeviceSignIn(account.request).catch(() => {
+        if (account.request) void cancelAccount().catch(() => {
           setStatus('Could not cancel sign-in. Try again when connected.');
         });
         setRequest(null); setPassword(''); setMode('');
@@ -430,7 +444,8 @@ export function App({deviceId}: Props) {
     });
     const progress = setInterval(() => { const p = video.current; if (p && running.current && !publicOutput.current) void session.current?.report(p.currentTime,p.paused); },10000);
     const playbackClock=setInterval(()=>{const p=video.current;if(p&&running.current)setClock({position:Number.isFinite(p.currentTime)?p.currentTime:0,duration:Number.isFinite(p.duration)?p.duration:0});},500);
-    return () => { browseController.current?.abort();++browseEpoch.current;lifecycle.remove(); back.remove(); clearInterval(progress);clearInterval(playbackClock);publicClient.current.cancel(); void session.current?.suspend(); void stop(); };
+    const meshClock = setInterval(() => { if (active.current) void deviceLinks.refresh(); }, 1200);
+    return () => { active.current=false;void deviceLinks.deactivate(); clearInterval(meshClock); browseController.current?.abort();++browseEpoch.current;lifecycle.remove(); back.remove(); clearInterval(progress);clearInterval(playbackClock);publicClient.current.cancel(); void suspendAccount().catch(()=>{}); void stop(); };
   },[]);
   function control(label: string, action: () => Promise<unknown>, first = false, catalogue=false) {
     return <Pressable key={label} accessible accessibilityRole="button" accessibilityLabel={label} hasTVPreferredFocus={first}
@@ -439,12 +454,12 @@ export function App({deviceId}: Props) {
       <Text style={{color:palette.text,fontSize:22}}>{label}</Text></Pressable>;
   }
   function card(item:Item) {
-    const source=session.current?.artworkSource(item),progress=item.RunTimeTicks?Math.min(1,(item.UserData?.PlaybackPositionTicks||0)/item.RunTimeTicks):0;
+    const progress=item.RunTimeTicks?Math.min(1,(item.UserData?.PlaybackPositionTicks||0)/item.RunTimeTicks):0;
     return <Pressable key={item.Id} accessible accessibilityRole="button" accessibilityLabel={item.Name}
       onFocus={()=>setFocused(item.Id)} onPress={()=>browseAction(()=>openItem(item))}
       style={{width:190,height:item.Type==='MusicAlbum'?190:285,margin:10,backgroundColor:palette.panel,borderRadius:14,overflow:'hidden',
        borderWidth:3,borderColor:focused===item.Id?palette.accent:palette.line}}>
-      {source&&<Image source={source} style={{position:'absolute',width:'100%',height:'100%'}} resizeMode="cover"/>}
+      <AccountArtwork client={session.current} item={item}/>
       <View style={{position:'absolute',bottom:0,left:0,right:0,padding:12,backgroundColor:'#061727dd'}}>
         <Text numberOfLines={3} style={{color:'#CCD0D3',fontSize:20,fontWeight:'600'}}>{item.Name}</Text>
         {progress>0&&<View style={{height:4,backgroundColor:'#CCD0D3',marginTop:8}}><View style={{height:4,width:(progress*100+'%') as any,backgroundColor:'#8289A5'}}/></View>}
@@ -485,32 +500,22 @@ export function App({deviceId}: Props) {
         setUtility('account');
       }}/> : !signed&&!guestConnect ? publicView() : !signed ? <ScrollView>
       {control('Browse Bluefin',async()=>{setGuestConnect(false);setMode('');setPassword('');},false,true)}
-      {!connected ? <>
-        <TextInput accessibilityLabel="HTTPS server URL" value={base} onChangeText={setBase} autoCapitalize="none" selectionColor={palette.accent} placeholderTextColor={palette.muted} style={{color:palette.text,backgroundColor:palette.panel,padding:16,borderWidth:1,borderColor:palette.line}} />
-        {control('Continue',connectServer,true)}
-      </> : <>
-        <Text style={{color:palette.text,fontSize:26}}>{connected.name}</Text>
-        {!mode ? <>
-          {control('Sign in',async () => {setMode('password');},true)}
-          {connected.options.passkeys && control('Sign in with a passkey',() => beginDevice(true))}
-          {connected.options.quickConnect && control('Quick Connect',() => beginDevice(false))}
-          {connected.options.allowSignups && control('Create account',async () => {setMode('create');})}
-          {control('Change server',async () => {setConnected(null); setUsername('');})}
-        </> : request ? <>
-          <Text style={{color:palette.text,fontSize:32}}>{request.code ?? request.Code}</Text>
-          {mode === 'passkey' && request.qr_url && <Image source={{uri:request.qr_url + '?appearance=' + appearance}}
-            resizeMode="contain" style={{width:320,height:320}} accessibilityLabel="Passkey QR code" />}
-          {control('Finish sign-in',finishDevice)}
-          {control('Cancel',cancelAccount)}
-        </> : <>
-          <TextInput accessibilityLabel="Username" value={username} onChangeText={setUsername} autoCapitalize="none" selectionColor={palette.accent} placeholderTextColor={palette.muted} style={{color:palette.text,backgroundColor:palette.panel,padding:16,borderWidth:1,borderColor:palette.line}} />
-          <TextInput accessibilityLabel="Password" value={password} onChangeText={setPassword} secureTextEntry selectionColor={palette.accent} placeholderTextColor={palette.muted} style={{color:palette.text,backgroundColor:palette.panel,padding:16,borderWidth:1,borderColor:palette.line}} />
-          {mode === 'create' && <Text style={{color:palette.text}}>Use at least 15 characters. Your administrator can grant library access.</Text>}
-          {control(mode === 'create' ? 'Create account' : 'Sign in',signIn)}
-          {control('Back to sign-in options',async () => {setMode('');setPassword('');})}
-        </>}
+      <Text style={{color:palette.text,fontSize:28}}>Connect your library</Text>
+      <Text style={{color:palette.muted,fontSize:20}}>Use a device connection code from a signed-in Bluefin app, or ask that app to approve this TV.</Text>
+      <TextInput accessibilityLabel="Bluefin library connection code" value={base} onChangeText={setBase} autoCapitalize="none" autoCorrect={false}
+        maxLength={3072} placeholder="MC1-…" selectionColor={palette.accent} placeholderTextColor={palette.muted}
+        style={{color:palette.text,backgroundColor:palette.panel,padding:16,borderWidth:1,borderColor:palette.line}}/>
+      {control('Connect with code',connectServer,true)}
+      {control('Ask another Bluefin app to approve',beginDevice)}
+      {control('Resume saved connection',resumeAccount)}
+      {!!request && <>
+        <Text selectable style={{color:palette.text,fontSize:20}}>{request.code}</Text>
+        {!!request.image&&<Image source={{uri:request.image}} resizeMode="contain" style={{width:320,height:320}} accessibilityLabel="Approve this TV in Bluefin"/>}
+        {control('Check approval',finishDevice)}
       </>}
-    </ScrollView> : utility==='public'?<View style={{flex:1}}>{control('Back to your connected library',async()=>{setUtility(null);},false,true)}{publicView()}</View>:<ScrollView>
+      {!!connected&&connected.kind==='pairing'&&control('Continue saved connection',async()=>{const client=accountClient();await applyAccount(await client.proceed(),client);})}
+      {control('Cancel saved connection',cancelAccount,false,true)}
+    </ScrollView> : utility==='connectedDevice'?<ConnectedLibraryDeviceView palette={palette} onBack={()=>setUtility('account')}/>:utility==='public'?<View style={{flex:1}}>{control('Back to your connected library',async()=>{setUtility(null);},false,true)}{publicView()}</View>:<ScrollView>
       <View style={{flexDirection:'row',flexWrap:'wrap'}}>
         {categories.map((name:string)=>control(name,()=>chooseCategory(name),name===category,true))}
       </View>
@@ -532,15 +537,17 @@ export function App({deviceId}: Props) {
         {selected.Type==='Audio'&&control('Add to TV queue',async()=>{setQueue(previous=>previous.length<200?[...previous,selected]:previous);})}
         {control('Back',async()=>{setSelected(null);},false,true)}
       </View>:utility==='account'?<View>
-        <Text style={{color:palette.text,fontSize:28}}>Account</Text>
+        <Text style={{color:palette.text,fontSize:28}}>Library account</Text>
+        <Text style={{color:palette.muted}}>Signing out closes library access. Direct device links and their sharing permissions are managed separately in Connect.</Text>
+        {control('Connected library device',async()=>setUtility('connectedDevice'))}
         {control('Load account queue',async()=>{const request=browseRequest(),result=await request.client.loadQueue();const songs:Item[]=[];
           for(const key of result.queue.itemIds){if(!request.current())return;songs.push(await request.client.item(key.replace(/-/g,''),request.signal));}
           if(request.current()){queueRevision.current=result.revision;setQueue(songs);}})}
         {control('Save account queue',async()=>{if(queueRevision.current===null)throw Error('Load queue first');const result=await session.current!.saveQueue(queue.map(item=>item.Id.replace(/-/g,'')),queueRevision.current);queueRevision.current=result.revision;setStatus('Account queue saved.');})}
         {control('Clear TV queue',async()=>{setQueue([]);})}
         {queue.map((song,index)=>control('Queue '+(index+1)+': '+song.Name,()=>play(song)))}
-        {control('Sign out',async()=>{publicClient.current.cancel();browseController.current?.abort();++browseEpoch.current;await stop();await session.current!.logout();
-          setSigned(false);setPublicSection('Home');setGuestConnect(false);setConnected(null);setMode('');setItems([]);setSelected(null);setQueue([]);setGuide([]);setShelves([]);setFeatured(null);setSports([]);setPages([]);setFacets(null);setUtility(null);queueRevision.current=null;})}
+        {control('Sign out of library',async()=>{++accountLifecycle.current;publicClient.current.cancel();browseController.current?.abort();++browseEpoch.current;const cleanup=stop(),retirement=session.current!.logout();
+          setSigned(false);setPublicSection('Home');setGuestConnect(false);setConnected(null);setMode('');setItems([]);setSelected(null);setQueue([]);setGuide([]);setShelves([]);setFeatured(null);setSports([]);setPages([]);setFacets(null);setUtility(null);queueRevision.current=null;const [decoder,account]=await Promise.allSettled([cleanup,retirement]);if(account.status==='rejected')throw account.reason;if(decoder.status==='rejected')throw decoder.reason;},false,true)}
       </View>:utility==='search'?<View>
         {filterPanel?filterChoices():<>
           <TextInput accessibilityLabel="Search all media" value={term} onChangeText={setTerm} maxLength={128}
@@ -562,7 +569,7 @@ export function App({deviceId}: Props) {
       </View>:utility==='collections'?<View><Text style={{color:palette.text,fontSize:28}}>Collections</Text>{cards(items)}{categoryPage&&categoryPage.next<categoryPage.total&&control('More titles',moreCategory,false,true)}</View>:<>
         {category==='Home'?<View>
           {featured&&<View style={{height:380,borderRadius:20,overflow:'hidden',backgroundColor:palette.panel,marginVertical:20}}>
-            {session.current?.artworkSource(featured,true)&&<Image source={session.current.artworkSource(featured,true)} resizeMode="cover" style={{position:'absolute',width:'100%',height:'100%'}}/>}
+            <AccountArtwork client={session.current} item={featured} backdrop/>
             <View style={{position:'absolute',bottom:0,left:0,right:0,padding:24,backgroundColor:'#061727cc'}}>
               <Text style={{color:'#CCD0D3',fontSize:18}}>FEATURED</Text><Text style={{color:'#CCD0D3',fontSize:40}}>{featured.Name}</Text>
               <View style={{flexDirection:'row',flexWrap:'wrap'}}>

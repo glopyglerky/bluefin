@@ -1,8 +1,11 @@
 //! Transport adapters for the same durable /2 enrollment state machine.
 use super::{DeviceIdentity, PqcConnection, PqcEndpoint, RelayPolicy};
-use crate::device_link::{Claim, Enrollment, LIFETIME, MAX_CONNECTIONS, Receipt, Reservation};
+use crate::MAX_CONNECT_WINDOW_SECONDS;
+use crate::device_link::{Claim, Enrollment, MAX_CONNECTIONS, Receipt, Reservation};
 pub use crate::device_link::{ClaimAction, ClaimState, IssueState, IssueStatus, Peer, SERVICE};
-use crate::{ConnectInvite, Error, InviteIntent, Result};
+use crate::{
+    ConnectInvite, DEFAULT_CONNECT_WINDOW_SECONDS, Error, InviteIntent, Result, ServerAddress,
+};
 #[cfg(target_arch = "wasm32")]
 use n0_future::{
     task::{JoinHandle, JoinSet, spawn},
@@ -27,6 +30,8 @@ struct Authority {
     invitation_id: [u8; 32],
     secret: [u8; 32],
     enrollment: Mutex<Enrollment>,
+    route_policy: RelayPolicy,
+    peer_address: Mutex<Option<ServerAddress>>,
 }
 
 pub struct DeviceLinkHost {
@@ -43,17 +48,42 @@ impl DeviceLinkHost {
         bind: SocketAddr,
         relays: Vec<String>,
     ) -> Result<Self> {
+        Self::issue_with_lifetime(identity, bind, relays, DEFAULT_CONNECT_WINDOW_SECONDS).await
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn issue_with_lifetime(
+        identity: &DeviceIdentity,
+        bind: SocketAddr,
+        relays: Vec<String>,
+        lifetime_seconds: u64,
+    ) -> Result<Self> {
+        if !(30..=MAX_CONNECT_WINDOW_SECONDS).contains(&lifetime_seconds) {
+            return Err(Error::InvalidFields);
+        }
         let endpoint = PqcEndpoint::bind_server(identity, bind, relays, SERVICE).await?;
-        Self::issue_endpoint(endpoint).await
+        Self::issue_endpoint(endpoint, lifetime_seconds).await
     }
 
     #[cfg(target_arch = "wasm32")]
     pub async fn issue(identity: &DeviceIdentity, relays: Vec<String>) -> Result<Self> {
-        let endpoint = PqcEndpoint::device_server(identity, relays, SERVICE).await?;
-        Self::issue_endpoint(endpoint).await
+        Self::issue_with_lifetime(identity, relays, DEFAULT_CONNECT_WINDOW_SECONDS).await
     }
 
-    async fn issue_endpoint(endpoint: PqcEndpoint) -> Result<Self> {
+    #[cfg(target_arch = "wasm32")]
+    pub async fn issue_with_lifetime(
+        identity: &DeviceIdentity,
+        relays: Vec<String>,
+        lifetime_seconds: u64,
+    ) -> Result<Self> {
+        if !(30..=MAX_CONNECT_WINDOW_SECONDS).contains(&lifetime_seconds) {
+            return Err(Error::InvalidFields);
+        }
+        let endpoint = PqcEndpoint::device_server(identity, relays, SERVICE).await?;
+        Self::issue_endpoint(endpoint, lifetime_seconds).await
+    }
+
+    async fn issue_endpoint(endpoint: PqcEndpoint, lifetime_seconds: u64) -> Result<Self> {
         let address = match endpoint.ready_peer_address().await {
             Ok(address) => address,
             Err(error) => {
@@ -70,7 +100,7 @@ impl DeviceLinkHost {
             invitation_id: random()?,
             secret: random()?,
             expires_at_unix_ms: now_ms()?
-                .checked_add(LIFETIME.as_millis() as u64)
+                .checked_add(lifetime_seconds * 1_000)
                 .ok_or(Error::Expired)?,
             service: address.service,
             intent: InviteIntent::Login,
@@ -82,8 +112,10 @@ impl DeviceLinkHost {
         let authority = Arc::new(Authority {
             invitation_id: invitation.invitation_id,
             secret: invitation.secret,
-            deadline: Instant::now() + LIFETIME,
+            deadline: Instant::now() + Duration::from_secs(lifetime_seconds),
             enrollment: Mutex::new(Enrollment::Open),
+            route_policy: endpoint.relay_policy.clone(),
+            peer_address: Mutex::new(None),
         });
         let worker = spawn(serve(endpoint.clone(), Arc::clone(&authority)));
         Ok(Self {
@@ -105,6 +137,27 @@ impl DeviceLinkHost {
             .lock()
             .map_err(|_| Error::Closed)?;
         Ok(enrollment.status(Instant::now() >= self.authority.deadline))
+    }
+
+    /// Actual paths observed on the authenticated, confirmed peer's channel.
+    /// These are bounded reconnect hints, never pairing or resource authority.
+    /// The application persists them only alongside the same confirmed pins.
+    pub fn peer_address(&self) -> Result<Option<ServerAddress>> {
+        let Some(peer) = self.status()?.peer else {
+            return Ok(None);
+        };
+        let saved = self
+            .authority
+            .peer_address
+            .lock()
+            .map_err(|_| Error::Closed)?;
+        Ok(saved
+            .as_ref()
+            .filter(|address| {
+                address.endpoint_id == peer.endpoint_id
+                    && address.server_certificate_sha256 == peer.certificate_sha256
+            })
+            .cloned())
     }
 
     /// Serialize retirement with confirmation and return the winning peer
@@ -153,45 +206,60 @@ pub async fn claim(
     let endpoint = PqcEndpoint::client_with_policy(device, policy).await?;
     #[cfg(target_arch = "wasm32")]
     let endpoint = PqcEndpoint::device_client_with_policy(device, policy).await?;
-    let result = async {
-        let mut connection = endpoint.connect(invitation).await?;
-        let response = async {
-            connection
-                .send(&Claim {
-                    invitation_id: invitation.invitation_id,
-                    secret: invitation.secret,
-                    request_id,
-                    action,
-                })
-                .await?;
-            let receipt: Receipt = connection.receive().await?;
-            if receipt.invitation_id != invitation.invitation_id || receipt.request_id != request_id
-            {
-                return Err(Error::InvalidMessage);
-            }
-            match (action, receipt.state) {
-                (ClaimAction::Prepare, ClaimState::Prepared)
-                | (
-                    ClaimAction::Confirm | ClaimAction::Acknowledge,
-                    ClaimState::Pending | ClaimState::Confirmed,
-                ) => {}
-                _ => return Err(Error::InvalidMessage),
-            }
-            Ok((
-                receipt.state,
-                Peer {
-                    endpoint_id: invitation.endpoint_id,
-                    certificate_sha256: invitation.server_certificate_sha256,
-                },
-            ))
-        }
-        .await;
-        connection.close().await;
-        response
+    let mut result = claim_once(&endpoint, invitation, request_id, action).await;
+    if matches!(result, Err(Error::Network | Error::Timeout)) {
+        // The exact request can be replayed after a dropped reply without
+        // spending the invitation twice or admitting a different device.
+        endpoint.network_change().await;
+        sleep_until(Instant::now() + Duration::from_millis(500)).await;
+        result = match now_ms().and_then(|now| invitation.validate_at(now)) {
+            Ok(()) => claim_once(&endpoint, invitation, request_id, action).await,
+            Err(error) => Err(error),
+        };
     }
-    .await;
     endpoint.close().await;
     result
+}
+
+async fn claim_once(
+    endpoint: &PqcEndpoint,
+    invitation: &ConnectInvite,
+    request_id: [u8; 16],
+    action: ClaimAction,
+) -> Result<(ClaimState, Peer)> {
+    let mut connection = endpoint.connect(invitation).await?;
+    let response = async {
+        connection
+            .send(&Claim {
+                invitation_id: invitation.invitation_id,
+                secret: invitation.secret,
+                request_id,
+                action,
+            })
+            .await?;
+        let receipt: Receipt = connection.receive().await?;
+        if receipt.invitation_id != invitation.invitation_id || receipt.request_id != request_id {
+            return Err(Error::InvalidMessage);
+        }
+        match (action, receipt.state) {
+            (ClaimAction::Prepare, ClaimState::Prepared)
+            | (
+                ClaimAction::Confirm | ClaimAction::Acknowledge,
+                ClaimState::Pending | ClaimState::Confirmed,
+            ) => {}
+            _ => return Err(Error::InvalidMessage),
+        }
+        Ok((
+            receipt.state,
+            Peer {
+                endpoint_id: invitation.endpoint_id,
+                certificate_sha256: invitation.server_certificate_sha256,
+            },
+        ))
+    }
+    .await;
+    connection.close().await;
+    response
 }
 
 async fn serve(endpoint: PqcEndpoint, authority: Arc<Authority>) {
@@ -267,13 +335,20 @@ async fn accept(connection: &mut PqcConnection, authority: &Authority) -> Result
         if Instant::now() >= authority.deadline {
             return Err(Error::Expired);
         }
-        enrollment.claim(
+        let state = enrollment.claim(
             Reservation {
                 peer,
                 request_id: claim.request_id,
             },
             claim.action,
-        )?
+        )?;
+        if enrollment.status(false).peer == Some(peer) {
+            if let Some(address) = observed_peer_address(connection, &authority.route_policy, peer)
+            {
+                *authority.peer_address.lock().map_err(|_| Error::Closed)? = Some(address);
+            }
+        }
+        state
     };
     let receipt = Receipt {
         invitation_id: claim.invitation_id,
@@ -287,6 +362,53 @@ async fn accept(connection: &mut PqcConnection, authority: &Authority) -> Result
     // outer QUIC, which could otherwise discard a successfully queued receipt.
     let _ = timeout(Duration::from_secs(2), connection.receive::<Receipt>()).await;
     Ok(())
+}
+
+fn observed_peer_address(
+    connection: &PqcConnection,
+    policy: &RelayPolicy,
+    peer: Peer,
+) -> Option<ServerAddress> {
+    let mut direct_addresses = Vec::new();
+    let mut relay_urls = Vec::new();
+    for path in connection.outer.paths().iter() {
+        match path.remote_addr() {
+            iroh::TransportAddr::Ip(address)
+                if address.port() != 0
+                    && !address.ip().is_unspecified()
+                    && !address.ip().is_multicast() =>
+            {
+                if let std::net::SocketAddr::V6(v6) = address {
+                    if v6.scope_id() != 0 || v6.flowinfo() != 0 {
+                        continue;
+                    }
+                }
+                direct_addresses.push(*address);
+            }
+            iroh::TransportAddr::Relay(relay) => {
+                let relay = relay.to_string();
+                if policy.allowed.contains(&relay) {
+                    relay_urls.push(relay);
+                }
+            }
+            _ => (),
+        }
+    }
+    direct_addresses.sort();
+    direct_addresses.dedup();
+    direct_addresses.truncate(4);
+    relay_urls.sort();
+    relay_urls.dedup();
+    relay_urls.truncate(2);
+    let address = ServerAddress {
+        endpoint_id: peer.endpoint_id,
+        server_certificate_sha256: peer.certificate_sha256,
+        service: SERVICE.into(),
+        relay_urls,
+        direct_addresses,
+    };
+    address.validate().ok()?;
+    Some(address)
 }
 
 fn random() -> Result<[u8; 32]> {
@@ -306,3 +428,63 @@ fn now_ms() -> Result<u64> {
         .try_into()
         .map_err(|_| Error::Expired)
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_dropped_reply_retries_the_same_device_link_request() {
+        let issuer = DeviceIdentity::from_seed([37; 32]).unwrap();
+        let receiver = DeviceIdentity::from_seed([38; 32]).unwrap();
+        let mut host = DeviceLinkHost::issue(&issuer, ([127, 0, 0, 1], 0).into(), vec![])
+            .await
+            .unwrap();
+        host.worker.abort();
+        let _ = (&mut host.worker).await;
+
+        let endpoint = host.endpoint.clone();
+        let serve = tokio::spawn(async move {
+            let mut first = endpoint.accept().await.unwrap();
+            let request: Claim = first.receive().await.unwrap();
+            first.abort();
+
+            let mut second = endpoint.accept().await.unwrap();
+            let retry: Claim = second.receive().await.unwrap();
+            assert_eq!(request.invitation_id, retry.invitation_id);
+            assert_eq!(request.secret, retry.secret);
+            assert_eq!(request.request_id, retry.request_id);
+            assert!(matches!(retry.action, ClaimAction::Prepare));
+            second
+                .send(&Receipt {
+                    invitation_id: retry.invitation_id,
+                    request_id: retry.request_id,
+                    state: ClaimState::Prepared,
+                })
+                .await
+                .unwrap();
+            let _ = timeout(Duration::from_secs(2), second.receive::<Receipt>()).await;
+        });
+        let result = timeout(
+            Duration::from_secs(15),
+            claim(
+                host.invitation(),
+                &receiver,
+                RelayPolicy::direct_only(),
+                [1; 16],
+                ClaimAction::Prepare,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result.0, ClaimState::Prepared);
+        assert_eq!(result.1.endpoint_id, issuer.listener_endpoint_id().unwrap());
+        serve.await.unwrap();
+        host.endpoint.close().await;
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "native/peer_relay_tests.rs"]
+mod peer_relay_tests;

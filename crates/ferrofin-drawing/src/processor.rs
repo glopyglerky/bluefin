@@ -95,6 +95,12 @@ pub trait FileMeta: Send + Sync {
     /// Whether a file exists at `path`. Port of `File.Exists`.
     fn exists(&self, path: &str) -> bool;
 
+    /// Whether a resized cache entry is usable. Metadata fakes may use their
+    /// existence set; production rejects empty files left by older writers.
+    fn cache_exists(&self, path: &str) -> bool {
+        self.exists(path)
+    }
+
     /// The last-modified time of `path` in UTC, or [`Utc::now`] when it cannot be
     /// read. Port of `IFileSystem.GetLastWriteTimeUtc`.
     fn last_write_time_utc(&self, path: &str) -> DateTime<Utc>;
@@ -108,6 +114,10 @@ impl FileMeta for StdFileMeta {
     /// Port of `File.Exists` via [`Path::exists`].
     fn exists(&self, path: &str) -> bool {
         Path::new(path).exists()
+    }
+
+    fn cache_exists(&self, path: &str) -> bool {
+        std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
     }
 
     /// Port of `IFileSystem.GetLastWriteTimeUtc`. Falls back to [`Utc::now`] when
@@ -729,9 +739,10 @@ impl<F: FileMeta + 'static> ImageProcessor<F> {
         let cache = cache.cloned();
         self.stat(move |meta| {
             let exists = meta.exists(&original);
-            let cached = cache
-                .filter(|_| exists)
-                .and_then(|path| meta.exists(&path).then(|| meta.last_write_time_utc(&path)));
+            let cached = cache.filter(|_| exists).and_then(|path| {
+                meta.cache_exists(&path)
+                    .then(|| meta.last_write_time_utc(&path))
+            });
             (exists, cached)
         })
         .await
@@ -777,7 +788,10 @@ impl<F: FileMeta + 'static> ImageProcessor<F> {
                 let guard = lock.lock_owned().await;
                 let path = cache_file_path.to_owned();
                 let written = self
-                    .stat(move |meta| meta.exists(&path).then(|| meta.last_write_time_utc(&path)))
+                    .stat(move |meta| {
+                        meta.cache_exists(&path)
+                            .then(|| meta.last_write_time_utc(&path))
+                    })
                     .await?;
                 if let Some(date_written) = written {
                     break 'written date_written;
@@ -1478,6 +1492,73 @@ mod tests {
         assert!(
             Path::new(&first.path).is_file(),
             "old cache is not relocated or deleted"
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::jpeg(ImageFormat::Jpg)]
+    #[case::png(ImageFormat::Png)]
+    #[case::webp(ImageFormat::Webp)]
+    #[tokio::test]
+    async fn normal_request_repairs_empty_cache_and_reuses_valid_hit(#[case] format: ImageFormat) {
+        let dir = TempDir::new().expect("source");
+        let cache = TempDir::new().expect("cache");
+        let input = fixture(&dir, "source.png", 80, 60);
+        let proc = ImageProcessor::new(
+            Arc::new(ImageCrateEncoder::new()),
+            cache.path().to_path_buf(),
+        );
+        let options = ImageProcessingOptions {
+            image: ItemImageInfo {
+                path: input.clone(),
+                width: 80,
+                height: 60,
+                ..Default::default()
+            },
+            max_width: Some(40),
+            quality: 90,
+            supported_output_formats: vec![format],
+            ..Default::default()
+        };
+        let first = proc.process_image(&options).await.expect("cold request");
+        assert_ne!(first.path, input);
+        std::fs::write(&first.path, []).expect("legacy empty entry");
+        assert!(!StdFileMeta.cache_exists(&first.path));
+        assert!(
+            StdFileMeta.exists(&first.path),
+            "origin existence is unchanged"
+        );
+        let source_bytes = std::fs::read(&input).expect("source bytes");
+        std::fs::write(&input, b"invalid image").expect("broken source");
+        let failed = proc
+            .process_image(&options)
+            .await
+            .expect("failed encode fallback");
+        assert_eq!(failed.path, input);
+        assert_eq!(std::fs::metadata(&first.path).unwrap().len(), 0);
+        std::fs::write(&input, source_bytes).expect("restore source");
+        let repaired = proc.process_image(&options).await.expect("repair request");
+        assert_eq!(repaired.path, first.path);
+        assert_eq!(repaired.mime_type.as_deref(), Some(format.mime_type()));
+        let bytes = std::fs::read(&repaired.path).expect("repaired bytes");
+        let decoded = image::load_from_memory(&bytes).expect("complete image");
+        assert_eq!((decoded.width(), decoded.height()), (40, 30));
+        let modified = std::fs::metadata(&repaired.path)
+            .unwrap()
+            .modified()
+            .unwrap();
+        let hit = proc.process_image(&options).await.expect("valid hit");
+        assert_eq!(hit.path, repaired.path);
+        assert_eq!(std::fs::read(&hit.path).unwrap(), bytes);
+        assert_eq!(
+            std::fs::metadata(&hit.path).unwrap().modified().unwrap(),
+            modified
+        );
+        let parent = Path::new(&hit.path).parent().unwrap();
+        assert_eq!(
+            std::fs::read_dir(parent).unwrap().count(),
+            1,
+            "no temporary remains"
         );
     }
 

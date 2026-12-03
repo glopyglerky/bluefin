@@ -6,8 +6,8 @@ The web clients share protocol validation, queue transitions, guide time filteri
 
 ## Client behavior
 
-- Ordinary username/password sign-in uses `Authorization: MediaBrowser`, including a random app device identifier. Tokens stay in process memory and never enter player URLs. The web client stores only its nonsecret random device ID. HTTPS is required. A same-origin loopback exception exists only in the browser fixture adapter.
-- Library, search, details, album browsing and music queues use existing viewer-scoped APIs. Web clients can explicitly load/save the account queue with revision checks. Roku's bounded queue is local to the app session. Neither client selects another viewer or enables administrative actions.
+- Common web TV and Vega library accounts use the shared pinned PQ Connect state machine with device-code/QR approval. Protected installation custody retains the exact retry journal. The JavaScript presentation receives an opaque owner handle. Roku retains its existing HTTPS/MediaBrowser account adapter; this followup does not establish Roku Iroh parity. See [TV PQ account](tv-pq-account.md).
+- Library, search, details, album browsing and music queues use existing viewer-scoped APIs. Web clients can explicitly load/save the account queue with revision checks. Roku's bounded queue is local to the app session. Clients cannot select another viewer. Common web TV and Vega also expose captured connected-NAS controls, subject to that current account’s server-side permissions.
 - Library playback uses a v1 server lease. Players receive only an opaque grant. Play/pause, seek, queue selection, now-playing progress and native track selection are implemented. Original source track selection creates a new negotiated lease. Backgrounding web clients stops playback and releases the lease; a later Play action obtains a fresh grant. Roku termination also relies on the server's abandoned-lease cleanup.
 - Live TV displays the current authorized program guide. This v1 lease accepts local library items only. Live tuner playback, recording and sports write operations are not implemented here.
 - User-activated provider buttons accept only exact HTTPS YouTube watch URLs with an eleven-character ID. Tizen uses public application control; webOS uses the public Application Manager browser launch. Roku displays the admitted public URL for use on another device. No undocumented cross-channel launch, provider credential forwarding, extraction, DRM handling or entitlement bypass is claimed.
@@ -48,7 +48,7 @@ A successful `201` response contains:
 }
 ```
 
-`GET` and `HEAD` on the returned media URL require no account header. The server retains the captured header privately and freshly authenticates it for each request. It re-reads the current user and Permissions projection, applies the existing account/schedule/network policy, then the existing current item/folder visibility checks. It repeats authentication and policy during an active response every three seconds. Resolved client address and proxy trust come from the actual request. Grants are also bound to the admitted resolved client IP; roaming requires a new grant. No loopback network request or local-authority substitution is used.
+For legacy HTTPS capability requests, `GET` and `HEAD` on the returned media URL require no account header. PQ requests additionally carry the server-injected current account authorization and private authenticated transport origin. The current caller must match the lease's captured token, device, viewer and endpoint; an unspecified-IP placeholder never identifies a PQ peer. The server retains the captured header privately and freshly authenticates it for each request. It re-reads the current user and Permissions projection, applies the existing account/schedule/network policy, then the existing current item/folder visibility checks. It repeats authentication and policy during an active response every three seconds. Resolved client address and proxy trust come from the actual request. Grants are also bound to the admitted resolved client IP; roaming requires a new grant. No loopback network request or local-authority substitution is used.
 
 `DELETE` on the returned release URL idempotently cancels only that grant and its exact server-generated device/play-session encoding. It returns `204`, including after removal. A release grant cannot select another account or session. Idle expiry and router destruction also retire owned leases. The reaper needs a live Tokio runtime; process termination leaves final process/resource teardown to the server runtime.
 
@@ -60,17 +60,20 @@ Only exact fixed local Audio/Videos item routes with the admitted `playSessionId
 
 Successful, failed and release responses set `Cache-Control: no-store, private`, `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`. Adapters suppress backend error bodies and location headers. Built-in request spans and panic reports replace TV grant paths with route templates. Reverse proxies and any additional diagnostics must also avoid recording capability paths. Operations and stalled readers have a fifteen-second bound. Reader disconnect drops the upstream stream; expiry/release/revocation cancels active responses. The absolute two-hour bound requires obtaining a new grant for longer sessions; pausing longer than ninety seconds can also expire a grant.
 
-## Required parent integration
+## Production integration
 
-Existing files are intentionally untouched. Integration needs:
+The production NAS composition supplies `MediaEncodingRuntime` through
+`AppState::with_local_source_pins`, and the API router registers the TV lease
+adapter. The default `AppState` used without that composition has no source-pin
+factory and does not advertise TV playback. A custom server must provide its
+own qualified `LocalSourcePins` implementation to enable the capability.
 
-1. Add `crates/bluefin-tv-playback` to workspace members and `bluefin-tv-playback = { path = "../bluefin-tv-playback" }` to `ferrofin-api` dependencies. Resolve the root lockfile once.
-2. Declare `pub mod bluefin_tv_playback;` in the handlers module.
-3. Implement `LocalSourcePins` at the library/media-source owner. `pin(item, source_id, expected_local_path)` must atomically compare and pin that local source generation, with every planner/stream/transcode resolver honoring the same pin until the returned guard drops. Source replacement must wait or be refused. A separate mutex or a best-effort post-check is insufficient. The adapter supplies no permissive implementation.
-4. Call `bluefin_tv_playback::register(api, state.clone(), pins)` exactly once, before the normal outer IP/auth/CORS layers. It builds a private in-process router from existing media-info/video/audio/HLS handlers, supplies freshly authenticated user extensions, and preserves the resolved actual client address. No AppState field is added.
-5. Optionally advertise v1 lease support in the existing Bluefin Capabilities DTO. Clients already use the narrow discovery route, so this is not a prerequisite. Review the existing CORS configuration for packaged TV web-app origins without weakening ordinary credential policy.
-
-Source pinning is mandatory at admission and must retain the opened input through playback and encoder shutdown. Resolving a path twice does not establish that both requests use the same source. Validate this boundary together with an installed local-media playback journey.
+`pin(item, source_id, expected_local_path)` must compare and retain the selected
+local source generation. The production runtime binds the resulting guard to
+the scoped media view used by planner, stream and transcode handlers. Source
+replacement must wait or be refused until that guard is released. Resolving a
+path twice or adding an unrelated mutex does not establish this property.
+Validate the source boundary together with an installed local-media journey.
 
 ## Packages and qualification
 
@@ -89,7 +92,7 @@ Build Rust and WASM on the approved build host using Rust 1.99.1 and at most fou
 cargo +1.99.1 build --manifest-path <isolated-crate>/Cargo.toml --no-default-features --target wasm32-unknown-unknown --release --lib -j4
 ```
 
-For older WASM engines, the qualified build disables bulk-memory, reference-types and multivalue target features. Remap build-host source, registry and toolchain path prefixes before distributing WASM so panic/debug metadata cannot embed private host paths. Copy `bluefin_tv_playback.wasm`, the common `web/` files and one platform directory into a task-owned staging directory. For Tizen, include `$WEBAPIS/webapis/webapis.js` before `platform.js` in staged `index.html`; use its platform-specific player adapter and config. The webOS staging directory uses the common HTML player plus `appinfo.json`. Run official `ares-package <staging> -o <deliverables>` for IPK. With an already available authorized Samsung SDK, validate/build/package the Tizen project through its Web CLI. Do not sign or enroll automatically.
+Use the shipped Rust 1.99.1 target features consistently and record the actual linked module requirements. Negative application-only feature flags do not rebuild the standard library or C objects; they do not establish MVP-only or older-firmware support and can break wasm-bindgen ABI compatibility. Remap build-host source, registry and toolchain path prefixes before distributing WASM so panic/debug metadata cannot embed private host paths. Copy `bluefin_tv_playback.wasm`, the common `web/` files and one platform directory into a task-owned staging directory. For Tizen, include `$WEBAPIS/webapis/webapis.js` before `platform.js` in staged `index.html`; use its platform-specific player adapter and config. The webOS staging directory uses the common HTML player plus `appinfo.json`. Run official `ares-package <staging> -o <deliverables>` for IPK. With an already available authorized Samsung SDK, validate/build/package the Tizen project through its Web CLI. Do not sign or enroll automatically.
 
 Roku's `bsconfig.json` sets deployment off. Run `bsc --project <roku>/bsconfig.json --outFile <deliverables>/bluefin-roku-dev.zip --stagingDir <cache>/roku`. Generated staging and packages belong outside canonical source. `tests/fixture-server.mjs <web-staging> <port>` serves original synthetic fixtures on loopback only. It has no upstream fetch or real-account route.
 

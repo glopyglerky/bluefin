@@ -1,6 +1,5 @@
 import SwiftUI
 import CoreGraphics
-import AuthenticationServices
 import UniformTypeIdentifiers
 #if canImport(UIKit)
 import UIKit
@@ -8,27 +7,67 @@ import UIKit
 
 private struct MeshFinishOperationID: Decodable, Sendable { let requestId: String }
 
+private let freshBuiltInConnectCode = "Create a new Bluefin Connect code on your NAS or connected Bluefin app. This older code requires a sign-in method that Bluefin Connect no longer opens."
+
 /// Boundary effects are injectable so resumed invitations can be checked without
 /// changing an account or opening a system authentication sheet.
 @MainActor struct MeshPairingIO {
     var decodeImage: @MainActor (Data) async throws -> MeshInvitePreview = { try await RustBridge.decodeMeshImage($0) }
-    var createIdentity: @MainActor () async throws -> MeshIdentity = { try await RustBridge.call("meshIdentityCreate") }
     var installationIdentity: @MainActor () async throws -> MeshIdentity = { try await MeshInstallationIdentity.get() }
     var deviceApproval: @MainActor ([String: Any]) async throws -> MeshDeviceApprovalResult = {
         try await RustBridge.call("meshDeviceEnroll", fields: $0)
     }
+    var resolveDeviceApproval: @MainActor ([String: Any]) async throws -> MeshDeviceApprovalResult = {
+        try await RustBridge.call("meshDeviceEnrollResolve", fields: $0)
+    }
+    var validateDeviceApprovalRejection: @MainActor ([String: Any], MeshDeviceApprovalResult) async throws -> Void = { fields, result in
+        var input = fields
+        input["rejection"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(result))
+        let _: MeshDeviceApprovalResult = try await RustBridge.call("meshDeviceEnrollRejectionValidate", fields: input)
+    }
     var issueDeviceApproval: @MainActor (AccountSession, String) async throws -> MeshIssuedInvite = {
         try await RustBridge.call("meshAccountInvite", session: $0, fields: ["deviceRequest": $1])
     }
-    var needsDeviceApproval: @MainActor () -> Bool = {
-        (Bundle.main.object(forInfoDictionaryKey: "BluefinPasskeyRelyingPartyID") as? String ?? "").isEmpty
+    var prepareApprovalReturn: @MainActor (MeshIdentity, String) async throws -> MeshApprovalReturnPrepared = { identity, label in
+        try await RustBridge.call("meshApprovalReturnPrepare", fields: [
+            "deviceSeed": identity.deviceSeed, "deviceLabel": label,
+            "lifetimeSeconds": BluefinConnectionCodeWindow.selected.rawValue])
     }
-    var createApprovalRequest: @MainActor (MeshIdentity, String) async throws -> MeshInvitePreview = { identity, label in
-        try await RustBridge.call("meshApprovalRequestCreate", fields: [
-            "deviceSeed": identity.deviceSeed, "deviceLabel": label])
+    var listenForApproval: @MainActor (MeshIdentity, MeshApprovalReturnJournal) async throws -> MeshApprovalReturnStatus = { identity, journal in
+        var fields: [String: Any] = ["deviceSeed": identity.deviceSeed, "code": journal.request.code,
+            "returnNonce": journal.returnNonce]
+        if let delivery = journal.delivery {
+            fields["savedDelivery"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(delivery))
+        }
+        return try await RustBridge.call("meshApprovalReturnListen", fields: fields)
+    }
+    var approvalReturnStatus: @MainActor (String) async throws -> MeshApprovalReturnStatus = {
+        try await RustBridge.call("meshApprovalReturnStatus", fields: ["code": $0])
+    }
+    var persistApprovalReturn: @MainActor (String, MeshApprovalReturnDelivery) async throws -> MeshApprovalReturnStatus = { code, delivery in
+        try await RustBridge.call("meshApprovalReturnPersisted", fields: ["code": code,
+            "delivery": try JSONSerialization.jsonObject(with: JSONEncoder().encode(delivery))])
+    }
+    var cancelApprovalReturn: @MainActor (String) async throws -> MeshApprovalReturnStatus = {
+        try await RustBridge.call("meshApprovalReturnCancel", fields: ["code": $0])
+    }
+    var deliverApproval: @MainActor (MeshIdentity, MeshApprovalDeliveryJournal) async throws -> MeshApprovalDeliveryResult = { identity, journal in
+        try await RustBridge.call("meshApprovalReturnDeliver", fields: ["deviceSeed": identity.deviceSeed,
+            "requestCode": journal.request.code, "code": journal.invitation.code, "deliveryId": journal.deliveryId])
+    }
+    var loadReturn: @MainActor () throws -> MeshApprovalReturnJournal? = { try MeshApprovalReturnVault.load(.receiver) }
+    var saveReturn: @MainActor (MeshApprovalReturnJournal) throws -> Void = { try MeshApprovalReturnVault.save($0, in: .receiver) }
+    var clearReturn: @MainActor () throws -> Void = { try MeshApprovalReturnVault.clear(.receiver) }
+    var loadDelivery: @MainActor () throws -> MeshApprovalDeliveryJournal? = { try MeshApprovalReturnVault.load(.sender) }
+    var saveDelivery: @MainActor (MeshApprovalDeliveryJournal) throws -> Void = { try MeshApprovalReturnVault.save($0, in: .sender) }
+    var clearDelivery: @MainActor () throws -> Void = { try MeshApprovalReturnVault.clear(.sender) }
+    var waitForReturnUpdate: @MainActor (UInt64) async throws -> Void = {
+        try await Task.sleep(nanoseconds: $0 * 1_000_000_000)
     }
     var begin: @MainActor ([String: Any]) async throws -> MeshBeginResponse = { try await RustBridge.call("meshBegin", fields: $0) }
-    var preflight: @MainActor () throws -> Void = { try MeshNativePasskey.checkAvailability() }
+    // Exact legacy Finish recovery remains injectable, but production never
+    // starts another OS credential ceremony or consumes an old login/signup code.
+    var preflight: @MainActor () throws -> Void = { throw BluefinError.message(freshBuiltInConnectCode) }
     var passkeyOptions: @MainActor ([String: Any]) async throws -> MeshPasskeyOptions = {
         try await RustBridge.call("meshPasskeyOptions", fields: $0)
     }
@@ -120,6 +159,12 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
     @Published private(set) var approvalInvitation: MeshIssuedInvite?
     @Published private(set) var approvedDeviceLabel: String?
     @Published private(set) var deviceRequest: MeshInvitePreview?
+    @Published private(set) var approvalReturnState: String?
+    @Published private(set) var deliveryPending = false
+    private var returnJournal: MeshApprovalReturnJournal?
+    private var deliveryJournal: MeshApprovalDeliveryJournal?
+    private var approvalWatch: Task<Void, Never>?
+    private var approvalWatchID: UUID?
     @Published private(set) var busy = false
     @Published private(set) var problem: String?
     @Published private(set) var presentationOwner: UUID?
@@ -130,13 +175,6 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
     private var accountContext: UUID?
     private var approvalContext: UUID?
     private var work: Task<Void, Never>?
-    private let passkey = MeshNativePasskey()
-
-    func bindPresentationWindow(_ window: UIWindow?, owner: UUID) {
-        guard ownsPresentation(owner) else { return }
-        passkey.usePresentationWindow(window)
-    }
-
     func ownsPresentation(_ owner: UUID) -> Bool {
         presentationOwner == owner && presentationAttached
     }
@@ -160,7 +198,18 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
             self.peerOnly = peerOnly
             pending = nil
             passkeyOptions = nil
-            if !peerOnly { pending = try self.io.load() }
+            if peerOnly {
+                returnJournal = nil
+                deliveryJournal = nil
+            } else {
+                pending = try io.load()
+                returnJournal = try (pending?.approvalReturn ?? io.loadReturn())
+                deliveryJournal = try io.loadDelivery()
+            }
+            deliveryPending = deliveryJournal != nil
+            approvalInvitation = deliveryJournal?.invitation
+            approvedDeviceLabel = deliveryJournal?.request.deviceLabel
+            approvalReturnState = nil
             if let pending, !MeshReconnectTarget.sameSource(pending.reconnectTarget, reconnectTarget) {
                 throw BluefinError.message("Resume your saved connection from the screen where you started it.")
             }
@@ -204,6 +253,13 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
             throw BluefinError.message("Resume or discard the saved connection before using another code.")
         }
         try checkInvitation(value)
+        if deliveryJournal != nil {
+            throw BluefinError.message("Finish or cancel the saved device approval before using another code.")
+        }
+        if returnJournal != nil { try await cancelWaitingReturn() }
+        try Task.checkCancellation()
+        guard ownsPresentation(owner), pending == nil,
+              context == nil || store?.accountContext == context else { throw CancellationError() }
         deviceLinked = false
         deviceRequest = nil
         preview = value
@@ -225,14 +281,16 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
         if value.service == "bluefin/device-link/2" {
             if linkAutomatically { try await linkDevice(value) }
         } else if let store, let context {
-            // Signup needs a name; that input remains part of the same Connect sheet.
-            if value.intent == "signup" { return }
             try await beginDecoded(value, accountName: "", store: store, owner: owner, context: context)
         }
     }
 
     func chooseAnotherCode(owner: UUID) {
         guard ownsPresentation(owner), !busy, pending == nil else { return }
+        if returnJournal != nil || deliveryJournal != nil {
+            problem = "Cancel the saved request before using another code."
+            return
+        }
         preview = nil
         approvalInvitation = nil
         approvedDeviceLabel = nil
@@ -242,16 +300,29 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
     }
 
     @discardableResult
-    func refreshDeviceRequest(store: LibraryStore, owner: UUID) -> Task<Void, Never>? {
-        guard deviceRequest != nil else { return nil }
+    func prepareDeviceRequest(store: LibraryStore, owner: UUID) -> Task<Void, Never>? {
+        guard pending == nil, preview == nil, approvalInvitation == nil, deliveryJournal == nil,
+              reconnectTarget == nil, !peerOnly, store.session == nil, !store.preview,
+              !store.requiresNativeReconnect, !store.signingOut else { return nil }
         let context = store.accountContext
         return start(owner: owner) {
             try await self.showDeviceRequest(store: store, owner: owner, context: context)
         }
     }
 
+    @discardableResult
+    func refreshDeviceRequest(store: LibraryStore, owner: UUID) -> Task<Void, Never>? {
+        guard deviceRequest != nil else { return nil }
+        let context = store.accountContext
+        return start(owner: owner) {
+            try await self.cancelWaitingReturn()
+            try await self.showDeviceRequest(store: store, owner: owner, context: context)
+        }
+    }
+
     private func showDeviceRequest(store: LibraryStore, owner: UUID, context: UUID) async throws {
-        guard ownsPresentation(owner), pending == nil, reconnectTarget == nil, !peerOnly else {
+        guard ownsPresentation(owner), pending == nil, deliveryJournal == nil,
+              reconnectTarget == nil, !peerOnly else {
             throw CancellationError()
         }
         try store.requireNativeConnectionEntry(context: context)
@@ -260,16 +331,48 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
         guard ownsPresentation(owner), store.accountContext == context, !store.signingOut else {
             throw CancellationError()
         }
-        let request = try await io.createApprovalRequest(identity, MeshInstallationIdentity.deviceLabel)
+        if let journal = returnJournal, journal.cancelled != true,
+           journal.request.expiration > .now {
+            let status = try await io.listenForApproval(identity, journal)
+            try status.requireRequest(journal.request)
+            try Task.checkCancellation()
+            guard ownsPresentation(owner), store.accountContext == context, !store.signingOut else {
+                throw CancellationError()
+            }
+            deviceRequest = journal.request
+            approvalReturnState = status.state
+            preview = nil
+            startApprovalWatch(store: store, owner: owner, context: context)
+            return
+        }
+        if returnJournal != nil { try await cancelWaitingReturn() }
+        let prepared = try await io.prepareApprovalReturn(identity, MeshInstallationIdentity.deviceLabel)
+        let request = prepared.request
         _ = try request.requireDeviceRequest()
-        try Task.checkCancellation()
-        guard ownsPresentation(owner), store.accountContext == context, !store.signingOut else {
+        guard request.automaticReturn == true, request.service == "bluefin/device-approval-request/2",
+              MeshServerIdentity.valid(prepared.returnNonce), prepared.status.state == "waiting",
+              prepared.status.delivery == nil else {
+            throw BluefinError.message("The device request did not prepare a secure approval return.")
+        }
+        var journal = MeshApprovalReturnJournal(request: request, returnNonce: prepared.returnNonce)
+        if Task.isCancelled || !ownsPresentation(owner) || store.accountContext != context || store.signingOut {
+            // The public listener was never shown. Retain cancellation before
+            // retiring it, without touching a pending enrollment or device key.
+            journal.cancelled = true
+            try io.saveReturn(journal)
+            returnJournal = journal
+            let cancelled = try await io.cancelApprovalReturn(request.code)
+            guard cancelled.state == "cancelled" else { throw CancellationError() }
+            try io.clearReturn(); returnJournal = nil
             throw CancellationError()
         }
-        // Showing a request makes no claim and grants no session. A connected
-        // issuer still has to approve this device explicitly.
+        try io.saveReturn(journal)
+        returnJournal = journal
+        // The canonical request and return nonce are durable before the QR is visible.
         deviceRequest = request
+        approvalReturnState = "waiting"
         preview = nil
+        startApprovalWatch(store: store, owner: owner, context: context)
     }
 
     @discardableResult
@@ -283,34 +386,399 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
                   !store.signingOut, !store.preview, let session = store.session else {
                 throw CancellationError()
             }
+            guard request.automaticReturn == true, request.service == "bluefin/device-approval-request/2" else {
+                throw BluefinError.message("Show a new device request on the receiving Bluefin app to connect automatically.")
+            }
+            guard self.deliveryJournal == nil else {
+                throw BluefinError.message("Resume or cancel the saved device approval first.")
+            }
+            let installation = try await self.io.installationIdentity()
+            let deliveryID = try await self.io.newFinishRequestId()
+            guard MeshServerIdentity.valid(deliveryID) else {
+                throw BluefinError.message("The device approval could not allocate a retry identity.")
+            }
+            try Task.checkCancellation()
+            guard self.ownsPresentation(owner), self.approvalContext == context,
+                  store.accountContext == context, !store.signingOut else { throw CancellationError() }
             let issued = try await self.io.issueDeviceApproval(session, request.code)
             try Task.checkCancellation()
             guard self.ownsPresentation(owner), self.approvalContext == context,
                   store.accountContext == context, !store.signingOut else { throw CancellationError() }
             guard issued.singleUse, issued.intent == "device_approval",
-                  issued.expiration > .now, issued.expiration.timeIntervalSinceNow <= 300,
+                  issued.expiration > .now,
+                  issued.expiration.timeIntervalSinceNow <= Double(BluefinConnectionCodeWindow.twoHours.rawValue),
                   issued.expiresAtUnixMs <= request.expiresAtUnixMs,
                   !issued.code.isEmpty, issued.code.utf8.count <= 2_048,
                   MeshServerIdentity.valid(issued.handle),
-                  let link = URLComponents(string: issued.link), link.scheme == "https",
-                  link.host != nil, link.user == nil, link.password == nil, link.query == nil,
-                  link.percentEncodedFragment == "bluefin-connect=" + issued.code else {
+                  issued.hasValidLinks else {
                 throw BluefinError.message("The server returned an invalid device approval.")
             }
+            let journal = MeshApprovalDeliveryJournal(request: request, invitation: issued,
+                deliveryId: deliveryID, installationDeviceId: installation.deviceId,
+                issuer: MeshApprovalIssuer(session))
+            try self.io.saveDelivery(journal)
+            self.deliveryJournal = journal
+            self.deliveryPending = true
             self.approvalInvitation = issued
             self.approvedDeviceLabel = label
+            self.approvalReturnState = "sending"
             self.preview = nil
+            self.startApprovalWatch(store: store, owner: owner, context: context)
+            try await self.deliverSavedApproval(store: store, owner: owner, context: context)
+        }
+    }
+
+    /// A displayed request and a delivered capability have different durability
+    /// boundaries. Only the saved enrollment below may acknowledge persistence.
+    private func publishSavedReturn(_ journal: MeshApprovalReturnJournal) async throws {
+        guard journal.cancelled != true, let delivery = journal.delivery, let enrollment = journal.enrollment,
+              let saved = pending, saved.discardRequested != true,
+              saved.approvalReturn?.delivery == delivery,
+              saved.identity.deviceSeed == enrollment.identity.deviceSeed,
+              saved.identity.finishRequestId == enrollment.identity.finishRequestId,
+              saved.deviceApprovalLabel == enrollment.deviceLabel,
+              saved.code == delivery.code || saved.completion != nil else {
+            throw BluefinError.message("Save the exact device connection before acknowledging its approval.")
+        }
+        let status = try await io.persistApprovalReturn(journal.request.code, delivery)
+        try status.requireRequest(journal.request)
+        guard status.delivery == delivery, ["persisted", "acknowledged"].contains(status.state) else {
+            throw BluefinError.message("The saved device approval could not be confirmed.")
+        }
+        approvalReturnState = status.state
+    }
+
+    private func restoreSavedReturn(_ journal: MeshApprovalReturnJournal) async throws {
+        guard journal.cancelled != true,
+              journal.delivery == nil || journal.enrollment != nil else {
+            throw BluefinError.message("The protected approval journal is incomplete.")
+        }
+        // Expiry forbids a new listener, but it cannot discard or block the
+        // separately durable NAS enrollment/receipt retry.
+        if journal.request.expiration <= .now {
+            approvalReturnState = "expired"
+            return
+        }
+        let identity = try await io.installationIdentity()
+        if let enrollment = journal.enrollment {
+            guard identity.deviceSeed == enrollment.identity.deviceSeed,
+                  identity.deviceId == enrollment.identity.deviceId else {
+                throw BluefinError.message("The saved approval belongs to a different Bluefin installation key.")
+            }
+        }
+        let status = try await io.listenForApproval(identity, journal)
+        try status.requireRequest(journal.request)
+        if let delivery = journal.delivery {
+            guard status.delivery == delivery, ["persisted", "acknowledged", "expired"].contains(status.state) else {
+                throw BluefinError.message("The resumed approval differs from its protected receipt.")
+            }
+        }
+        approvalReturnState = status.state
+    }
+
+    private func restoreEnrollment(_ journal: MeshApprovalReturnJournal, forCancellation: Bool = false) throws {
+        guard pending == nil, journal.cancelled != true || forCancellation, journal.completed != true,
+              let delivery = journal.delivery, let enrollment = journal.enrollment else {
+            throw BluefinError.message("The protected approval cannot replace an existing connection.")
+        }
+        try delivery.requireRequest(journal.request)
+        let saved = MeshPending(identity: enrollment.identity, code: delivery.code,
+            discardRequested: forCancellation ? true : nil,
+            deviceApprovalLabel: enrollment.deviceLabel, approvalReturn: journal)
+        try io.save(saved)
+        pending = saved
+    }
+
+    @discardableResult
+    func resumeApprovalFlow(store: LibraryStore, owner: UUID, prepareIfMissing: Bool = true) -> Task<Void, Never>? {
+        let context = store.accountContext
+        return start(owner: owner) {
+            guard self.ownsPresentation(owner), store.accountContext == context, !store.signingOut else {
+                throw CancellationError()
+            }
+            if let delivery = self.deliveryJournal {
+                guard let session = store.session, delivery.issuer.matches(session), !store.preview else {
+                    throw BluefinError.message("Resume this approval from the Bluefin account that issued it, or cancel its delivery.")
+                }
+                self.approvalInvitation = delivery.invitation
+                self.approvedDeviceLabel = delivery.request.deviceLabel
+                self.deliveryPending = true
+                self.startApprovalWatch(store: store, owner: owner, context: context)
+                try await self.deliverSavedApproval(store: store, owner: owner, context: context)
+                return
+            }
+            if self.pending?.deviceApprovalLabel != nil {
+                if let bound = self.accountContext, bound != context { throw CancellationError() }
+                self.accountContext = context
+                self.startApprovalWatch(store: store, owner: owner, context: context)
+                if self.pending?.discardRequested == true { try await self.discardSavedRequest() }
+                else { try await self.finishDeviceApproval(store: store, owner: owner) }
+                return
+            }
+            if let returned = self.returnJournal {
+                if returned.cancelled == true {
+                    if self.pending == nil, returned.enrollment != nil, returned.completed != true {
+                        try self.restoreEnrollment(returned, forCancellation: true)
+                    }
+                    if self.pending != nil { try await self.discardSavedRequest() }
+                    else { try await self.cancelWaitingReturn() }
+                    return
+                }
+                if returned.request.expiration <= .now, returned.enrollment == nil || returned.completed == true {
+                    try await self.cancelWaitingReturn()
+                } else {
+                    try await self.restoreSavedReturn(returned)
+                    try Task.checkCancellation()
+                    guard self.ownsPresentation(owner), store.accountContext == context, !store.signingOut else {
+                        throw CancellationError()
+                    }
+                    self.startApprovalWatch(store: store, owner: owner, context: context)
+                    if returned.completed != true {
+                        try store.requireNativeConnectionEntry(context: context)
+                        self.accountContext = context
+                        self.deviceRequest = returned.request
+                        if returned.enrollment != nil, self.pending == nil { try self.restoreEnrollment(returned) }
+                        if self.pending?.approvalReturn != nil {
+                            try await self.finishDeviceApproval(store: store, owner: owner)
+                        }
+                    }
+                    return
+                }
+            }
+            if prepareIfMissing, self.pending == nil, self.preview == nil, self.reconnectTarget == nil, !self.peerOnly,
+               store.session == nil, !store.preview, !store.requiresNativeReconnect {
+                try await self.showDeviceRequest(store: store, owner: owner, context: context)
+            }
+        }
+    }
+
+    @discardableResult
+    func pollApprovalReturn(store: LibraryStore, owner: UUID) -> Task<Void, Never>? {
+        let context = store.accountContext
+        return start(owner: owner) {
+            guard self.ownsPresentation(owner), !store.signingOut, store.accountContext == context else {
+                throw CancellationError()
+            }
+            if self.deliveryJournal != nil {
+                try await self.deliverSavedApproval(store: store, owner: owner, context: context)
+                return
+            }
+            // A durable NAS operation outlives its temporary approval listener.
+            // Reconcile it first, including a lost receipt after BR2 expiry.
+            if let saved = self.pending, saved.deviceApprovalLabel != nil {
+                if saved.discardRequested == true { try await self.discardSavedRequest(); return }
+                try self.checkAccountContext(store: store, owner: owner)
+                self.approvalReturnState = "recovering"
+                if let returned = saved.approvalReturn {
+                    self.returnJournal = returned
+                    do {
+                        try self.io.saveReturn(returned)
+                        try await self.restoreSavedReturn(returned)
+                    } catch is CancellationError { throw CancellationError() }
+                    catch {
+                        // MeshPending already durably owns the exact operation.
+                        // A return-listener failure must not suppress its NAS retry.
+                        self.approvalReturnState = "recovering"
+                    }
+                }
+                try await self.finishDeviceApproval(store: store, owner: owner)
+                return
+            }
+            guard let returned = self.returnJournal, returned.cancelled != true else { return }
+            let status: MeshApprovalReturnStatus
+            do {
+                status = try await self.io.approvalReturnStatus(returned.request.code)
+            } catch {
+                try Task.checkCancellation()
+                guard self.ownsPresentation(owner), store.accountContext == context, !store.signingOut else {
+                    throw CancellationError()
+                }
+                if returned.request.expiration <= .now {
+                    self.approvalReturnState = "expired"
+                    throw error
+                }
+                // Background resource retirement closes only transport. Reopen
+                // the exact protected request, never create a new invitation.
+                let identity = try await self.io.installationIdentity()
+                try Task.checkCancellation()
+                guard self.ownsPresentation(owner), store.accountContext == context, !store.signingOut else {
+                    throw CancellationError()
+                }
+                if let enrollment = returned.enrollment {
+                    guard identity.deviceSeed == enrollment.identity.deviceSeed,
+                          identity.deviceId == enrollment.identity.deviceId else {
+                        throw BluefinError.message("The saved approval belongs to another installation key.")
+                    }
+                }
+                status = try await self.io.listenForApproval(identity, returned)
+            }
+            try status.requireRequest(returned.request)
+            try Task.checkCancellation()
+            guard self.ownsPresentation(owner), store.accountContext == context, !store.signingOut else {
+                throw CancellationError()
+            }
+            self.approvalReturnState = status.state
+            if returned.completed == true {
+                if ["acknowledged", "expired"].contains(status.state) {
+                    try await self.cancelWaitingReturn()
+                    self.approvalReturnState = "connected"
+                }
+                return
+            }
+            if status.state == "expired" {
+                self.deviceRequest = nil
+                self.problem = "The device request expired. Create a new request to continue."
+                return
+            }
+            guard ["received", "persisted", "acknowledged"].contains(status.state),
+                  let delivery = status.delivery else { return }
+            try store.requireNativeConnectionEntry(context: context)
+            let preview = try await self.decodeInvitation(delivery.code)
+            try Task.checkCancellation()
+            guard self.ownsPresentation(owner), store.accountContext == context, !store.signingOut else {
+                throw CancellationError()
+            }
+            guard preview.intent == "device_approval", preview.service == "bluefin/connect/1",
+                  preview.singleUse, preview.accountLinked, preview.code == delivery.code else {
+                throw BluefinError.message("The returned code is not a device-bound Bluefin approval.")
+            }
+            var durable = returned
+            durable.delivery = delivery
+            self.accountContext = context
+            if durable.enrollment != nil {
+                try self.restoreEnrollment(durable)
+                try await self.publishSavedReturn(durable)
+                try await self.finishDeviceApproval(store: store, owner: owner)
+            } else {
+                try await self.prepareDeviceApproval(preview, store: store, owner: owner,
+                    context: context, approvalReturn: durable)
+            }
+        }
+    }
+
+    private func deliverSavedApproval(store: LibraryStore, owner: UUID, context: UUID) async throws {
+        guard var journal = deliveryJournal, journal.cancelled != true,
+              ownsPresentation(owner), approvalContext == nil || approvalContext == context,
+              store.accountContext == context, !store.signingOut, !store.preview,
+              let session = store.session, journal.issuer.matches(session) else { throw CancellationError() }
+        guard journal.request.expiration > .now, journal.invitation.expiration > .now else {
+            approvalReturnState = "expired"
+            throw BluefinError.message("This approval expired. Scan a new request from the receiving device.")
+        }
+        let identity = try await io.installationIdentity()
+        try Task.checkCancellation()
+        guard ownsPresentation(owner), store.accountContext == context, !store.signingOut,
+              identity.deviceId == journal.installationDeviceId,
+              let current = store.session, journal.issuer.matches(current) else { throw CancellationError() }
+        let result = try await io.deliverApproval(identity, journal)
+        try Task.checkCancellation()
+        guard ownsPresentation(owner), store.accountContext == context, !store.signingOut,
+              deliveryJournal?.deliveryId == journal.deliveryId,
+              let currentAfterDelivery = store.session,
+              journal.issuer.matches(currentAfterDelivery) else { throw CancellationError() }
+        guard result.requestHash == journal.request.requestHash, result.deliveryId == journal.deliveryId,
+              MeshServerIdentity.valid(result.approvalHash),
+              journal.approvalHash == nil || journal.approvalHash == result.approvalHash,
+              ["pending", "persisted", "acknowledged"].contains(result.state) else {
+            throw BluefinError.message("The approval delivery does not match its saved request.")
+        }
+        journal.approvalHash = result.approvalHash
+        try io.saveDelivery(journal)
+        deliveryJournal = journal
+        approvalReturnState = result.state
+        if result.state == "acknowledged" {
+            try io.clearDelivery()
+            deliveryJournal = nil
+            deliveryPending = false
+        }
+    }
+
+    private func startApprovalWatch(store: LibraryStore, owner: UUID, context: UUID) {
+        guard approvalWatch == nil else { return }
+        let watchID = UUID()
+        approvalWatchID = watchID
+        approvalWatch = Task { [weak self, weak store] in
+            guard let self, let store else { return }
+            defer {
+                if self.approvalWatchID == watchID {
+                    self.approvalWatch = nil; self.approvalWatchID = nil
+                }
+            }
+            var retry = 0
+            let delays: [UInt64] = [1, 2, 4, 8, 15, 30]
+            do {
+                while self.ownsPresentation(owner), store.accountContext == context, !store.signingOut,
+                      self.returnJournal != nil || self.deliveryJournal != nil || self.pending?.deviceApprovalLabel != nil {
+                    try await self.io.waitForReturnUpdate(delays[retry])
+                    try Task.checkCancellation()
+                    guard self.ownsPresentation(owner), store.accountContext == context, !store.signingOut else { return }
+                    if self.busy { continue }
+                    if self.pending?.deviceApprovalLabel == nil,
+                       ["expired", "cancelled", "connected"].contains(self.approvalReturnState ?? "") { return }
+                    if let work = self.pollApprovalReturn(store: store, owner: owner) {
+                        await work.value
+                        retry = self.problem == nil ? 0 : min(retry + 1, delays.count - 1)
+                    }
+                }
+            } catch is CancellationError {} catch {
+                if self.ownsPresentation(owner) { self.problem = error.localizedDescription }
+            }
+        }
+    }
+
+    private func cancelWaitingReturn() async throws {
+        guard var journal = returnJournal else { return }
+        guard pending?.approvalReturn == nil,
+              journal.enrollment == nil || journal.completed == true else {
+            throw BluefinError.message("Resume or cancel the saved connection before replacing its approval request.")
+        }
+        journal.cancelled = true
+        try io.saveReturn(journal)
+        returnJournal = journal
+        let status = try await io.cancelApprovalReturn(journal.request.code)
+        try status.requireRequest(journal.request)
+        guard status.state == "cancelled" else {
+            throw BluefinError.message("The saved request could not be cancelled. Retry to finish.")
+        }
+        try io.clearReturn()
+        returnJournal = nil; deviceRequest = nil
+        approvalReturnState = "cancelled"
+    }
+
+    @discardableResult
+    func cancelApproval(owner: UUID) -> Task<Void, Never>? {
+        start(owner: owner) {
+            if var delivery = self.deliveryJournal {
+                delivery.cancelled = true
+                try self.io.saveDelivery(delivery)
+                self.deliveryJournal = delivery
+                try self.io.clearDelivery()
+                self.deliveryJournal = nil; self.deliveryPending = false
+                self.approvalInvitation = nil; self.approvedDeviceLabel = nil
+            }
+            if self.pending?.approvalReturn != nil {
+                try await self.discardSavedRequest()
+            } else {
+                if let journal = self.returnJournal, journal.enrollment != nil, journal.completed != true {
+                    try self.restoreEnrollment(journal, forCancellation: true)
+                    try await self.discardSavedRequest()
+                } else {
+                    try await self.cancelWaitingReturn()
+                }
+            }
+            self.approvalReturnState = nil
+            self.problem = nil
         }
     }
 
     func expireDeviceApproval(owner: UUID) async {
         guard let issued = approvalInvitation else { return }
         do {
-            let remaining = min(300, max(0, issued.expiration.timeIntervalSinceNow))
+            let remaining = max(0, issued.expiration.timeIntervalSinceNow)
             try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
             guard ownsPresentation(owner), approvalInvitation?.handle == issued.handle else { return }
-            approvalInvitation = nil; approvedDeviceLabel = nil
-            problem = "This approval code expired. Scan a new request from the receiving device."
+            approvalReturnState = "expired"
+            problem = "This approval expired. Scan a new request from the receiving device."
         } catch {}
     }
 
@@ -346,37 +814,16 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
             try store.requireNativeConnectionEntry(context: context)
         }
         accountContext = context
-        if preview.intent == "device_approval" {
-            try await prepareDeviceApproval(preview, store: store, owner: owner, context: context)
-            return
+        guard preview.service == "bluefin/connect/1", preview.accountLinked, preview.singleUse,
+              preview.intent == "device_connect" || preview.intent == "device_approval" else {
+            throw BluefinError.message(freshBuiltInConnectCode)
         }
-        let name = accountName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if reconnectTarget != nil, preview.intent != "login" {
-            throw BluefinError.message("Use an invitation for your existing account.")
-        }
-        do {
-            try io.preflight()
-        } catch {
-            guard preview.intent == "login", reconnectTarget == nil, io.needsDeviceApproval() else { throw error }
-            try await showDeviceRequest(store: store, owner: owner, context: context)
-            return
-        }
-        let identity = try await io.createIdentity()
-        try Task.checkCancellation()
-        guard ownsPresentation(owner), store.accountContext == context, !store.signingOut else {
-            throw CancellationError()
-        }
-        if reconnectTarget == nil { try store.requireNativeConnectionEntry(context: context) }
-        let saved = MeshPending(identity: identity, code: preview.code,
-            accountName: name.isEmpty ? nil : name, reconnectTarget: reconnectTarget)
-        try io.save(saved)
-        pending = saved
-        try await obtainChallenge()
-        try await authenticatePrepared(store: store, owner: owner)
+        try await prepareDeviceApproval(preview, store: store, owner: owner, context: context)
     }
 
     private func prepareDeviceApproval(_ preview: MeshInvitePreview, store: LibraryStore,
-                                       owner: UUID, context: UUID) async throws {
+                                       owner: UUID, context: UUID,
+                                       approvalReturn: MeshApprovalReturnJournal? = nil) async throws {
         let installation = try await io.installationIdentity()
         let requestID = try await io.newFinishRequestId()
         try Task.checkCancellation()
@@ -386,10 +833,19 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
         if reconnectTarget == nil { try store.requireNativeConnectionEntry(context: context) }
         let identity = MeshIdentity(deviceSeed: installation.deviceSeed, deviceId: installation.deviceId,
             beginRequestId: installation.beginRequestId, finishRequestId: requestID)
+        var returned = approvalReturn
+        returned?.enrollment = MeshApprovalEnrollment(identity: identity, deviceLabel: deviceLabel)
         let saved = MeshPending(identity: identity, code: preview.code,
-            reconnectTarget: reconnectTarget, deviceApprovalLabel: deviceLabel)
+            reconnectTarget: reconnectTarget, deviceApprovalLabel: deviceLabel, approvalReturn: returned)
         try io.save(saved)
         pending = saved
+        deviceRequest = nil
+        startApprovalWatch(store: store, owner: owner, context: context)
+        if let returned {
+            try io.saveReturn(returned)
+            returnJournal = returned
+            try await publishSavedReturn(returned)
+        }
         try await finishDeviceApproval(store: store, owner: owner)
     }
 
@@ -417,6 +873,15 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
             if let store { try self.checkAccountContext(store: store, owner: owner) }
             if self.pending?.deviceApprovalLabel != nil {
                 guard let store else { return }
+                self.startApprovalWatch(store: store, owner: owner, context: store.accountContext)
+                if let returned = self.pending?.approvalReturn {
+                    self.returnJournal = returned
+                    do {
+                        try self.io.saveReturn(returned)
+                        try await self.restoreSavedReturn(returned)
+                    } catch is CancellationError { throw CancellationError() }
+                    catch { self.approvalReturnState = "recovering" }
+                }
                 try await self.finishDeviceApproval(store: store, owner: owner)
                 return
             }
@@ -431,24 +896,82 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
         }
     }
 
-    private func settleDeviceApproval() async throws -> MeshPending? {
-        guard var saved = pending, let label = saved.deviceApprovalLabel else { throw CancellationError() }
-        if saved.completion != nil { return saved }
-        guard let code = saved.code else {
-            throw BluefinError.message("Your protected device approval could not be restored.")
+    private func enrollmentFields(_ saved: MeshPending) throws -> [String: Any] {
+        guard let code = saved.code, let label = saved.deviceApprovalLabel else {
+            throw BluefinError.message("Your protected device connection could not be restored.")
         }
-        let result = try await io.deviceApproval([
-            "code": code, "deviceSeed": saved.identity.deviceSeed,
-            "requestId": saved.identity.finishRequestId, "deviceLabel": label])
-        if result.kind == "unavailable" {
-            try io.clear()
-            pending = nil; preview = nil
-            problem = "This approval is unavailable. Show a new request code on this device."
+        return ["code": code, "deviceSeed": saved.identity.deviceSeed,
+            "requestId": saved.identity.finishRequestId, "deviceLabel": label]
+    }
+
+    private func stillOwnsDeviceEnrollment(_ saved: MeshPending) -> Bool {
+        guard let current = pending else { return false }
+        return current.identity.deviceSeed == saved.identity.deviceSeed &&
+            current.identity.deviceId == saved.identity.deviceId &&
+            current.identity.finishRequestId == saved.identity.finishRequestId &&
+            current.code == saved.code && current.deviceApprovalLabel == saved.deviceApprovalLabel &&
+            current.discardRequested == saved.discardRequested &&
+            current.reconnectTarget == saved.reconnectTarget &&
+            current.approvalReturn?.request.code == saved.approvalReturn?.request.code &&
+            current.approvalReturn?.returnNonce == saved.approvalReturn?.returnNonce &&
+            current.approvalReturn?.delivery == saved.approvalReturn?.delivery &&
+            current.completion == nil
+    }
+
+    private func retireRejectedDeviceApproval(_ result: MeshDeviceApprovalResult, saved: MeshPending) async throws {
+        guard result.kind == "device_enroll_rejected", result.session == nil, result.serverAddress == nil,
+              result.requestId == saved.identity.finishRequestId,
+              [result.requestHash, result.invitationId, result.deviceFingerprint].allSatisfy({
+                  $0.map(MeshServerIdentity.valid) == true
+              }), stillOwnsDeviceEnrollment(saved) else {
+            throw BluefinError.message("The connection outcome is unconfirmed. Resume the saved request.")
+        }
+        try await io.validateDeviceApprovalRejection(try enrollmentFields(saved), result)
+        guard stillOwnsDeviceEnrollment(saved) else { throw CancellationError() }
+        var retired = saved
+        retired.enrollmentRejection = result
+        retired.approvalReturn?.cancelled = true
+        // Save the authoritative terminal outcome before any fallible cleanup.
+        // A retry of cleanup can never resend or reconstruct this enrollment.
+        try io.save(retired)
+        pending = retired
+        if let returned = retired.approvalReturn {
+            try io.saveReturn(returned)
+            returnJournal = returned
+            let cancelled = try await io.cancelApprovalReturn(returned.request.code)
+            try cancelled.requireRequest(returned.request)
+            guard cancelled.state == "cancelled", stillOwnsDeviceEnrollment(retired) else {
+                throw BluefinError.message("The retired approval still needs local cleanup. Resume to finish.")
+            }
+            try io.clearReturn()
+            returnJournal = nil
+        }
+        try io.clear()
+        pending = nil; preview = nil; deviceRequest = nil
+        approvalReturnState = "cancelled"
+        problem = saved.discardRequested == true ? nil :
+            "This connection code is unavailable. Create a new code on your NAS or connected Bluefin app."
+    }
+
+    private func settleDeviceApproval() async throws -> MeshPending? {
+        guard var saved = pending, saved.deviceApprovalLabel != nil else { throw CancellationError() }
+        if saved.completion != nil { return saved }
+        if let rejected = saved.enrollmentRejection {
+            try await retireRejectedDeviceApproval(rejected, saved: saved)
+            return nil
+        }
+        let fields = try enrollmentFields(saved)
+        let result: MeshDeviceApprovalResult
+        if saved.discardRequested == true { result = try await io.resolveDeviceApproval(fields) }
+        else { result = try await io.deviceApproval(fields) }
+        if result.kind == "device_enroll_rejected" {
+            try await retireRejectedDeviceApproval(result, saved: saved)
             return nil
         }
         guard result.kind == "session", let completion = result.session,
-              completion.kind == "session", let address = result.serverAddress else {
-            throw BluefinError.message("The server returned an incomplete device approval.")
+              completion.kind == "session", let address = result.serverAddress,
+              stillOwnsDeviceEnrollment(saved) else {
+            throw BluefinError.message("The server returned an incomplete device connection.")
         }
         saved.completion = completion
         saved.deviceApprovalAddress = address
@@ -556,13 +1079,13 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
         if pending?.prepared != nil {
             try await finish(store: store, owner: owner, allowPasskeyRecovery: allowPasskeyRecovery); return
         }
-        guard let options = passkeyOptions, let begin = pending?.begin else {
+        guard let options = passkeyOptions, pending?.begin != nil else {
             throw BluefinError.message("Resume the saved connection first.")
         }
         if options.kind == "account_verification" { return }
         let credential: MeshJSON
         if let authenticate = io.authenticate { credential = try await authenticate(options) }
-        else { credential = try await passkey.authenticate(options, serverAddress: begin.serverAddress) }
+        else { throw BluefinError.message(freshBuiltInConnectCode) }
         try checkAccountContext(store: store, owner: owner)
         try await finish(store: store, owner: owner, credential: credential, allowPasskeyRecovery: allowPasskeyRecovery)
     }
@@ -605,7 +1128,7 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
         }
         if saved.prepared == nil {
             guard let credential else {
-                throw BluefinError.message("Resume your connection to confirm your Bluefin passkey.")
+                throw BluefinError.message(freshBuiltInConnectCode)
             }
             let prepared = try await io.prepareFinish([
                 "deviceSeed": saved.identity.deviceSeed, "requestId": saved.identity.finishRequestId,
@@ -721,6 +1244,11 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
             deviceId: saved.identity.deviceId, userId: userId)
         try await io.acceptSession(store, connection, completion.username ?? "Your account",
             saved.reconnectTarget, reconnectContext)
+        if var returned = saved.approvalReturn {
+            returned.completed = true
+            try io.saveReturn(returned)
+            returnJournal = returned
+        }
         try self.io.clear()
         pending = nil; preview = nil; passkeyOptions = nil
     }
@@ -737,6 +1265,15 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
         saved.discardRequested = true
         try self.io.save(saved)
         pending = saved
+        if var returned = saved.approvalReturn {
+            returned.cancelled = true
+            try io.saveReturn(returned)
+            returnJournal = returned
+            let cancelled = try await io.cancelApprovalReturn(returned.request.code)
+            guard cancelled.state == "cancelled" else {
+                throw BluefinError.message("The approval listener could not be retired. Retry cancellation.")
+            }
+        }
         passkeyOptions = nil
         if saved.completion == nil, let begin = saved.begin {
             if let prepared = saved.prepared, saved.signupHandle == nil {
@@ -787,6 +1324,7 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
             try await MeshRevocationQueue.shared.prepareConnection(connection)
             try MeshSessionVault.clear(reference: id)
         }
+        if saved.approvalReturn != nil { try io.clearReturn(); returnJournal = nil }
         try self.io.clear()
         pending = nil; preview = nil; passkeyOptions = nil; problem = nil
         Task { await MeshRevocationQueue.shared.retry() }
@@ -802,6 +1340,7 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
                 if !presentationAttached {
                     accountContext = nil
                     approvalContext = nil; approvalInvitation = nil; approvedDeviceLabel = nil; deviceRequest = nil
+                    approvalReturnState = nil; deliveryPending = false
                     preview = nil; passkeyOptions = nil; problem = nil; deviceLinked = false
                     presentationOwner = nil
                 }
@@ -816,13 +1355,13 @@ private struct MeshFinishOperationID: Decodable, Sendable { let requestId: Strin
     func releasePresentation(_ owner: UUID) {
         guard ownsPresentation(owner) else { return }
         presentationAttached = false
+        approvalWatch?.cancel(); approvalWatch = nil; approvalWatchID = nil
         work?.cancel()
-        // Only the presenting window may clear input or cancel its native sheet.
+        // Only the presenting window may clear its input.
         // Resumable device state stays in the protected pending slot.
         preview = nil; passkeyOptions = nil; problem = nil; deviceLinked = false
         approvalContext = nil; approvalInvitation = nil; approvedDeviceLabel = nil; deviceRequest = nil
-        passkey.cancel()
-        passkey.usePresentationWindow(nil)
+        approvalReturnState = nil; deliveryPending = false
         // Cancellation cannot release an in-flight FFI operation. Its completion
         // returns the claim; a second window must wait before touching saved state.
         if !busy { presentationOwner = nil; accountContext = nil }
@@ -835,6 +1374,14 @@ struct MeshPairingPresentation: Identifiable {
     var target: MeshReconnectTarget? = nil
     var context: UUID? = nil
     var peerOnly = false
+    var automaticallyRequestApproval = true
+
+    @MainActor static func scanner(in store: LibraryStore) -> Self {
+        // Fresh devices can receive either a peer link or library access.
+        // An existing or quarantined account still requires explicit retirement.
+        Self(code: nil, peerOnly: store.session != nil || store.requiresNativeReconnect,
+            automaticallyRequestApproval: false)
+    }
 }
 
 struct MeshPairingView: View {
@@ -843,8 +1390,6 @@ struct MeshPairingView: View {
     @ObservedObject private var model = MeshPairingModel.shared
     @EnvironmentObject private var nearby: MeshNearbyBrowser
     @State private var code = ""
-    @State private var password = ""
-    @State private var accountName = ""
     @State private var importing = false
     @State private var camera = false
     @State private var photos = false
@@ -854,226 +1399,38 @@ struct MeshPairingView: View {
     @State private var presentationID = UUID()
     @State private var visible = false
     @State private var restored = false
+    @State private var linkedHere = false
     var initialCode: String? = nil
     var reconnectTarget: MeshReconnectTarget? = nil
     var reconnectContext: UUID? = nil
     var peerOnly = false
+    var automaticallyRequestApproval = true
+    var embedded = false
+    var returnToConnect: (() -> Void)? = nil
+    var finishConnect: (() -> Void)? = nil
 
     var body: some View {
-        BluefinNavigation {
-            Form {
-                if !model.ownsPresentation(presentationID) {
-                    Section {
-                        Text("A connection is open in another Bluefin window. Finish or close it to continue here.")
-                    }
-                } else if store.requiresNativeReconnect {
-                    Section("Reconnect your library") {
-                        Text("Your saved connection uses an older sign-in method. Disconnect it on this device, then use a Bluefin code or QR image.")
-                        Text("Its remote sign-out stays unconfirmed. The new code chooses the library to connect.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        Button("Reconnect saved library") {
-                            Task {
-                                if await store.prepareNativeReconnect() { claimPresentation() }
-                            }
-                        }.disabled(store.signingOut || model.busy)
-                    }
-                } else if restored {
-                    if let request = model.deviceRequest {
-                        Section("Approve this device") {
-                            Text("Show this request in Bluefin Connect on your NAS or a device already connected to your library.")
-                            BluefinQrCode(text: request.link, expiresAt: request.expiration,
-                                compactControls: true, maximumArtworkWidth: 420, connectionCode: request.code)
-                                .accessibilityIdentifier("bluefinInlineDeviceRequest")
-                            Text("Approve the device there, then scan or enter its approval code below. Your Bluefin device key is saved automatically on this device.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                            Button("Refresh request code") {
-                                model.refreshDeviceRequest(store: store, owner: presentationID)
-                            }.disabled(model.busy)
-                        }
-                    }
-                    if let issued = model.approvalInvitation {
-                        Section("Finish connecting the device") {
-                            Text("Scan or enter this approval code on \(model.approvedDeviceLabel ?? "the receiving device").")
-                            BluefinQrCode(text: issued.link, expiresAt: issued.expiration,
-                                compactControls: true, maximumArtworkWidth: 420, connectionCode: issued.code)
-                                .accessibilityIdentifier("bluefinDeviceApprovalCode")
-                            Text("This code works only for the device you approved.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                            Button("Connect another device") { model.chooseAnotherCode(owner: presentationID) }
-                        }
-                    } else if let pending = model.pending {
-                        Section("Connect your account") {
-                            Text("This invitation is reserved for this device. You can resume without using the invitation again.")
-                            if pending.discardRequested == true {
-                                Button("Finish discarding connection") { model.discard(owner: presentationID) }.disabled(model.busy)
-                                Text("The protected request is retained until its server outcome can be checked.")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            } else if pending.begin == nil {
-                                Button("Resume connection") { model.resume(owner: presentationID, store: store) }.disabled(model.busy)
-                            } else if pending.completion != nil {
-                                Button("Open connected library") { model.finishAfterApproval(store: store, owner: presentationID) }.disabled(model.busy)
-                            } else if pending.signupHandle != nil {
-                                Button("Check approval") { model.finishAfterApproval(store: store, owner: presentationID) }.disabled(model.busy)
-                            } else {
-                                if model.passkeyOptions?.kind == "account_verification" {
-                                    Text("Confirm your existing account to create its Bluefin passkey.")
-                                    Text("If you do not know this account’s password, use account recovery or ask your Bluefin administrator before continuing. Your existing passkeys are kept.")
-                                        .font(.footnote).foregroundStyle(.secondary)
-                                    if let username = model.passkeyOptions?.username { Text(username).font(.headline) }
-                                    SecureField("Account password", text: $password)
-                                        .textContentType(.password)
-                                        .accessibilityIdentifier("meshAccountPassword")
-                                    Button("Continue") {
-                                        let submitted = password
-                                        password = ""
-                                        model.verifyAccount(password: submitted, store: store, owner: presentationID)
-                                    }.disabled(model.busy || password.isEmpty || password.utf8.count > 512)
-                                } else {
-                                    Text("Your device confirms or creates your Bluefin passkey here.")
-                                        .font(.footnote).foregroundStyle(.secondary)
-                                    Button("Resume connection") { model.resume(owner: presentationID, store: store) }.disabled(model.busy)
-                                }
-                            }
-                            if pending.discardRequested != true {
-                                Button("Cancel connection") { model.discard(owner: presentationID) }.disabled(model.busy)
-                            }
-                            Text("Discarding does not make the old invitation reusable.").font(.footnote).foregroundStyle(.secondary)
-                        }
-                    } else if let preview = model.preview {
-                        Section(preview.isDeviceRequest ? "Approve device" : "Ready to connect") {
-                            if preview.isDeviceRequest {
-                                Text(preview.deviceLabel ?? "Bluefin device").font(.headline)
-                                Text("Allow this device to connect to your Bluefin library?")
-                                Button("Approve device") { model.approveDevice(store: store, owner: presentationID) }
-                                    .disabled(model.busy || store.session == nil || store.signingOut)
-                                    .accessibilityIdentifier("bluefinApproveDevice")
-                            } else {
-                                Text(preview.service == "bluefin/device-link/2"
-                                 ? "Link this device to Bluefin"
-                                 : preview.intent == "signup" ? "Request your own account" : "Connect to your existing account")
-                            if preview.intent == "signup" {
-                                TextField("Account name", text: $accountName).bluefinAddressInput()
-                                    .accessibilityIdentifier("meshAccountName")
-                            }
-                            Button(preview.intent == "signup" ? "Continue" : "Connect") {
-                                code = ""
-                                model.begin(accountName: accountName, store: store, owner: presentationID)
-                            }
-                                .disabled(model.busy || (preview.intent == "signup" && accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-                                .accessibilityIdentifier("meshBegin")
-                            }
-                            Button("Use another code") {
-                                code = ""
-                                model.chooseAnotherCode(owner: presentationID)
-                            }.disabled(model.busy)
-                        }
-                    } else {
-                        Section("Scan or enter a code") {
-                            if reconnectTarget != nil {
-                                Text("Use Connect this device in Bluefin Connect to keep this signed-in library. Sign out first to connect a different account.")
-                            }
-                            Text(store.session == nil
-                                 ? "Show your device request in Bluefin Connect. Approve it on your server or a connected device, then scan or enter the approval code here."
-                                 : "Show Bluefin Connect on the device you want to add, then scan or enter its request code here.")
-                            #if os(iOS) && !targetEnvironment(macCatalyst)
-                            Button("Scan QR code") { if beginImageSelection() { camera = true } }.disabled(model.busy || inputOwner != nil)
-                            Button("Choose photo or screenshot") { if beginImageSelection() { photos = true } }.disabled(model.busy || inputOwner != nil)
-                            #endif
-                            TextField("Connection code", text: $code).bluefinAddressInput()
-                                .accessibilityIdentifier("meshConnectionCode")
-                                .disabled(model.busy || inputOwner != nil)
-                            Button("Connect") {
-                                model.decode(code, owner: presentationID, linkAutomatically: true, store: store)
-                            }
-                            .disabled(model.busy || inputOwner != nil || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .accessibilityIdentifier("meshSubmitCode")
-                            #if !os(tvOS)
-                            Button("Paste code") {
-                                if let value = UIPasteboard.general.string { code = value; model.decode(value, owner: presentationID, linkAutomatically: true, store: store) }
-                            }.disabled(model.busy || inputOwner != nil)
-                            Button("Open QR image") { if beginImageSelection() { importing = true } }.disabled(model.busy || inputOwner != nil)
-                            #endif
-                        }
-                        if reconnectTarget == nil, !nearby.servers.isEmpty {
-                            Section("Nearby Bluefin installations") {
-                                ForEach(nearby.servers) { server in
-                                    Button { selectedNearby = server } label: {
-                                        HStack {
-                                            Label(server.name, systemImage: "network")
-                                            Spacer()
-                                            Image(systemName: "chevron.right")
-                                        }
-                                    }
-                                    .disabled(model.busy)
-                                    .accessibilityHint("Show ways to connect to this installation")
-                                }
-                                Text("Choose an installation to see how to connect.")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                } else {
-                    Section {
-                        Button("Retry saved connection") { claimPresentation() }.disabled(model.busy)
-                            .accessibilityIdentifier("meshRetrySavedConnection")
-                        if model.pending != nil {
-                            Button("Discard saved request") {
-                                model.discard(owner: presentationID)
-                            }.disabled(model.busy)
-                        }
-                    }
-                    .listRowBackground(BluefinStyle.background)
-                }
-                if model.ownsPresentation(presentationID), model.deviceLinked {
-                    Label("Device linked", systemImage: "checkmark.circle")
-                        .accessibilityIdentifier("bluefinDeviceLinked")
-                }
-                if model.ownsPresentation(presentationID), model.busy { ProgressView("Connecting securely") }
-                if model.ownsPresentation(presentationID), let problem = model.problem {
-                    Text(problem).foregroundStyle(BluefinStyle.secondaryText)
-                        .accessibilityIdentifier("meshPairingError")
-                        .listRowBackground(BluefinStyle.background)
-                }
-            }
-            .bluefinScreenSurface()
-            .tint(BluefinStyle.accent)
-            .navigationTitle("Bluefin Connect")
-            .toolbar { ToolbarItem(placement: .primaryAction) { Button("Done") { close() } } }
+        Group {
+            if embedded { pairingContent }
+            else { BluefinNavigation { pairingContent } }
         }
-        .background(MeshPairingWindow { model.bindPresentationWindow($0, owner: presentationID) }
-            .frame(width: 0, height: 0))
         .task {
             nearby.setPairingVisible(true, id: presentationID)
             visible = true
             claimPresentation()
         }
         .task(id: model.approvalInvitation?.handle) { await model.expireDeviceApproval(owner: presentationID) }
+        .onChange(of: model.deviceLinked) { connected in
+            if connected, visible, model.ownsPresentation(presentationID) { linkedHere = true }
+        }
         .onChange(of: store.accountContext) { _ in close() }
         .onChange(of: model.presentationOwner) { if $0 == nil { claimPresentation() } }
         .onChange(of: model.busy) { if !$0, !restored, model.pending == nil { claimPresentation() } }
         .onChange(of: store.signedIn) { if $0 { close() } }
         .onChange(of: store.session?.meshSessionId) { if $0 != nil, reconnectTarget != nil { close() } }
-        .sheet(item: $selectedNearby) { server in
-            BluefinNavigation {
-                Form {
-                    Section {
-                        Label(server.name, systemImage: "network").font(.headline)
-                        Text("Open Bluefin Connect on this installation and scan or enter its one-use code here.")
-                        Text("A nearby name is a discovery hint. The connection code verifies which installation you connect to.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Section {
-                        Button("Use a connection code") { selectedNearby = nil }
-                    }
-                }
-                .bluefinScreenSurface()
-                .navigationTitle("Connect to " + server.name)
-                .toolbar { ToolbarItem(placement: .primaryAction) { Button("Done") { selectedNearby = nil } } }
-            }
-        }
         .onDisappear {
             nearby.setPairingVisible(false, id: presentationID)
-            visible = false; code = ""; password = ""; accountName = ""
+            visible = false; code = ""
             inputHandoff.retire(presentationID)
             model.releasePresentation(presentationID)
         }
@@ -1122,6 +1479,217 @@ struct MeshPairingView: View {
         #endif
     }
 
+    private var pairingContent: some View {
+        Form {
+            if !model.ownsPresentation(presentationID) {
+                Section {
+                    Text("A connection is open in another Bluefin window. Finish or close it to continue here.")
+                }
+            } else if !peerOnly, store.requiresNativeReconnect {
+                Section("Reconnect your library") {
+                    Text("Reconnect this device with a new Bluefin code.")
+                    Text("The previous connection will be removed from this device. Remote sign-out still needs confirmation.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("Reconnect saved library") {
+                        Task {
+                            if await store.prepareNativeReconnect() { claimPresentation() }
+                        }
+                    }.disabled(store.signingOut || model.busy)
+                }
+            } else if restored {
+                if let request = model.deviceRequest {
+                    Section("Connect this device") {
+                        Text("Scan this code with Bluefin on a device already connected to your library.")
+                        BluefinQrCode(text: request.link, expiresAt: request.expiration,
+                            compactControls: true, maximumArtworkWidth: 420, connectionCode: request.code)
+                            .accessibilityIdentifier("bluefinInlineDeviceRequest")
+                        Text("Approve access there. This device connects automatically.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        if model.approvalReturnState == "waiting" { Text("Waiting for approval").foregroundStyle(.secondary) }
+                        Button("Refresh code") {
+                            model.refreshDeviceRequest(store: store, owner: presentationID)
+                        }.disabled(model.busy)
+                        Button("Use another code") { model.cancelApproval(owner: presentationID) }.disabled(model.busy)
+                    }
+                }
+                if model.approvalInvitation != nil {
+                    Section(model.deliveryPending ? "Connecting the device" : "Approval delivered") {
+                        Text(model.approvedDeviceLabel ?? "Bluefin device").font(.headline)
+                        Text(model.deliveryPending
+                             ? "Bluefin is sending the approval directly. Keep both apps open while the device connects."
+                             : "The receiving device saved its approval and can finish connecting.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        if model.deliveryPending {
+                            Button("Resume delivery") { model.resumeApprovalFlow(store: store, owner: presentationID) }
+                                .disabled(model.busy)
+                            Button("Cancel delivery") { model.cancelApproval(owner: presentationID) }.disabled(model.busy)
+                        } else {
+                            Button("Connect another device") { model.chooseAnotherCode(owner: presentationID) }
+                        }
+                    }
+                } else if let pending = model.pending {
+                    Section("Connect your account") {
+                        Text("This invitation is reserved for this device. You can resume without using the invitation again.")
+                        if pending.discardRequested == true {
+                            Button("Finish discarding connection") { model.discard(owner: presentationID) }.disabled(model.busy)
+                            Text("The protected request is retained until its server outcome can be checked.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        } else if pending.begin == nil {
+                            Button("Resume connection") { model.resume(owner: presentationID, store: store) }.disabled(model.busy)
+                        } else if pending.completion != nil {
+                            Button("Open connected library") { model.finishAfterApproval(store: store, owner: presentationID) }.disabled(model.busy)
+                        } else if pending.signupHandle != nil {
+                            Button("Check approval") { model.finishAfterApproval(store: store, owner: presentationID) }.disabled(model.busy)
+                        } else {
+                            Text("This saved connection uses an older sign-in method. Resume an already-sent request, or cancel it and create a new Bluefin Connect code.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            Button("Resume connection") { model.resume(owner: presentationID, store: store) }.disabled(model.busy)
+                        }
+                        if pending.discardRequested != true {
+                            Button("Cancel connection") { model.discard(owner: presentationID) }.disabled(model.busy)
+                        }
+                        Text("Discarding does not make the old invitation reusable.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                } else if linkedHere {
+                    Section {
+                        Label("Device connected", systemImage: "checkmark.circle.fill")
+                            .font(.title2.bold()).accessibilityIdentifier("bluefinDeviceLinked")
+                        Text("Choose what to share in Devices & sharing.").foregroundStyle(.secondary)
+                        Button("Done") { close() }.buttonStyle(.borderedProminent)
+                        Button("Connect another device") {
+                            linkedHere = false
+                            code = ""
+                            model.chooseAnotherCode(owner: presentationID)
+                        }
+                    }
+                } else if let preview = model.preview {
+                    Section(preview.isDeviceRequest ? "Approve device" : "Ready to connect") {
+                        if preview.isDeviceRequest {
+                            Text(preview.deviceLabel ?? "Bluefin device").font(.headline)
+                            Text("Allow this device to connect to your Bluefin library?")
+                            Button("Approve device") { model.approveDevice(store: store, owner: presentationID) }
+                                .disabled(model.busy || store.session == nil || store.signingOut)
+                                .accessibilityIdentifier("bluefinApproveDevice")
+                        } else {
+                            Text(preview.service == "bluefin/device-link/2"
+                                 ? "Link this device to Bluefin"
+                                 : "Connect this device to your library")
+                            Button("Connect") {
+                                code = ""
+                                model.begin(store: store, owner: presentationID)
+                            }
+                            .disabled(model.busy)
+                            .accessibilityIdentifier("meshBegin")
+                        }
+                        Button("Use another code") {
+                            code = ""
+                            model.chooseAnotherCode(owner: presentationID)
+                        }.disabled(model.busy)
+                    }
+                } else if model.deviceRequest == nil {
+                    Section {
+                        if reconnectTarget != nil {
+                            Text("Reconnect the current library. To use a different account, sign out first.")
+                        } else {
+                            Text("On the other device, open Bluefin Connect and choose Show my code.")
+                                .foregroundStyle(.secondary)
+                        }
+                        #if os(iOS) && !targetEnvironment(macCatalyst)
+                        Button {
+                            if beginImageSelection() { camera = true }
+                        } label: {
+                            Label("Scan QR code", systemImage: "qrcode.viewfinder")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.busy || inputOwner != nil)
+                        #endif
+                    }
+                    Section("Enter code") {
+                        TextField("Connection code", text: $code).bluefinAddressInput()
+                            .accessibilityIdentifier("meshConnectionCode")
+                            .disabled(model.busy || inputOwner != nil)
+                        Button("Connect") {
+                            model.decode(code, owner: presentationID, linkAutomatically: true, store: store)
+                        }
+                        .disabled(model.busy || inputOwner != nil || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("meshSubmitCode")
+                    }
+                    #if !os(tvOS)
+                    Section {
+                        DisclosureGroup("Photo, screenshot or copied code") {
+                            #if os(iOS) && !targetEnvironment(macCatalyst)
+                            Button("Choose photo or screenshot") { if beginImageSelection() { photos = true } }
+                                .disabled(model.busy || inputOwner != nil)
+                            #endif
+                            Button("Paste code") {
+                                if let value = UIPasteboard.general.string {
+                                    code = value
+                                    model.decode(value, owner: presentationID, linkAutomatically: true, store: store)
+                                }
+                            }.disabled(model.busy || inputOwner != nil)
+                            Button("Open QR image") { if beginImageSelection() { importing = true } }
+                                .disabled(model.busy || inputOwner != nil)
+                        }
+                    }
+                    #endif
+                    if store.session == nil, reconnectTarget == nil, !peerOnly {
+                        Section {
+                            Button("Ask another device for library access") {
+                                model.prepareDeviceRequest(store: store, owner: presentationID)
+                            }.disabled(model.busy || inputOwner != nil)
+                                .accessibilityIdentifier("bluefinShowDeviceRequest")
+                        }
+                    }
+                    if !peerOnly, reconnectTarget == nil, !nearby.servers.isEmpty {
+                        Section("Nearby devices") {
+                            ForEach(nearby.servers) { server in
+                                Button { selectedNearby = server } label: {
+                                    HStack {
+                                        Label(server.name, systemImage: "network")
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                    }
+                                }
+                                .disabled(model.busy)
+                                .accessibilityHint("Show ways to connect to this installation")
+                            }
+                            if let selectedNearby {
+                                Text("On \(selectedNearby.name), open Bluefin Connect and choose Show my code. Enter or scan that code here.")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Section {
+                    Button("Retry saved connection") { claimPresentation() }.disabled(model.busy)
+                        .accessibilityIdentifier("meshRetrySavedConnection")
+                    if model.pending != nil {
+                        Button("Discard saved request") {
+                            model.discard(owner: presentationID)
+                        }.disabled(model.busy)
+                    }
+                }
+                .listRowBackground(BluefinStyle.background)
+            }
+            if model.ownsPresentation(presentationID), model.busy { ProgressView("Connecting securely") }
+            if model.ownsPresentation(presentationID), let problem = model.problem {
+                Text(problem).foregroundStyle(BluefinStyle.secondaryText)
+                    .accessibilityIdentifier("meshPairingError")
+                    .listRowBackground(BluefinStyle.background)
+            }
+        }
+        .bluefinScreenSurface()
+        .tint(BluefinStyle.accent)
+        .navigationTitle("Bluefin Connect")
+        #if os(tvOS)
+        .frame(maxWidth: 1040).frame(maxWidth: .infinity)
+        .background(BluefinBackground())
+        #endif
+        .bluefinConnectControls(back: returnToConnect == nil ? nil : goBack, done: close)
+    }
+
     private func beginImageSelection() -> Bool {
         guard inputOwner == nil, !model.busy, visible, model.ownsPresentation(presentationID) else { return false }
         inputOwner = inputHandoff.begin(presentation: presentationID, account: store.accountContext)
@@ -1153,19 +1721,32 @@ struct MeshPairingView: View {
         guard visible, model.claimPresentation(presentationID) else { return }
         restored = model.restore(owner: presentationID, reconnectTarget: reconnectTarget,
             reconnectContext: reconnectContext, peerOnly: peerOnly)
-        guard restored, !store.requiresNativeReconnect else { return }
-        if model.pending != nil { model.resume(owner: presentationID) }
+        guard restored, peerOnly || !store.requiresNativeReconnect else { return }
+        if model.pending?.deviceApprovalLabel != nil { model.resume(owner: presentationID, store: store) }
+        else if model.pending != nil { model.resume(owner: presentationID) }
         else if let initialCode {
             code = initialCode
             model.decode(initialCode, owner: presentationID, linkAutomatically: true, store: store)
+        } else if !peerOnly {
+            model.resumeApprovalFlow(store: store, owner: presentationID,
+                prepareIfMissing: automaticallyRequestApproval)
         }
     }
 
-    private func close() {
-        visible = false; code = ""; password = ""; accountName = ""
+    private func retirePresentation() {
+        visible = false; code = ""
         inputHandoff.retire(presentationID)
         model.releasePresentation(presentationID)
-        dismiss()
+    }
+
+    private func goBack() {
+        retirePresentation()
+        if let returnToConnect { returnToConnect() } else { dismiss() }
+    }
+
+    private func close() {
+        retirePresentation()
+        if let finishConnect { finishConnect() } else { dismiss() }
     }
 }
 

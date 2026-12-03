@@ -2,6 +2,13 @@
 
 Status: implementation under qualification. A successful codec decode is not an account login, an unused-invitation assertion, or authorization to contact a relay.
 
+This document describes version 1 Login and Signup invitations. For a new
+Bluefin Connect request, a device imports a DeviceConnect or DeviceApproval
+invitation and proves possession of its installation key. The app can resume a
+previously prepared legacy Finish. If an old invitation requires a new
+passkey ceremony, the user needs a fresh Connect code.
+[Native account lifecycle](NATIVE_ACCOUNT.md)
+
 ## Capsule
 
 A binary capsule uses the following fields in order. Integers are unsigned and big endian. There is no padding, trailing data, compression or optional extension area.
@@ -54,7 +61,7 @@ The TLS exporter uses label mesh-connect/device-binding/v1, context equal to the
 
 After consumption the client retains only ServerAddress (endpoint_id, server_certificate_sha256, service, relay_urls, direct_addresses), its protected device seed and an opaque public session descriptor. It discards the invitation secret. Subsequent connection establishment uses this public address without checking the old invitation expiry. Account/session expiry remains enforced by the live owner.
 
-## Framed onboarding
+## Framed Login and Signup onboarding
 
 Each inner-TLS frame is u32 big-endian JSON byte length followed by exactly that many UTF-8 bytes. Allowed length is 1–65536. Frames are sequential; a framing or decoding error closes the connection. Applications must bound connection counts, requests, deadlines and media body sizes separately.
 
@@ -79,7 +86,7 @@ Error body:
 
 request_id is nonzero, client-generated and stable across retries; Finish has a distinct ID from Begin. A retried result is released only to the same authenticated device over a fresh connection; copied Finish bytes or a session descriptor never become bearer authority. Server-to-server or application-specific methods must retain the same live-device check.
 
-## Account and global single use
+## Login and Signup account grants
 
 Only the live durable account owner validates generation/epoch, expiry, secret and stored grant policy. Capsule account_hint/intent/service do not add scope. The invitation secret and QR possession do not replace the required passkey.
 

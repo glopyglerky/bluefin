@@ -4,6 +4,9 @@ use crate::{Error, Result, ServerAddress, capsule::validate_service};
 use std::{collections::BTreeMap, net::SocketAddr};
 pub const BLUEFIN_SERVICE_TYPE: &str = "_bluefin-mesh._udp.local.";
 pub const BLUEFIN_ALPN: &str = "bluefin/connect/1";
+/// Standalone device services share this installation endpoint. Account
+/// announcements keep their separate identity and account ALPN.
+pub const BLUEFIN_DEVICE_ALPN: &str = "bluefin/gossip/1";
 const MAX_TXT: usize = 1024;
 
 /// This value remains untrusted until matched with an already trusted address.
@@ -144,6 +147,33 @@ impl Advertisement {
         refreshed.validate()?;
         Ok(refreshed)
     }
+
+    /// Build an untrusted dial candidate for an already confirmed device.
+    /// A legacy saved pin may have no route. Discovery supplies only the new
+    /// direct addresses; the caller retains its previously approved relays.
+    /// The caller must prove pinned PQ possession at the candidate before
+    /// persisting the changed routes.
+    pub fn matched_device_address(
+        &self,
+        peer: &crate::device_link::Peer,
+        approved_relays: &[String],
+    ) -> Result<ServerAddress> {
+        if self.service != BLUEFIN_DEVICE_ALPN
+            || peer.endpoint_id != self.endpoint_id
+            || peer.certificate_sha256 != self.certificate_sha256
+        {
+            return Err(Error::Authentication);
+        }
+        let address = ServerAddress {
+            endpoint_id: peer.endpoint_id,
+            server_certificate_sha256: peer.certificate_sha256,
+            service: BLUEFIN_DEVICE_ALPN.into(),
+            relay_urls: approved_relays.to_vec(),
+            direct_addresses: self.direct_addresses.clone(),
+        };
+        address.validate()?;
+        Ok(address)
+    }
 }
 fn validate_name(value: &str) -> Result<()> {
     if value.is_empty()
@@ -246,6 +276,47 @@ mod tests {
         changed.server_certificate_sha256 = [3; 32];
         assert!(decoded.matched_address(&changed).is_err());
         assert!(!format!("{:?}", ad.to_txt()).contains("secret"));
+    }
+
+    #[test]
+    fn device_route_candidates_require_both_saved_pins_and_keep_approved_relays() {
+        let mut address = address();
+        address.service = BLUEFIN_DEVICE_ALPN.into();
+        let advertisement = Advertisement::new("Bluefin device", &address).unwrap();
+        let peer = crate::device_link::Peer {
+            endpoint_id: address.endpoint_id,
+            certificate_sha256: address.server_certificate_sha256,
+        };
+        let legacy = advertisement.matched_device_address(&peer, &[]).unwrap();
+        assert_eq!(legacy.direct_addresses, address.direct_addresses);
+        assert!(legacy.relay_urls.is_empty());
+        let relays = vec!["https://relay.example.com/".into()];
+        assert_eq!(
+            advertisement
+                .matched_device_address(&peer, &relays)
+                .unwrap()
+                .relay_urls,
+            relays
+        );
+        for changed in [
+            crate::device_link::Peer {
+                endpoint_id: [9; 32],
+                ..peer
+            },
+            crate::device_link::Peer {
+                certificate_sha256: [9; 32],
+                ..peer
+            },
+        ] {
+            assert!(advertisement.matched_device_address(&changed, &[]).is_err());
+        }
+        address.service = BLUEFIN_ALPN.into();
+        assert!(
+            Advertisement::new("Account server", &address)
+                .unwrap()
+                .matched_device_address(&peer, &[])
+                .is_err()
+        );
     }
     #[test]
     fn foreign_ambiguous_oversized_and_unusable_sightings_are_refused() {

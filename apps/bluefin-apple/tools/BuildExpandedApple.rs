@@ -3,8 +3,6 @@
 // are always supplied and are never rebuilt by this helper.
 #[path = "LegalResources.rs"]
 mod legal_resources;
-#[path = "PasskeyConfiguration.rs"]
-mod passkey_configuration;
 use std::{env, error::Error, fs, path::PathBuf, process::Command};
 fn main() -> Result<(), Box<dyn Error>> {
     let app = env::current_dir()?.canonicalize()?;
@@ -86,7 +84,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         paths.push(p);
     }
-    let passkey_rp = passkey_configuration::from_env(false)?;
     let mut c = Command::new("xcodebuild");
     let legal_tool =
         legal_resources::prepare(repo, paths[0].parent().ok_or("Missing build root")?)?;
@@ -119,9 +116,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         "BLUEFIN_LEGAL_FILELIST_DIR={}",
         legal_tool.lists.display()
     ));
-    if let Some(rp_id) = &passkey_rp {
-        c.arg(format!("BLUEFIN_PASSKEY_RP_ID={rp_id}"));
-    }
     if let Some(triple) = triple {
         let core = PathBuf::from(env::var_os("BLUEFIN_CORE_OUT").ok_or("Set BLUEFIN_CORE_OUT")?)
             .canonicalize()?

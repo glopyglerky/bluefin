@@ -85,8 +85,8 @@ function packageWeb(engineInput,output,sourceRoot){
  }
  fs.mkdirSync(output,{recursive:false,mode:0o755});
  const worker=read(app,'media-worker.js'),workerHash=sha(worker);
- const workerReference='./media-worker.js?release='+workerHash;
- write(output,'media-worker.js',worker);
+ const workerName=hashed('media-worker.js',worker),workerReference='./'+workerName;
+ write(output,workerName,worker);
  const prepared=new Map();let workerConsumers=0;
  for(const name of engineFiles){
   let bytes=read(engineInput,name);
@@ -118,7 +118,7 @@ function packageWeb(engineInput,output,sourceRoot){
  for(const name of scripts){
   let text=read(app,name).toString('utf8');
   if(name==='native-view.js'){
-   for(const logo of ['bluefin-connect-light.png','bluefin-connect-dark.png']){
+   for(const logo of ['bluefin-connect-light.svg','bluefin-connect-dark.svg']){
     const image=read(app,'assets/'+logo),versionedLogo=hashed(logo,image);
     write(output,'assets/'+versionedLogo,image);
     text=replace(text,'./assets/'+logo,'./assets/'+versionedLogo,'Connect logo');

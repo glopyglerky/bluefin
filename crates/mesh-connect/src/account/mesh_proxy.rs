@@ -55,6 +55,21 @@ pub(super) fn media_path(path: &str) -> bool {
         {
             true
         }
+        ["Bluefin", "TV", "v1", "media", grant, resource]
+            if grant.len() == 64
+                && grant
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                && !resource.is_empty()
+                && resource.len() <= 10
+                && resource.bytes().all(|b| b.is_ascii_digit())
+                && resource
+                    .parse::<u32>()
+                    .is_ok_and(|number| number.to_string() == *resource)
+                && path == format!("/Bluefin/TV/v1/media/{grant}/{resource}") =>
+        {
+            true
+        }
         ["Items", id, "Images", ..] if !id.is_empty() => true,
         ["Items", id, "Download"] if !id.is_empty() => true,
         ["Videos", id, tail @ ..] | ["Audio", id, tail @ ..]
@@ -69,6 +84,33 @@ pub(super) fn media_path(path: &str) -> bool {
 }
 /// Start an owned literal-loopback adapter whose remote bytes use pinned PQ.
 pub fn start(config: Config) -> Result<(u64, String)> {
+    start_scoped(config, None, None)
+}
+/// A TV decoder receives only this lease's resources. Whole-body HLS readers
+/// additionally get a cumulative wire bound independent of Content-Length.
+pub(super) fn start_tv(
+    config: Config,
+    path: &str,
+    response_limit: Option<usize>,
+) -> Result<(u64, String)> {
+    let prefix = tv_prefix(path)?;
+    if response_limit.is_some_and(|limit| limit == 0 || limit > 32 * 1024 * 1024) {
+        return Err(failure());
+    }
+    start_scoped(config, Some(prefix), response_limit)
+}
+pub(super) fn tv_prefix(path: &str) -> Result<String> {
+    if !path.starts_with("/Bluefin/TV/v1/media/") || !media_path(path) {
+        return Err(failure());
+    }
+    let (prefix, _) = path.rsplit_once('/').ok_or_else(failure)?;
+    Ok(format!("{prefix}/"))
+}
+fn start_scoped(
+    config: Config,
+    prefix: Option<String>,
+    response_limit: Option<usize>,
+) -> Result<(u64, String)> {
     let mut registry = proxies().lock().map_err(|_| failure())?;
     if config.generation == 0 || config.generation != super::mesh_connection::pool::generation() {
         return Err(err("This mesh media owner has retired."));
@@ -92,7 +134,7 @@ pub fn start(config: Config) -> Result<(u64, String)> {
                 .enable_all()
                 .build()
                 .map_err(|_| failure())?;
-            runtime.block_on(run(config, cap, receiver, ready))
+            runtime.block_on(run(config, cap, prefix, response_limit, receiver, ready))
         })
         .map_err(|_| failure())?;
     match started.recv_timeout(Duration::from_secs(10)) {
@@ -116,6 +158,8 @@ pub fn start(config: Config) -> Result<(u64, String)> {
 async fn run(
     config: Config,
     cap: String,
+    prefix: Option<String>,
+    response_limit: Option<usize>,
     mut stop: oneshot::Receiver<()>,
     ready: std::sync::mpsc::SyncSender<Result<String>>,
 ) -> Result<()> {
@@ -144,10 +188,10 @@ async fn run(
                 let Ok(permit)=limit.clone().try_acquire_owned() else{
                     let _=local.write_all(b"HTTP/1.1 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").await;continue;
                 };
-                let config=config.clone();let cap=cap.clone();let host=host.clone();
+                let config=config.clone();let cap=cap.clone();let host=host.clone();let prefix=prefix.clone();
                 jobs.spawn(async move{
                     let _permit=permit;
-                    let _=tokio::time::timeout(Duration::from_secs(4*60*60),serve(&config,&mut local,&host,&cap)).await;
+                    let _=tokio::time::timeout(Duration::from_secs(4*60*60),serve(&config,&mut local,&host,&cap,prefix.as_deref(),response_limit)).await;
                 });
             }
         }
@@ -156,7 +200,14 @@ async fn run(
     while jobs.join_next().await.is_some() {}
     Ok(())
 }
-async fn serve(config: &Config, local: &mut TcpStream, host: &str, cap: &str) -> Result<()> {
+async fn serve(
+    config: &Config,
+    local: &mut TcpStream,
+    host: &str,
+    cap: &str,
+    prefix: Option<&str>,
+    response_limit: Option<usize>,
+) -> Result<()> {
     let request = read_request(local, host, cap).await;
     let (method, path, headers) = match request {
         Ok(request) => request,
@@ -169,6 +220,12 @@ async fn serve(config: &Config, local: &mut TcpStream, host: &str, cap: &str) ->
             return Err(failure());
         }
     };
+    if prefix.is_some_and(|prefix| !path.starts_with(prefix)) {
+        let _ = local
+            .write_all(b"HTTP/1.1 403 Refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+            .await;
+        return Err(failure());
+    }
     let mut lease = super::mesh_connection::channel(config, true)
         .await
         .map_err(|problem| problem.message())?;
@@ -177,7 +234,7 @@ async fn serve(config: &Config, local: &mut TcpStream, host: &str, cap: &str) ->
         connection.send(&json!({"version":1,"body":{"type":"media","session_id":config.session_id,
             "binding":connection.binding(),"request":{"method":method,"path":path,"headers":headers,"body":[]}}}))
             .await.map_err(|_|failure())?;
-        stream_response(connection,local,&method).await
+        stream_response(connection,local,&method,response_limit).await
     }.await;
     // Only a fully consumed response is safe to reuse. Cancellation or an
     // incomplete local write drops the lease and closes that framed channel.
@@ -271,6 +328,7 @@ async fn stream_response(
     connection: &mut PqcConnection,
     local: &mut TcpStream,
     method: &str,
+    response_limit: Option<usize>,
 ) -> Result<()> {
     let head: Value = connection.receive().await.map_err(|_| failure())?;
     if head["version"] != 1 || head["body"]["type"] != "response_head" {
@@ -287,6 +345,7 @@ async fn stream_response(
     }
     let mut output =
         format!("HTTP/1.1 {status} Response\r\nConnection: close\r\nCache-Control: no-store\r\n");
+    let mut seen = std::collections::HashSet::new();
     for (key, value) in headers {
         let lower = key.to_ascii_lowercase();
         if ![
@@ -301,15 +360,30 @@ async fn stream_response(
         {
             continue;
         }
-        if value.len() > 2048 || value.chars().any(char::is_control) {
+        if !seen.insert(lower.clone()) || value.len() > 2048 || value.chars().any(char::is_control)
+        {
             return Err(failure());
+        }
+        if lower == "content-length" && response_limit.is_some() {
+            // Never allow a missing or dishonest length to disable the real
+            // cumulative bound or make a truncated reply look complete.
+            let length = value.parse::<usize>().map_err(|_| failure())?;
+            if response_limit.is_some_and(|limit| length > limit) {
+                return Err(failure());
+            }
+            continue;
         }
         output.push_str(&lower);
         output.push_str(": ");
         output.push_str(&value);
         output.push_str("\r\n");
     }
+    let chunked = response_limit.is_some() && method != "HEAD";
+    if chunked {
+        output.push_str("transfer-encoding: chunked\r\n");
+    }
     output.push_str("\r\n");
+    let mut total = 0usize;
     local
         .write_all(output.as_bytes())
         .await
@@ -327,13 +401,32 @@ async fn stream_response(
                 if bytes.len() > 8192 || method == "HEAD" {
                     return Err(failure());
                 }
+                total = total.checked_add(bytes.len()).ok_or_else(failure)?;
+                if response_limit.is_some_and(|limit| total > limit) {
+                    return Err(failure());
+                }
+                if bytes.is_empty() {
+                    continue;
+                }
+                if chunked {
+                    local
+                        .write_all(format!("{:x}\r\n", bytes.len()).as_bytes())
+                        .await
+                        .map_err(|_| failure())?;
+                }
                 tokio::time::timeout(Duration::from_secs(20), local.write_all(&bytes))
                     .await
                     .map_err(|_| failure())?
                     .map_err(|_| failure())?;
+                if chunked {
+                    local.write_all(b"\r\n").await.map_err(|_| failure())?;
+                }
             }
             _ => return Err(failure()),
         }
+    }
+    if chunked {
+        local.write_all(b"0\r\n\r\n").await.map_err(|_| failure())?;
     }
     local.shutdown().await.map_err(|_| failure())
 }
@@ -379,6 +472,22 @@ mod sports_logo_tests {
             format!("/sports/api/v1/logos/{hash}/extra"),
             format!("/sports/api/v1/logos/{}", "g".repeat(64)),
             "/sports/api/v1/standings/nhl".to_owned(),
+        ] {
+            assert!(!media_path(&path), "{path}");
+        }
+    }
+    #[test]
+    fn tv_media_requires_one_canonical_grant_and_resource() {
+        let valid = format!("/Bluefin/TV/v1/media/{}/0", "a".repeat(64));
+        assert!(media_path(&valid));
+        for path in [
+            format!("{valid}?api_key=x"),
+            format!("{valid}/../1"),
+            valid.replace("media", "leases"),
+            valid.replace("/0", "/4294967296"),
+            valid.replace("/0", "/x"),
+            valid.replace("/media/", "//media/"),
+            valid.replace(&"a".repeat(64), &"A".repeat(64)),
         ] {
             assert!(!media_path(&path), "{path}");
         }

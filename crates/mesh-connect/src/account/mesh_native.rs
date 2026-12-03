@@ -3,7 +3,7 @@
 //! with its observed storage revision before requesting the following step.
 use super::{Result, err, mesh_browser, mesh_connection, mesh_onboarding, text};
 use crate::{
-    ConnectInvite,
+    ConnectInvite, InviteIntent,
     protocol::{Envelope, FinishRejectionReason, Request},
 };
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,10 @@ const JOURNAL_MAX: usize = 48 * 1024;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Journal {
     version: u8,
+    #[serde(default, skip_serializing_if = "is_false")]
+    device_enrollment: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approval_return: Option<ReturnJournal>,
     device_seed: String,
     device_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -35,6 +39,18 @@ struct Journal {
     signup_handle: Option<String>,
     completion: Option<Value>,
     discard_requested: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReturnJournal {
+    request_code: String,
+    return_nonce: String,
+    delivery: Option<crate::approval_return::Delivery>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn invalid() -> String {
@@ -97,7 +113,51 @@ impl Journal {
         {
             return Err(invalid());
         }
+        if let Some(saved) = &self.approval_return {
+            let request =
+                crate::DeviceApprovalRequest::parse(&saved.request_code).map_err(|_| invalid())?;
+            request.validate().map_err(|_| invalid())?;
+            if request.return_invitation.is_none()
+                || mesh_connection::bytes32(&saved.return_nonce)? == [0; 32]
+                || request.recipient_fingerprint != installation_fingerprint(&self.device_seed)?
+            {
+                return Err(invalid());
+            }
+            if let Some(delivery) = &saved.delivery {
+                delivery
+                    .validate_bindings(&request)
+                    .map_err(|_| invalid())?;
+                if !self.device_enrollment || self.code.as_deref() != Some(delivery.code.as_str()) {
+                    return Err(invalid());
+                }
+            } else if self.device_enrollment
+                || self.invitation_expires != request.expires_at_unix_ms
+                || self.begin.is_some()
+                || self.finish.is_some()
+                || self.completion.is_some()
+                || self.signup_handle.is_some()
+                || self.account_name.is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        if self.device_enrollment {
+            self.enrollment_invite()?;
+            if self.begin.is_some()
+                || self.native_passkey_options.is_some()
+                || self.finish.is_some()
+                || self.signup_handle.is_some()
+                || self.account_name.is_some()
+                || self.device_label.is_none()
+                || device_id(&mesh_connection::identity(
+                    &json!({"deviceSeed":self.device_seed}),
+                )?) != self.device_id
+            {
+                return Err(invalid());
+            }
+        }
         match (&self.code, &self.begin) {
+            (None, None) if self.waiting_for_approval() => {}
             (Some(code), None) => {
                 let invite = ConnectInvite::parse(code).map_err(|_| invalid())?;
                 if invite.service != "bluefin/connect/1"
@@ -149,7 +209,10 @@ impl Journal {
         if let Some(handle) = &self.signup_handle {
             id(handle)?;
         }
-        if (self.signup_handle.is_some() || self.completion.is_some()) && self.finish.is_none() {
+        if !self.device_enrollment
+            && (self.signup_handle.is_some() || self.completion.is_some())
+            && self.finish.is_none()
+        {
             return Err(invalid());
         }
         if let Some(completion) = &self.completion {
@@ -158,7 +221,28 @@ impl Journal {
         Ok(())
     }
 
+    fn waiting_for_approval(&self) -> bool {
+        self.approval_return.is_some() && !self.device_enrollment
+    }
+
+    fn enrollment_invite(&self) -> Result<ConnectInvite> {
+        let invite = ConnectInvite::parse(self.code.as_deref().ok_or_else(invalid)?)
+            .map_err(|_| invalid())?;
+        if !matches!(
+            invite.intent,
+            InviteIntent::DeviceConnect | InviteIntent::DeviceApproval
+        ) {
+            return Err(invalid());
+        }
+        Ok(invite)
+    }
+
     fn expired(&self, now: u64) -> bool {
+        // Once committed, DeviceEnroll may already have issued a session.
+        // Expiry never authorizes dropping its exact recovery request.
+        if self.device_enrollment || self.waiting_for_approval() {
+            return false;
+        }
         recovery::expired_before_finish(
             self.invitation_expires,
             self.begin
@@ -182,14 +266,71 @@ impl Journal {
         {
             return Err(invalid());
         }
-        let begin = self.begin.as_ref().ok_or_else(invalid)?;
+        let (server, origin) = if self.device_enrollment {
+            let server = self.enrollment_invite()?.server_address();
+            let returned = mesh_connection::address(&completion["server"])?;
+            if mesh_connection::server_identity(&server)
+                != mesh_connection::server_identity(&returned)
+                || returned.service != "bluefin/connect/1"
+                || completion["authentication"] != "mldsa65-device"
+            {
+                return Err(invalid());
+            }
+            let origin = text(completion, "apiOrigin")?;
+            let parsed = url::Url::parse(origin).map_err(|_| invalid())?;
+            if parsed.scheme() != "https"
+                || parsed.domain().is_none()
+                || parsed.origin().ascii_serialization() != origin
+            {
+                return Err(invalid());
+            }
+            (json!(server), json!(origin))
+        } else {
+            let begin = self.begin.as_ref().ok_or_else(invalid)?;
+            (begin["serverAddress"].clone(), begin["apiOrigin"].clone())
+        };
         Ok(
             json!({"deviceSeed":self.device_seed,"deviceId":self.device_id,
-            "sessionId":completion["id"],"userId":user,"apiOrigin":begin["apiOrigin"],
-            "serverAddress":begin["serverAddress"],"serverIdentity":mesh_connection::server_identity(&mesh_connection::address(&begin["serverAddress"])?),
+            "sessionId":completion["id"],"userId":user,"apiOrigin":origin,
+            "serverAddress":server,"serverIdentity":mesh_connection::server_identity(&mesh_connection::address(&server)?),
             "revokeRequestId":self.revoke_request_id}),
         )
     }
+}
+
+fn installation_fingerprint(seed: &str) -> Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let identity = mesh_connection::identity(&json!({"deviceSeed":seed}))?;
+    Ok(Sha256::digest(identity.public_key()).into())
+}
+
+fn device_id(identity: &crate::native::DeviceIdentity) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+    Sha256::digest(identity.public_key())
+        .iter()
+        .fold(String::from("mesh-"), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
+}
+
+const FRESH_CODE: &str = "Ask a connected Bluefin app for a fresh Bluefin Connect code. This saved legacy attempt is kept until you discard it.";
+
+fn legacy_without_request(saved: &Journal) -> bool {
+    !saved.device_enrollment
+        && !saved.waiting_for_approval()
+        && saved.finish.is_none()
+        && saved.completion.is_none()
+        && saved.signup_handle.is_none()
+}
+
+fn legacy_output(saved: &Journal) -> Result<Value> {
+    let mut value = output(Some(saved), false, FRESH_CODE)?;
+    value["view"]["phase"] = json!("legacy");
+    value["view"]["passkey"] = Value::Null;
+    value["view"]["expectedUserHandle"] = Value::Null;
+    Ok(value)
 }
 
 fn request_id_value(value: &str) -> Result<Value> {
@@ -222,6 +363,8 @@ fn output(saved: Option<&Journal>, again: bool, message: &str) -> Result<Value> 
         "disconnecting"
     } else if saved.completion.is_some() {
         "pairing"
+    } else if saved.waiting_for_approval() {
+        "device_approval"
     } else if saved.signup_handle.is_some() {
         "signup"
     } else if saved.begin.is_some() {
@@ -237,8 +380,9 @@ fn output(saved: Option<&Journal>, again: bool, message: &str) -> Result<Value> 
     let expected_user_handle = passkey
         .as_ref()
         .map(|options| options["expectedUserHandle"].clone());
-    let needs_finish_retry =
-        saved.finish.is_some() && saved.completion.is_none() && saved.signup_handle.is_none();
+    let needs_finish_retry = (saved.finish.is_some() || saved.device_enrollment)
+        && saved.completion.is_none()
+        && saved.signup_handle.is_none();
     let session = saved
         .completion
         .as_ref()
@@ -250,19 +394,30 @@ fn output(saved: Option<&Journal>, again: bool, message: &str) -> Result<Value> 
         "Resume to reconcile the saved request and finish disconnecting."
     } else if saved.completion.is_some() {
         "Resume to verify your saved library connection."
+    } else if saved.waiting_for_approval() {
+        "Approve this device from a connected Bluefin app. Bluefin returns the approval automatically."
     } else if saved.signup_handle.is_some() {
         "Waiting for administrator approval. Check again after approval."
     } else if saved.finish.is_some() {
         "The sign-in response is unconfirmed. Resume the exact saved request."
+    } else if saved.device_enrollment {
+        "Resume the saved Bluefin device connection."
     } else if saved.begin.is_some() {
         "Continue with your Bluefin passkey inside the app."
     } else {
         "Resume the saved connection attempt."
     };
+    let device_request = saved.approval_return.as_ref().map(|saved| {
+        let request = crate::DeviceApprovalRequest::parse(&saved.request_code).map_err(|_| invalid())?;
+        Ok::<_,String>(json!({"code":saved.request_code,"deviceLabel":request.device_label,
+            "expiresAtUnixMs":request.expires_at_unix_ms,"automaticReturn":true,
+            "state":if request.expires_at_unix_ms <= mesh_onboarding::now_ms()? { "expired" } else if saved.delivery.is_some() { "persisted" } else { "waiting" }}))
+    }).transpose()?;
     Ok(
         json!({"journal":saved,"again":again,"session":session,"view":{
         "attemptId":saved.begin_request_id,"phase":phase,"message":message,"browserUrl":null,
-        "passkey":passkey,"expectedUserHandle":expected_user_handle,"needsFinishRetry":needs_finish_retry}}),
+        "passkey":passkey,"expectedUserHandle":expected_user_handle,"needsFinishRetry":needs_finish_retry,
+        "deviceRequest":device_request,"deviceEnrollment":saved.device_enrollment}}),
     )
 }
 
@@ -282,7 +437,13 @@ where
         saved.discard_requested = true;
         return output(Some(&saved), true, "Saving the disconnect request.");
     }
-    if saved.discard_requested && saved.finish.is_none() {
+    if saved.discard_requested && saved.finish.is_none() && !saved.device_enrollment {
+        if let Some(request) = &saved.approval_return {
+            invoke(
+                "meshApprovalReturnCancel",
+                json!({"code":request.request_code}),
+            )?;
+        }
         return output(None, false, "Connection canceled.");
     }
     if let Some(completion) = &saved.completion {
@@ -297,6 +458,73 @@ where
             return Ok(result);
         }
         return output(Some(&saved), false, "Verifying your library connection.");
+    }
+    if saved.waiting_for_approval() {
+        return receive_approval(saved, now, invoke);
+    }
+    if saved.device_enrollment {
+        if let Some(journal) = &saved.approval_return {
+            let request = crate::DeviceApprovalRequest::parse(&journal.request_code)
+                .map_err(|_| invalid())?;
+            if request.expires_at_unix_ms > now {
+                // This branch only receives a journal loaded by the adapter,
+                // after the exact delivery and enrollment were committed.
+                invoke(
+                    "meshApprovalReturnListen",
+                    json!({"deviceSeed":saved.device_seed,
+                    "code":journal.request_code,"returnNonce":journal.return_nonce,
+                    "savedDelivery":journal.delivery}),
+                )?;
+            }
+        }
+        let reply = invoke(
+            if saved.discard_requested {
+                "meshDeviceEnrollResolve"
+            } else {
+                "meshDeviceEnroll"
+            },
+            json!({"deviceSeed":saved.device_seed,"code":saved.code,
+                "requestId":saved.begin_request_id,"deviceLabel":saved.device_label}),
+        )?;
+        match reply["kind"].as_str() {
+            Some("session") => {
+                let session = reply["session"].clone();
+                saved.session(&session)?;
+                saved.completion = Some(session);
+                return output(Some(&saved), true, "Saving the connected Bluefin device.");
+            }
+            Some("device_enroll_rejected") => {
+                invoke(
+                    "meshDeviceEnrollRejectionValidate",
+                    json!({"deviceSeed":saved.device_seed,
+                    "code":saved.code,"requestId":saved.begin_request_id,
+                    "deviceLabel":saved.device_label,"rejection":reply}),
+                )?;
+                if let Some(journal) = &saved.approval_return {
+                    invoke(
+                        "meshApprovalReturnCancel",
+                        json!({"code":journal.request_code}),
+                    )?;
+                }
+                let mut result = output(
+                    None,
+                    false,
+                    "This exact device connection issued no session. Ask for a fresh code.",
+                )?;
+                result["enrollmentRejected"] = reply;
+                return Ok(result);
+            }
+            Some("unavailable") => {
+                // Used without our receipt is not proof that a possibly issued
+                // session was revoked. Keep the key and exact request for recovery.
+                return output(
+                    Some(&saved),
+                    false,
+                    "This code has no matching connection receipt. Check connected devices on your server before discarding it.",
+                );
+            }
+            _ => return Err(invalid()),
+        }
     }
     if let Some(handle) = &saved.signup_handle {
         let begin = saved.begin.as_ref().ok_or_else(invalid)?;
@@ -434,6 +662,47 @@ where
     }
 }
 
+fn receive_approval<F>(mut saved: Journal, now: u64, mut invoke: F) -> Result<Value>
+where
+    F: FnMut(&str, Value) -> Result<Value>,
+{
+    let journal = saved.approval_return.as_ref().ok_or_else(invalid)?;
+    let request =
+        crate::DeviceApprovalRequest::parse(&journal.request_code).map_err(|_| invalid())?;
+    if request.expires_at_unix_ms <= now {
+        return output(
+            Some(&saved),
+            false,
+            "This device request expired. Discard it to request a new approval.",
+        );
+    }
+    let status = invoke(
+        "meshApprovalReturnListen",
+        json!({"deviceSeed":saved.device_seed,
+        "code":journal.request_code,"returnNonce":journal.return_nonce}),
+    )?;
+    let Some(value) = status.get("delivery").filter(|v| !v.is_null()) else {
+        return output(Some(&saved), false, "");
+    };
+    let delivery: crate::approval_return::Delivery =
+        serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+    delivery.validate(&request, now).map_err(|_| invalid())?;
+    if request.recipient_fingerprint != installation_fingerprint(&saved.device_seed)? {
+        return Err(invalid());
+    }
+    let invite = ConnectInvite::parse(&delivery.code).map_err(|_| invalid())?;
+    saved.device_enrollment = true;
+    saved.device_label = Some(request.device_label);
+    saved.invitation_expires = invite.expires_at_unix_ms;
+    saved.code = Some(delivery.code.clone());
+    saved.approval_return.as_mut().ok_or_else(invalid)?.delivery = Some(delivery);
+    output(
+        Some(&saved),
+        true,
+        "Saving the exact returned approval before acknowledging it.",
+    )
+}
+
 fn prepare_credential<F>(
     mut saved: Journal,
     credential: &Value,
@@ -478,21 +747,28 @@ where
 pub fn call(v: &Value, operation: &str) -> Result<Value> {
     let invoke = |op: &str, mut fields: Value| {
         fields["relayAllowlist"] = v["relayAllowlist"].clone();
-        mesh_connection::call(&fields, op)
-    };
-    if operation == "meshNativeCreate" {
-        let invite = mesh_onboarding::call(v, "meshInviteDecode")?;
-        let account_name = if invite["intent"] == "signup" {
-            let name = v["accountName"].as_str().unwrap_or("").trim();
-            if name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
-                return Err(err(
-                    "Choose an account name of at most 64 bytes for this signup invitation.",
-                ));
-            }
-            Some(name.to_owned())
+        if op.starts_with("meshApprovalReturn") {
+            super::mesh_approval_return::call(&fields, op)
         } else {
-            None
+            mesh_connection::call(&fields, op)
+        }
+    };
+    if matches!(operation, "meshNativeCreate" | "meshNativeRequestAccess") {
+        let request_access = operation == "meshNativeRequestAccess";
+        let invite = if request_access {
+            Value::Null
+        } else {
+            mesh_onboarding::call(v, "meshInviteDecode")?
         };
+        if !request_access
+            && !matches!(
+                invite["intent"].as_str(),
+                Some("device_connect" | "device_approval")
+            )
+        {
+            return Err(err(FRESH_CODE));
+        }
+        let account_name = None;
         // Persist this label before Begin; replaying its request ID with a
         // different volatile UI label would change the durable request digest.
         let device_label = v
@@ -510,18 +786,56 @@ pub fn call(v: &Value, operation: &str) -> Result<Value> {
                     .ok_or_else(|| err("Choose a device name of at most 128 bytes."))
             })
             .transpose()?;
-        let identity = invoke("meshIdentityCreate", json!({}))?;
+        let identity = if let Some(seed) = v.get("deviceSeed") {
+            let key = mesh_connection::identity(&json!({"deviceSeed":seed}))?;
+            json!({"deviceSeed":seed,"deviceId":device_id(&key)})
+        } else {
+            invoke("meshIdentityCreate", json!({}))?
+        };
+        // IDs belong to this operation, never to installation-key creation.
+        let begin = invoke("meshRequestIdCreate", json!({}))?;
+        let finish = invoke("meshRequestIdCreate", json!({}))?;
         let revoke = invoke("meshRequestIdCreate", json!({}))?;
+        let returned = if request_access {
+            Some(invoke(
+                "meshApprovalReturnPrepare",
+                json!({"deviceSeed":identity["deviceSeed"],
+                "deviceLabel":device_label.as_deref().unwrap_or("Bluefin device")}),
+            )?)
+        } else {
+            None
+        };
         let saved = Journal {
             version: 1,
+            device_enrollment: !request_access,
+            approval_return: returned
+                .as_ref()
+                .map(|value| {
+                    Ok::<_, String>(ReturnJournal {
+                        request_code: text(&value["request"], "code")?.into(),
+                        return_nonce: text(value, "returnNonce")?.into(),
+                        delivery: None,
+                    })
+                })
+                .transpose()?,
             device_seed: text(&identity, "deviceSeed")?.into(),
             device_id: text(&identity, "deviceId")?.into(),
-            device_label,
-            begin_request_id: text(&identity, "beginRequestId")?.into(),
-            finish_request_id: text(&identity, "finishRequestId")?.into(),
+            device_label: Some(device_label.unwrap_or_else(|| "Bluefin device".into())),
+            begin_request_id: text(&begin, "requestId")?.into(),
+            finish_request_id: text(&finish, "requestId")?.into(),
             revoke_request_id: text(&revoke, "requestId")?.into(),
-            invitation_expires: invite["expiresAtUnixMs"].as_u64().ok_or_else(invalid)?,
-            code: Some(text(&invite, "code")?.into()),
+            invitation_expires: if let Some(value) = &returned {
+                value["request"]["expiresAtUnixMs"]
+                    .as_u64()
+                    .ok_or_else(invalid)?
+            } else {
+                invite["expiresAtUnixMs"].as_u64().ok_or_else(invalid)?
+            },
+            code: if request_access {
+                None
+            } else {
+                Some(text(&invite, "code")?.into())
+            },
             account_name,
             begin: None,
             native_passkey_options: None,
@@ -572,6 +886,18 @@ pub fn call(v: &Value, operation: &str) -> Result<Value> {
         return Err(err("There is no saved connection to resume."));
     }
     let mut saved = Journal::read(&v["journal"])?;
+    if legacy_without_request(&saved)
+        && !(operation == "meshNativeStep" && v["action"] == "discard")
+    {
+        return match operation {
+            "meshNativeInspect"
+            | "meshNativeStep"
+            | "meshNativeApprovalStatus"
+            | "meshNativePasskeyOptions"
+            | "meshNativeCredential" => legacy_output(&saved),
+            _ => Err(err(FRESH_CODE)),
+        };
+    }
     if operation == "meshNativeInspect" {
         let mut result = output(Some(&saved), false, "")?;
         if saved.expired(mesh_onboarding::now_ms()?) {
@@ -618,10 +944,14 @@ pub fn call(v: &Value, operation: &str) -> Result<Value> {
             "Resume this connection with the passkey prompt inside Bluefin.",
         ));
     }
-    if operation != "meshNativeStep" {
+    if !matches!(operation, "meshNativeStep" | "meshNativeApprovalStatus") {
         return Err(err("Unsupported native connection operation."));
     }
-    let action = text(v, "action")?;
+    let action = if operation == "meshNativeApprovalStatus" {
+        "resume"
+    } else {
+        text(v, "action")?
+    };
     if !matches!(action, "resume" | "proceed" | "discard") {
         return Err(invalid());
     }

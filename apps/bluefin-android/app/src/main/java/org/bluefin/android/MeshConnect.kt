@@ -29,7 +29,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import java.io.InputStream
@@ -38,6 +37,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filterNotNull
@@ -312,6 +312,8 @@ internal interface MeshUiPort {
     val account: Account?
     suspend fun meshView(): MeshView
     suspend fun meshBegin(code: String, accountName: String): MeshView
+    suspend fun meshRequestAccess(): MeshView = error("This build does not support device requests.")
+    suspend fun meshRequestQr(attemptId: String, dark: Boolean): ByteArray = error("This build does not support device request images.")
     suspend fun meshResume(attemptId: String?): MeshView
     suspend fun meshProceed(attemptId: String): MeshView
     suspend fun meshDiscard(attemptId: String): MeshView
@@ -327,6 +329,8 @@ private class CoreMeshUiPort(private val core: CoreClient) : MeshUiPort {
     override val account: Account? get() = core.account
     override suspend fun meshView() = core.meshView()
     override suspend fun meshBegin(code: String, accountName: String) = core.meshBegin(code, accountName)
+    override suspend fun meshRequestAccess() = core.meshRequestAccess()
+    override suspend fun meshRequestQr(attemptId: String, dark: Boolean) = core.meshRequestQr(attemptId, dark)
     override suspend fun meshResume(attemptId: String?) = core.meshResume(attemptId)
     override suspend fun meshProceed(attemptId: String) = core.meshProceed(attemptId)
     override suspend fun meshDiscard(attemptId: String) = core.meshDiscard(attemptId)
@@ -430,6 +434,28 @@ internal class MeshConnectionUi(
     }
 
     suspend fun refresh() = change { core.meshView() }
+    suspend fun requestAccess() = change { core.meshRequestAccess() }
+
+    /** Retry the same saved operation while this presentation still owns it. */
+    suspend fun recoverEnrollment(attempt: String, wait: suspend (Long) -> Unit = { delay(it) },
+        now: () -> Long = System::currentTimeMillis) {
+        val owner = core.account
+        val delays = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000)
+        var retry = 0
+        while (attached && core.account == owner) {
+            val current = view ?: return
+            if (current.attemptId != attempt ||
+                current.phase != "device_approval" && !current.deviceEnrollment) return
+            // An already saved enrollment can outlive its return listener.
+            if (!current.deviceEnrollment && current.deviceRequest?.expiresAt?.let { it <= now() } == true) return
+            wait(delays[retry])
+            currentCoroutineContext().ensureActive()
+            if (!attached || core.account != owner || view?.attemptId != attempt) return
+            if (busy) continue
+            resume()
+            retry = if (error == null) 0 else minOf(retry + 1, delays.lastIndex)
+        }
+    }
     suspend fun begin(prompt: MeshPasskeyPrompt? = null) {
         val draft = memory.draft
         if (!meshTextFits(draft.code) || !meshTextFits(draft.accountName) || draft.code.isBlank()) {
@@ -620,6 +646,11 @@ internal class MeshConnectionUi(
         }
     }
 
+    suspend fun requestQr(attempt: String, dark: Boolean): ByteArray = operations.withLock {
+        check(attached) { "This connection screen has closed." }
+        core.meshRequestQr(attempt, dark)
+    }
+
     suspend fun passkeyQr(attempt: String, dark: Boolean): ByteArray = operations.withLock {
         check(attached) { "This connection screen has closed." }
         // Core rechecks current attempt, phase, expiry and exact browser continuation.
@@ -666,9 +697,7 @@ internal fun MeshConnect(
     val memory = state.memory
     val pickerOwner = remember(memory) { memory.attachImagePicker(MeshPickerRoute.ACCOUNT) }
     val files = remember(context) { MeshCaptureFiles(context.applicationContext) }
-    val nativePasskey = remember(context) { NativePasskey(context) }
-    val passkeyPrompt: MeshPasskeyPrompt = { nativePasskey.authenticate(it) }
-    var password by remember { mutableStateOf("") }
+    var automaticTVRequest by remember(state) { mutableStateOf(false) }
     // Only an opaque in-flight filename survives process recreation. Returned inputs
     // and all invitation/account drafts live in the memory ViewModel.
     var captureName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -693,7 +722,7 @@ internal fun MeshConnect(
         withContext(Dispatchers.IO) { selection.captureName?.let(files::remove) }
     }
     suspend fun readSelection(selection: MeshImageSelection) {
-        state.importImage(selection, { openSelection(selection) }, { retireSelection(selection) }, passkeyPrompt)
+        state.importImage(selection, { openSelection(selection) }, { retireSelection(selection) })
     }
     fun retireUnselectedCapture(name: String) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -748,7 +777,7 @@ internal fun MeshConnect(
     // Consuming an input must not cancel the native continuation that owns it.
     LaunchedEffect(state, memory) {
         snapshotFlow { memory.connectRequestRevision }.filterNotNull().collect {
-            state.beginRequested(passkeyPrompt)
+            state.beginRequested()
         }
     }
     val selectedImage = memory.image
@@ -759,7 +788,16 @@ internal fun MeshConnect(
     }
 
     val view = state.view
-    LaunchedEffect(view?.attemptId, view?.phase, view?.passkey?.kind) { password = "" }
+    LaunchedEffect(state, television, view?.phase) {
+        if (television && !automaticTVRequest && view != null && meshCanBegin(view) &&
+            state.code.isBlank() && !state.busy && selectedImage == null) {
+            automaticTVRequest = true
+            state.requestAccess()
+        }
+    }
+    LaunchedEffect(state, view?.attemptId) {
+        view?.attemptId?.let { state.recoverEnrollment(it) }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -791,13 +829,11 @@ internal fun MeshConnect(
                         modifier = Modifier.fillMaxWidth(), singleLine = true,
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii))
                 }
-                TextEntry(state.accountName, state::editAccountName, "Account name for signup invitations", television,
-                    Modifier.fillMaxWidth())
-                Button(modifier = meshControlModifier(), onClick = { scope.launch { state.begin(passkeyPrompt) } },
+                Button(modifier = meshControlModifier(), onClick = { scope.launch { state.begin() } },
                     enabled = !state.busy && selectedImage == null && state.code.isNotBlank()) { Text("Connect") }
                 if (state.code.isNotEmpty() || state.accountName.isNotEmpty()) {
                     TextButton(modifier = meshControlModifier(), onClick = state::clearDraft,
-                        enabled = !state.busy) { Text("Clear entered code and account name") }
+                        enabled = !state.busy) { Text("Clear entered code") }
                 }
                 OutlinedButton(modifier = meshControlModifier(), onClick = cameraClick@{
                     if (captureName != null || !memory.canLaunchImagePicker(pickerOwner)) return@cameraClick
@@ -825,32 +861,23 @@ internal fun MeshConnect(
                     }
                 }, enabled = !state.busy && captureName == null && !memory.imagePickerPending(pickerOwner) && selectedImage == null && canImport) { Text("Import photo or screenshot") }
                 if (!canImport) Text("No image picker is available on this device. Enter the connection code.")
-                Text("A QR photo starts Bluefin Connect here. Your device asks for your passkey when it is ready.")
+                OutlinedButton(modifier = meshControlModifier(), onClick = { scope.launch { state.requestAccess() } },
+                    enabled = !state.busy && selectedImage == null && state.code.isBlank()) { Text("Show this device’s QR code") }
+                Text("Bluefin creates and saves this device’s identity key automatically when you connect.")
             }
             else -> {
                 Text(if (view.phase == "disconnecting") "Finish disconnecting" else "Continue your connection",
                     style = MaterialTheme.typography.titleLarge)
                 Text(view.message)
-                if (view.phase == "passkey") {
-                    if (view.passkey?.kind == "account_verification") {
-                        Text("Confirm your existing account to create its Bluefin passkey.")
-                        Text("If you do not know this account’s password, use account recovery or ask your Bluefin administrator before continuing. Your existing passkeys are kept.",
-                            style = MaterialTheme.typography.bodySmall)
-                        view.passkey.username?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
-                        OutlinedTextField(password, { if (it.toByteArray(Charsets.UTF_8).size <= 512) password = it },
-                            label = { Text("Account password") }, modifier = Modifier.fillMaxWidth(),
-                            singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                        Button(modifier = meshControlModifier(), onClick = {
-                            val submitted = password
-                            password = ""
-                            scope.launch { state.verifyAccount(submitted, passkeyPrompt) }
-                        }, enabled = !state.busy && password.isNotEmpty()) { Text("Continue") }
-                    } else {
-                        Text("Your device confirms or creates your Bluefin passkey here.")
-                    }
+                if (view.phase == "device_approval" && view.deviceRequest != null && view.attemptId != null) {
+                    Text("Scan this request on a Bluefin app already connected to your library, or import it on your NAS.")
+                    MeshRequestQr(state, view.attemptId, television)
+                    Text("Approve this device there. Bluefin returns the approval here automatically.")
                 }
-                OutlinedButton(modifier = meshControlModifier(), onClick = { scope.launch { state.resume(passkeyPrompt) } }, enabled = !state.busy) {
+                if (view.phase == "legacy" || view.phase == "passkey") {
+                    Text("This older connection can recover an already-sent request. For a new connection, cancel it and use a fresh Bluefin Connect code.")
+                }
+                OutlinedButton(modifier = meshControlModifier(), onClick = { scope.launch { state.resume() } }, enabled = !state.busy) {
                     Text("Resume connection")
                 }
                 view.attemptId?.takeIf { view.phase != "connected" }?.let { attempt ->
@@ -874,6 +901,30 @@ internal fun MeshConnect(
             },
             dismissButton = { TextButton(modifier = meshControlModifier(), onClick = { confirmDiscard = null }) { Text("Keep connection") } })
     }
+}
+
+@Composable
+private fun MeshRequestQr(state: MeshConnectionUi, attempt: String, television: Boolean) {
+    val dark = isSystemInDarkTheme()
+    var bitmap by remember(state, attempt, dark) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var error by remember(state, attempt, dark) { mutableStateOf("") }
+    LaunchedEffect(state, attempt, dark) {
+        var encoded: ByteArray? = null
+        try {
+            encoded = state.requestQr(attempt, dark)
+            val bytes = checkNotNull(encoded)
+            bitmap = withContext(Dispatchers.IO) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                check(meshQrBoundsAllowed(bytes.size, bounds.outMimeType, bounds.outWidth, bounds.outHeight))
+                checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { error = meshErrorMessage(failure.message) }
+        finally { encoded?.fill(0) }
+    }
+    PasskeyQrImage(bitmap, error, dark, television, title = "Connect this device",
+        description = "Scan this Bluefin request to approve this device")
 }
 
 @Composable

@@ -326,6 +326,7 @@ pub struct AppState {
     pub(crate) home_history: Option<Arc<crate::handlers::bluefin_home::History>>,
     pub(crate) passkeys: Option<Arc<crate::handlers::bluefin_passkeys::Service>>,
     pub(crate) mesh_accounts: Option<Arc<crate::handlers::bluefin_mesh_accounts::Service>>,
+    device_links: Option<Arc<crate::handlers::bluefin_device_links::Service>>,
     scoped_media: bool,
     karaoke: Option<crate::karaoke::Service>,
     youtube: Option<Arc<crate::youtube::Service>>,
@@ -366,6 +367,22 @@ impl AppState {
     pub fn mesh_accounts(&self) -> Option<&Arc<crate::handlers::bluefin_mesh_accounts::Service>> {
         self.mesh_accounts.as_ref()
     }
+    /// Attaches this installation's standalone peer owner to the Bluefin UI.
+    #[must_use]
+    pub fn with_device_links(
+        mut self,
+        service: Arc<crate::handlers::bluefin_device_links::Service>,
+    ) -> Self {
+        self.device_links = Some(service);
+        self
+    }
+
+    /// The standalone peer owner shares the app's process and durable database.
+    #[must_use]
+    pub fn device_links(&self) -> Option<&Arc<crate::handlers::bluefin_device_links::Service>> {
+        self.device_links.as_ref()
+    }
+
     /// Enables passkeys only for an explicitly configured HTTPS public URL.
     #[must_use]
     pub fn with_bluefin_passkeys(
@@ -416,6 +433,7 @@ impl AppState {
             home_history: None,
             passkeys: None,
             mesh_accounts: None,
+            device_links: None,
             scoped_media: false,
             karaoke: None,
             youtube: None,

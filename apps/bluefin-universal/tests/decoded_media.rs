@@ -16,6 +16,8 @@ fn item(id: u128, kind: &str) -> Item {
         end_date: None,
         channel_name: None,
         channel_id: None,
+        run_time_ticks: None,
+        user_data: None,
     }
 }
 #[test]

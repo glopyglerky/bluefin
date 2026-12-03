@@ -4,211 +4,77 @@
   var content=document.getElementById('content'), status=document.getElementById('status');
   var leaseAvailable=false, catalogController=null, searchState=null, searchFacets=null, homeHistory=null, artURLs=[];
   var searchScopes=[['all','All Media',''],['tvShows','TV Shows','Series,Season,Episode'],['movies','Movies','Movie'],['music','Music','Audio,MusicAlbum,MusicArtist,MusicVideo,Playlist'],['liveTv','Live TV','TvChannel,LiveTvProgram']];
-  var server='', token='', user='', lease=null, current=null, viewName='library', page=0, busy=false, epoch=0;
+  var token='', user='', lease=null, current=null, viewName='library', page=0, busy=false, epoch=0;
   var queue={queue:[],cursor:0,positionTicks:0}, queueRevision=null, lastReport=0, requestControllers=[];
   var guideClock=null, publicPlaying=false, playbackGeneration=0, freeTVEnabled=true;
   var publicSurface=null,publicView=false,publicSelection=null,publicQueue=[],publicQueueIndex=0,publicParent=null,publicDirectory=null;
   var connectionPanel=content.querySelector('.signin');
   try { freeTVEnabled=localStorage.getItem("bluefin.freeTV.enabled")!=="false"; } catch(_) {}
   function stopGuideClock(){if(guideClock){clearInterval(guideClock.timer);guideClock=null;}}
-  var device;
-  try { device=localStorage.getItem('bluefin.tv.device'); if(!device){var bytes=new Uint8Array(16);crypto.getRandomValues(bytes);device=Array.prototype.map.call(bytes,function(b){return ('0'+b.toString(16)).slice(-2);}).join('');localStorage.setItem('bluefin.tv.device',device);} } catch(e){device='tv-'+Date.now().toString(16);}
+  var accountEngine=null,accountMedia=null,libraryDevice=null,accountLifecycle=0,pageExited=false,accountSuspension=null;
+  function accountForeground(){return !document.hidden&&!pageExited;}
+  function accountCancelled(){return Object.assign(Error('The TV account changed or the app entered the background.'),{name:'AbortError'});}
+  var accountClient=window.BluefinTVAccount.create({invoke:async function(command){
+    const generation=accountLifecycle,cleanup=['suspend','logout','discard','stopMedia'].includes(command.op);
+    if(!cleanup&&!accountForeground())throw accountCancelled();
+    accountEngine ||= await window.BluefinTVDeviceEngine.load();
+    if(!cleanup&&(generation!==accountLifecycle||!accountForeground()))throw accountCancelled();
+    return JSON.parse(await accountEngine.webTVAccount(JSON.stringify(command)));
+  },cancel:function(){accountLifecycle++;accountEngine?.webTVAccountCancel();}});
+  function suspendAccount(){accountSuspension=accountClient.suspend();return accountSuspension;}
+  async function resumeAccount(generation=accountLifecycle){
+    await accountSuspension;
+    if(generation!==accountLifecycle||!accountForeground())return;
+    await acceptAccount(await accountClient.resume());
+  }
   function message(text){status.textContent=text;}
   function button(text,action,primary){var node=document.createElement('button');node.textContent=text;if(primary)node.className='primary';node.onclick=function(){guard(action);};return node;}
   function el(tag,text,cls){var node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;}
   function guard(action){try{Promise.resolve(action()).catch(showError);}catch(e){showError(e);}}
   function showError(e){message(e.message||'The server request failed.');}
-  function header(){return 'MediaBrowser Client="Bluefin TV", Device="'+platform.name+'", DeviceId="'+device+'", Version="0.1.0"'+(token?', Token="'+token+'"':'');}
-  function endpoint(path){return server+path;}
   function request(path,method,body,keepalive,signal){
-    if(signal&&signal.aborted)return Promise.reject(new Error('Search cancelled.'));
-    var accountToken=token,controller=window.AbortController?new AbortController():null, timeout=setTimeout(function(){if(controller)controller.abort();},15000);
-    var cancel=function(){if(controller)controller.abort();};if(signal)signal.addEventListener('abort',cancel);
-    if(controller)requestControllers.push(controller);
-    return fetch(endpoint(path),{method:method||'GET',headers:{'Authorization':header(),'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller?controller.signal:undefined,keepalive:!!keepalive})
-      .then(function(r){if(r.status===401){if(token===accountToken)token='';throw new Error('Your session expired. Sign in again.');}if(r.status===404){var missing=new Error('This server does not support this Bluefin feature.');missing.status=404;throw missing;}if(!r.ok){var denied=new Error('Server refused the request ('+r.status+').');denied.status=r.status;throw denied;}if(r.status===204)return null;var length=Number(r.headers.get('content-length'));if(length>2097152)throw new Error('Server response is too large.');return r.text().then(function(text){if(text.length>2097152)throw new Error('Server response is too large.');return text?JSON.parse(text):null;});})
-      .finally(function(){if(signal)signal.removeEventListener('abort',cancel);clearTimeout(timeout);if(controller){var i=requestControllers.indexOf(controller);if(i>=0)requestControllers.splice(i,1);}});
+    return accountClient.request(path,method||'GET',body,signal);
   }
-  function grantURL(path,release){var pattern=release?/^\/Bluefin\/TV\/v1\/leases\/[a-f0-9]{64}$/:/^\/Bluefin\/TV\/v1\/media\/[a-f0-9]{64}\/\d+$/;if(!pattern.test(path))throw new Error('Server returned an unsafe playback route.');return endpoint(path);}
-  var accountMode = '';
-  var challenge = null;
-  var choices;
-  function node(id) { return document.getElementById(id)||(connectionPanel&&connectionPanel.querySelector('#'+id)); }
-  function accountOptions() {
-    return request('/Bluefin/Accounts/Options').catch(function(error) {
-      return request('/QuickConnect/Enabled').then(function(enabled) {
-        return {quickConnect: enabled === true};
-      }).catch(function() { return {}; });
-    });
+  function grantURL(path,release){
+    var pattern=release?/^\/Bluefin\/TV\/v1\/leases\/[a-f0-9]{64}$/:/^\/Bluefin\/TV\/v1\/media\/[a-f0-9]{64}\/[0-9]{1,10}$/;
+    if(!pattern.test(path))throw Error('The library returned an invalid playback lease.');return path;
   }
-  function selectAccountMode(mode) {
-    accountMode = mode;
-    node('accountChoices').hidden = mode !== '';
-    node('signin').hidden = mode !== 'password' && mode !== 'signup';
-    node('deviceChallenge').hidden = mode !== 'passkey' && mode !== 'quickConnect';
-    node('password').value = '';
-    node('password').autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
-    node('password').minLength = mode === 'signup' ? 15 : 0;
-    node('credentialSubmit').textContent = mode === 'signup' ? 'Create account' : 'Sign in';
-    if (!node('signin').hidden) node('username').focus();
-  }
-  function showAccountOptions(advertised) {
-    choices = advertised || {};
-    node('signupChoice').hidden = choices.allowSignups !== true;
-    node('passkeyChoice').hidden = choices.passkeys !== true;
-    node('codeChoice').hidden = choices.quickConnect !== true;
-    selectAccountMode('');
-    node('passwordChoice').focus();
-  }
-  function connect(event) {
-    event.preventDefault();
-    if (busy) return;
-    guard(function() {
-      var url = new URL(node('server').value.trim());
-      var qualification = url.protocol === 'http:' && url.origin === location.origin &&
-        /^(localhost|127\.0\.0\.1)$/.test(url.hostname) && platform.name === 'Browser qualification';
-      if ((url.protocol !== 'https:' && !qualification) || url.username || url.password || url.search || url.hash) {
-        throw new Error('Use an HTTPS server address.');
-      }
-      server = url.origin + url.pathname.replace(/\/$/, '');
-      busy = true;
-      message('Connecting…');
-      return request('/System/Info/Public').then(function(info) {
-        if (!info || (!info.Id && !info.ServerName)) throw new Error('The address did not return media server information.');
-        node('serverName').textContent = info.ServerName || 'Sign in';
-        return accountOptions();
-      }).then(function(options) {
-        node('connect').hidden = true;
-        node('account').hidden = false;
-        showAccountOptions(options);
-        message('');
-      }).finally(function() { busy = false; });
-    });
-  }
-  function acceptLogin(result) {
-    if (!result || typeof result.AccessToken !== 'string' || !result.User ||
-        !/^[a-zA-Z0-9_-]{1,512}$/.test(result.AccessToken)) {
-      throw new Error('Invalid sign-in response.');
+  var challenge=null;
+  function node(id){return document.getElementById(id)||(connectionPanel&&connectionPanel.querySelector('#'+id));}
+  function cancelChallenge(){challenge=null;return Promise.resolve();}
+  async function acceptAccount(result){
+    if(result?.kind!=='connected'){
+      token='';user='';leaseAvailable=false;
+      if(result?.kind==='pairing')message('The exact connection is saved. Finish approval in the other app, then resume.');
+      else message(result?.reason==='claim_expired'?'The connection code expired. Create a fresh code.':'No connected library is saved.');
+      return;
     }
-    if(!/^[a-f0-9-]{32,36}$/i.test(result.User.Id||''))throw new Error('Invalid account identifier.');
-    // Retire an active or still-preparing peer/public player under its old
-    // authority before publishing the newly authenticated account.
-    return stop().then(function(){
-      token = result.AccessToken; user = result.User.Id; epoch++; searchFacets=null; homeHistory=null;searchState=null;
-      if(catalogController)catalogController.abort();
-      return request('/Bluefin/TV/v1');
-    }).catch(function(error) {
-      if (error.status === 404) return null;
-      throw error;
-    }).then(function(caps) {
-      leaseAvailable = !!(caps && caps.version === 1 && caps.mediaLease);
-      node('nav').hidden = false;node('utilities').hidden=false;
-      message(leaseAvailable ? '' : 'Playback is unavailable on this server.');
-      return show('home');
-    });
+    const owner=accountClient.session,generation=accountLifecycle;
+    if(!owner||owner.handle!==result.handle)return;
+    await stop();
+    if(accountClient.session!==owner||generation!==accountLifecycle)return;
+    if(!accountForeground()){await suspendAccount();return;}
+    token=result.handle;user=result.user;epoch++;searchFacets=null;homeHistory=null;searchState=null;
+    if(catalogController)catalogController.abort();
+    leaseAvailable=false;
+    try {const caps=await request('/Bluefin/TV/v1');leaseAvailable=!!(caps&&caps.version===1&&caps.mediaLease);}catch(error){if(error.name==='AbortError'||token!==result.handle)throw error;}
+    node('nav').hidden=false;node('utilities').hidden=false;
+    message(leaseAvailable?'':'This library does not provide TV playback.');await show('home');
   }
-  function signIn(event) {
-    event.preventDefault();
-    if (busy) return;
-    var username = node('username').value.trim();
-    var password = node('password').value;
-    node('password').value = '';
-    var signup = accountMode === 'signup';
-    busy = true;
-    message(signup ? 'Creating account…' : 'Signing in…');
-    guard(function() {
-      var registration = signup
-        ? request('/Bluefin/Accounts/Create', 'POST', {username: username, password: password})
-            .then(function() { selectAccountMode('password'); })
-        : Promise.resolve();
-      return registration.then(function() {
-        return request('/Users/AuthenticateByName', 'POST', {Username: username, Pw: password});
-      }).then(acceptLogin).catch(function(error) {
-        token = '';
-        if (!signup) throw error;
-        return accountOptions().then(function(options) {
-          showAccountOptions(options);
-          throw error;
-        });
-      }).finally(function() { busy = false; });
-    });
+  function connect(event){event.preventDefault();if(busy)return;busy=true;
+    const code=node('accountCode').value.trim();node('accountCode').value='';
+    guard(async function(){try{await acceptAccount(await accountClient.begin(code));}finally{busy=false;}});
   }
-  function cancelChallenge() {
-    var running = challenge;
-    challenge = null;
-    if (running && running.disposeQR) running.disposeQR();
-    if (running && running.proof) {
-      return request('/Bluefin/Accounts/Passkey/Cancel', 'POST', running.proof).catch(showError);
+  function showApproval(value){
+    challenge=value;const panel=node('deviceChallenge');panel.hidden=false;panel.textContent='';
+    panel.appendChild(el('p','Scan in a signed-in Bluefin app and approve this TV.'));
+    panel.appendChild(el('p',value.code));
+    if(typeof value.image==='string'&&/^data:image\/(png|svg\+xml);base64,[A-Za-z0-9+/]+=*$/.test(value.image)){
+      const image=el('img');image.src=value.image;image.alt='Approve this TV in Bluefin';image.width=image.height=320;panel.appendChild(image);
     }
-    return Promise.resolve();
-  }
-  function beginChallenge(mode) {
-    if (busy || challenge) return;
-    selectAccountMode(mode);
-    var state = {mode: mode, expires: Date.now() + 295000};
-    challenge = state;
-    var panel = node('deviceChallenge');
-    panel.textContent = '';
-    panel.appendChild(el('p', 'Preparing sign-in…'));
-    panel.appendChild(button('Cancel', function() {
-      return cancelChallenge().then(function() { selectAccountMode(''); message(''); });
+    panel.appendChild(button('Check approval',async function(){
+      const state=await accountClient.approvalStatus();if(state.enrollmentReady)await acceptAccount(await accountClient.resume());else showApproval(state);
     }));
-    var prefix = '/Bluefin/Accounts/Passkey';
-    var initiation = mode === 'passkey'
-      ? request(prefix + '/Initiate', 'POST', {})
-      : request('/QuickConnect/Initiate', 'POST', {});
-    return initiation.then(function(result) {
-      if (mode === 'passkey') state.proof = result.proof;
-      if (challenge !== state) {
-        return state.proof ? request(prefix + '/Cancel', 'POST', state.proof) : undefined;
-      }
-      panel.firstChild.textContent = mode === 'passkey'
-        ? 'Scan with your phone and confirm the code.'
-        : 'Enter this code in another client signed in to your server.';
-      panel.insertBefore(el('strong', mode === 'passkey' ? result.code : result.Code), panel.lastChild);
-      if (mode === 'passkey') {
-        var expected = endpoint(prefix + '/QR/');
-        if (typeof result.qr_url !== 'string' || !result.qr_url.startsWith(expected) ||
-            !/^[a-f0-9]{32}$/.test(result.qr_url.slice(expected.length))) throw new Error('Invalid passkey scan link.');
-        var image = el('img');
-        var appearance;
-        try { appearance = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)'); } catch (_) {}
-        state.refreshQR = function() {
-          if (challenge !== state || state.qrDisposed) return;
-          image.src = result.qr_url + '?appearance=' + (appearance && appearance.matches ? 'dark' : 'light');
-        };
-        state.disposeQR = function() {
-          state.qrDisposed=true;
-          if (appearance && appearance.removeEventListener) appearance.removeEventListener('change', state.refreshQR);
-          else if (appearance && appearance.removeListener) appearance.removeListener(state.refreshQR);
-          image.removeAttribute('src');state.refreshQR=null;state.disposeQR=null;
-        };
-        if (appearance && appearance.addEventListener) appearance.addEventListener('change', state.refreshQR);
-        else if (appearance && appearance.addListener) appearance.addListener(state.refreshQR);
-        image.alt = 'Scan to sign in using a passkey';
-        image.width = image.height = 320;image.className='passkey-qr';
-        panel.insertBefore(image, panel.lastChild);state.refreshQR();
-      }
-      function poll() {
-        if (challenge !== state) return Promise.resolve();
-        if (Date.now() > state.expires) return Promise.reject(new Error('This sign-in request expired.'));
-        var exchange = mode === 'passkey'
-          ? request(prefix + '/Exchange', 'POST', state.proof)
-          : request('/QuickConnect/Connect?secret=' + encodeURIComponent(result.Secret)).then(function(current) {
-              return current.Authenticated ? request('/Users/AuthenticateWithQuickConnect', 'POST', {Secret: result.Secret}) : {pending: true};
-            });
-        return exchange.then(function(response) {
-          if (challenge !== state) return;
-          if (response.pending) return new Promise(function(resolve) { setTimeout(resolve, 3000); }).then(poll);
-          return acceptLogin(response).then(function() { if(state.disposeQR)state.disposeQR();if(challenge===state)challenge = null; });
-        });
-      }
-      return poll();
-    }).catch(function(error) {
-      if (challenge === state) {
-        return cancelChallenge().then(function() { selectAccountMode(''); throw error; });
-      }
-    });
   }
   function queryPath(path,values){return path+'?'+values.map(function(pair){return encodeURIComponent(pair[0])+'='+encodeURIComponent(String(pair[1]));}).join('&');}
   function itemsPath(kind,offset){var values=[['UserId',user],['Recursive',true],['Limit',40],['StartIndex',offset||0],['Fields','Overview,RunTimeTicks,PrimaryImageAspectRatio'],['SortBy','SortName'],['SortOrder','Ascending']];if(kind)values.push(['IncludeItemTypes',kind]);return queryPath('/Items',values);}
@@ -235,10 +101,10 @@
     var kind=backdrop&&item.BackdropImageTags&&item.BackdropImageTags.length?'Backdrop':'Primary';
     if(kind==='Primary'&&!(item.ImageTags&&item.ImageTags.Primary))return;
     var version=epoch,account=token;
-    fetch(endpoint('/Items/'+encodeURIComponent(item.Id)+'/Images/'+kind+'?maxWidth='+(backdrop?1200:400)+'&quality=85'),{headers:{Authorization:header()},credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'})
-      .then(function(response){if(!response.ok||!/^image\/(jpeg|png|webp)(;|$)/i.test(response.headers.get('content-type')||'')||Number(response.headers.get('content-length'))>2097152)throw new Error('Artwork unavailable');return response.blob();})
-      .then(function(blob){if(blob.size>2097152||version!==epoch||account!==token)return;var url=URL.createObjectURL(blob);artURLs.push(url);if(artURLs.length>96)URL.revokeObjectURL(artURLs.shift());element.style.backgroundImage='linear-gradient(180deg,transparent,rgba(6,23,39,.92)),url("'+url+'")';})
-      .catch(function(){});
+    accountClient.artwork(item.Id,backdrop).then(function(source){
+      if(version!==epoch||account!==token||!source?.uri?.startsWith('data:image/'))return;
+      element.style.backgroundImage='linear-gradient(180deg,transparent,rgba(6,23,39,.92)),url("'+source.uri+'")';
+    }).catch(function(){});
   }
   function home(){
     var version=epoch;
@@ -377,13 +243,14 @@
     return leaving.then(function(){if(navigation!==deviceNavigation)return false;return Promise.resolve(showPage(name)).then(function(){return navigation===deviceNavigation;});});
   }
   function showPage(name){
-    if(challenge&&name!=='account')return cancelChallenge().then(function(){return show(name);});
+    if(libraryDevice&&name!=='libraryDevice'){libraryDevice.destroy().catch(showError);libraryDevice=null;}
     stopGuideClock();if(publicSurface)publicSurface.cancel();publicView=false;
     cancelCatalog();browseHistory=[];viewName=name==='library'?'home':name;page=0;epoch++;searchState=null;content.textContent='';document.getElementById('tracklist').textContent='';
     var version=epoch;
     Array.prototype.forEach.call(document.querySelectorAll('#nav [data-view]'),function(control){control.setAttribute('aria-current',control.dataset.view===viewName?'page':'false');});
     if(viewName==='connect')return connectionScreen();
     if(viewName==='freeTV')return freeTV();
+    if(viewName==='libraryDevice'&&token)return libraryDeviceScreen();
     if(!token&&viewName==='account')return libraryAccountScreen();
     if(publicSurface&&viewName==='sources')return publicOpen('settings');
     if(publicSurface&&viewName==='sports')return publicOpen('sports').then(function(){
@@ -401,8 +268,8 @@
     if(viewName==='librarySports'||viewName==='sports')return sports();
     if(viewName==='collections')return collections().then(function(){return appendPublic(null,version);});
     if(viewName==='account'){
-      content.appendChild(el('h2','Account'));content.appendChild(button('Libraries & sources',function(){return show('sources');}));
-      content.appendChild(button('Music queue',function(){return show('queue');}));content.appendChild(button('Sign out',signOut));focusFirst(content);return Promise.resolve();
+      content.appendChild(el('h2','Account'));content.appendChild(button('Connected library device',function(){return show('libraryDevice');}));content.appendChild(button('Libraries & sources',function(){return show('sources');}));
+      content.appendChild(el('p','Library sign-out closes account access. Direct device links and sharing permissions are managed separately in Connect.'));content.appendChild(button('Music queue',function(){return show('queue');}));content.appendChild(button('Sign out of library',signOut));focusFirst(content);return Promise.resolve();
     }
     var section={movies:['Movies','Movie'],shows:['TV Shows','Series'],music:['Music','Audio,MusicAlbum,MusicArtist,Playlist']}[viewName];
     if(!section)return Promise.resolve();content.appendChild(el('h2',section[0]));
@@ -438,21 +305,17 @@
       focusFirst(content);
     });
   }
-  function guide(beginning, channelOffset) {
-    stopGuideClock();
+  function guide(beginning, channelOffset, focusText) {
+    stopGuideClock();cancelCatalog();
     var halfHour = 30 * 60 * 1000, duration = 4 * halfHour, channelLimit = 24;
     var now = Date.now(), start = beginning === undefined ? Math.floor(now / halfHour) * halfHour : beginning;
     var finish = start + duration, offset = channelOffset || 0, version = ++epoch;
     var timeLabel = new Intl.DateTimeFormat(undefined, {hour:'numeric', minute:'2-digit'});
     function time(value) { return timeLabel.format(new Date(value)); }
     function visit(at, from, focusText) {
-      return guide(at, from).then(function() {
-        Array.prototype.some.call(content.querySelectorAll('button'), function(control) {
-          if (!control.disabled && control.textContent === focusText) { control.focus(); return true; }
-          return false;
-        });
-      });
+      return guide(at, from, focusText);
     }
+
     content.textContent = '';
     content.appendChild(el('h2', 'Live TV'));
     var controls = el('div', undefined, 'actions guide-controls');
@@ -461,35 +324,46 @@
     controls.appendChild(button('Later', function() { return visit(start+duration, offset, 'Later'); }));
     controls.appendChild(el('span', new Date(start).toLocaleDateString(undefined, {weekday:'long', month:'short', day:'numeric'})));
     content.appendChild(controls);
+    var preferred = Array.prototype.find.call(controls.querySelectorAll('button'), function(control) { return control.textContent === focusText; });
+    if (focusText) (preferred || controls.querySelector('button')).focus();
     var body = el('div', undefined, 'guide-body');
     body.appendChild(el('p', 'Loading guide…'));
     content.appendChild(body);
 
-    return request('/LiveTv/Channels?Limit='+channelLimit+'&StartIndex='+offset).then(function(result) {
+    return readCatalog('/LiveTv/Channels?Limit='+channelLimit+'&StartIndex='+offset).then(function(result) {
       if (version !== epoch) return;
       var channels = (result.Items || []).slice(0, channelLimit);
       if (!channels.length) { body.textContent = 'No live channels.'; return; }
       var query = '&ChannelIds='+encodeURIComponent(channels.map(function(ch) { return ch.Id; }).join(','))+
         '&MaxStartDate='+encodeURIComponent(new Date(finish).toISOString())+
         '&MinEndDate='+encodeURIComponent(new Date(start).toISOString());
-      return request('/LiveTv/Programs?Limit=250'+query).catch(function(error) {
-        if (error.status !== 404) throw error;
-        return {Items:[]};
-      }).then(function(schedule) {
-        if (version !== epoch) return;
-        body.textContent = '';
+      var programmes = [], next = 0, pending = false, complete = false;
+      var progress = el('p', 'Loading programmes…');
+      progress.setAttribute('role', 'status');
+      var continuation = button('Loading programmes…', loadProgrammes);
+      continuation.setAttribute('aria-disabled', 'true');
+      var scheduleBody = el('div');
+      body.textContent = '';
+      body.appendChild(progress);body.appendChild(continuation);body.appendChild(scheduleBody);
+      function renderSchedule() {
+        var old = document.activeElement, key = old && old.dataset.guideKey;
+        var oldGrid = scheduleBody.querySelector('.guide-scroll');
+        var scroll = oldGrid ? oldGrid.scrollLeft : 0;
+        var selected = scheduleBody.querySelector('.guide-selection');
+        var selectedText = selected ? selected.textContent : '';
+        stopGuideClock();scheduleBody.textContent = '';
         var byChannel = Object.create(null);
-        (schedule.Items || []).forEach(function(program) {
+        programmes.forEach(function(program) {
           var a = Date.parse(program.StartDate), b = Date.parse(program.EndDate);
           if (!program.ChannelId || !(a < b && a < finish && b > start)) return;
           var row = byChannel[program.ChannelId] || (byChannel[program.ChannelId] = []);
           row.push({a:Math.max(a,start), b:Math.min(b,finish), title:program.Name||'Programme'});
         });
-        var selection = el('div', undefined, 'guide-selection');
+        var selection = el('div', selectedText, 'guide-selection');
         selection.setAttribute('role', 'status');
-        body.appendChild(selection);
+        scheduleBody.appendChild(selection);
         var grid = el('div', undefined, 'guide-scroll');
-        var clockCells=[],markers=[];
+        var clockCells=[];
         var heading = el('div', undefined, 'guide-row guide-heading');
         heading.appendChild(el('strong', 'Channel'));
         var scale = el('div', undefined, 'guide-scale');
@@ -512,6 +386,7 @@
                 selection.textContent = channelName+' · '+title+' · '+time(programme.a)+'–'+time(programme.b);
               });
               label.className = 'guide-cell-button';
+              label.dataset.guideKey = channel.Id+'|'+programme.a+'|'+programme.b+'|'+title;
               label.setAttribute('aria-label',title+', '+channelName+', '+time(programme.a)+' to '+time(programme.b));
               cell.appendChild(label);
             }
@@ -526,13 +401,11 @@
             block(Math.max(cursor,program.a), program.b, program.title, program.a <= now && program.b > now, program);
             cursor = program.b;
           });
-          if (cursor < finish) block(cursor, finish, cursor === start ? 'No guide data' : '—', false);
-          var marker = el('i', undefined, 'guide-now');
-          marker.setAttribute('aria-hidden','true');timeline.appendChild(marker);markers.push(marker);
+          if (cursor < finish) block(cursor, finish, cursor === start ? (complete ? 'No guide data' : 'Guide incomplete') : '—', false);
           row.appendChild(timeline);
           grid.appendChild(row);
         });
-        body.appendChild(grid);
+        scheduleBody.appendChild(grid);grid.scrollLeft = scroll;
         var clock={timer:null,update:function(){
           if(guideClock!==clock)return;
           if(version!==epoch||!content.contains(grid)){stopGuideClock();return;}
@@ -541,7 +414,6 @@
           grid.style.setProperty('--guide-now-position',past+'%');
           currentTime.hidden=!within;currentTime.style.left=past+'%';currentTime.classList.toggle('at-end',past>80);
           nowLabel.textContent='Now '+time(at);
-          markers.forEach(function(marker){marker.hidden=!within;});
           clockCells.forEach(function(entry){
             var elapsed=Math.max(0,Math.min(1,(at-entry.from)/(entry.to-entry.from)))*100;
             var onNow=entry.programme&&entry.from<=at&&at<entry.to;
@@ -551,13 +423,48 @@
           });
         }};
         guideClock=clock;clock.update();clock.timer=setInterval(clock.update,30000);
-        if (offset > 0 || (result.TotalRecordCount || 0) > offset+channels.length) {
-          var pages = el('div', undefined, 'actions');
-          if (offset > 0) pages.appendChild(button('Previous channels', function() { return visit(start,Math.max(0,offset-channelLimit),'Previous channels'); }));
-          if ((result.TotalRecordCount || 0) > offset+channels.length) pages.appendChild(button('Next channels', function() { return visit(start,offset+channelLimit,'Next channels'); }));
-          body.appendChild(pages);
+        if (key) {
+          var restored = Array.prototype.find.call(grid.querySelectorAll('button'), function(control) { return control.dataset.guideKey === key; });
+          (restored || controls.querySelector('button')).focus();
         }
-      });
+      }
+      var pages = el('div', undefined, 'actions');
+      if (offset > 0) pages.appendChild(button('Previous channels', function() { return visit(start,Math.max(0,offset-channelLimit),'Previous channels'); }));
+      if ((result.TotalRecordCount || 0) > offset+channels.length) pages.appendChild(button('Next channels', function() { return visit(start,offset+channelLimit,'Next channels'); }));
+      body.appendChild(pages);
+      function loadProgrammes() {
+        if (pending || complete || version !== epoch) return Promise.resolve();
+        pending = true;
+        progress.textContent = programmes.length ? 'Loading more programmes. Loaded guide remains available.' : 'Loading programmes. You can change channels or time while waiting.';
+        continuation.textContent = 'Loading programmes…';continuation.setAttribute('aria-disabled', 'true');
+        return readCatalog('/LiveTv/Programs?Limit=250&StartIndex='+next+'&SortBy=StartDate&SortOrder=Ascending'+query).then(function(schedule) {
+          if (version !== epoch) return;
+          if (!schedule || !Array.isArray(schedule.Items) || schedule.Items.length > 250 || schedule.Items.some(function(item) { return !item || typeof item !== 'object'; })) throw Error('Invalid programme page.');
+          var count = schedule.Items.length, total = schedule.TotalRecordCount;
+          if (total !== undefined && (!Number.isSafeInteger(total) || total < next+count)) throw Error('Invalid programme count.');
+          if (!count && total > next) throw Error('The guide page was empty before its reported end.');
+          programmes = programmes.concat(schedule.Items);next += count;
+          complete = total === undefined ? count < 250 : next >= total;
+          renderSchedule();
+          progress.textContent = complete ? 'Guide loaded.' : 'Partial guide: '+next+' programmes loaded. Load more to continue.';
+          continuation.textContent = 'Load more programmes';
+          // Retain a bounded TV window. Other times and channel pages remain available.
+          if (!complete && next >= 5000) { progress.textContent = 'Partial guide: TV limit reached. Choose another time or channel page.';complete = true; }
+          continuation.hidden = complete;
+          continuation.setAttribute('aria-disabled', complete ? 'true' : 'false');
+          if (complete && document.activeElement === continuation) (scheduleBody.querySelector('button') || controls.querySelector('button')).focus();
+        }).catch(function(error) {
+          if (version !== epoch) return;
+          progress.textContent = (next ? 'Partial guide retained. ' : 'Programme guide unavailable. ')+(error.message || 'Request interrupted.')+' Retry to continue.';
+          continuation.textContent = 'Retry programmes';continuation.setAttribute('aria-disabled', 'false');
+        }).then(function() { pending = false; });
+      }
+      renderSchedule();
+      if (focusText && !preferred) {
+        var target = Array.prototype.find.call(pages.querySelectorAll('button'), function(control) { return control.textContent === focusText; });
+        if (target && document.activeElement === controls.querySelector('button')) target.focus();
+      }
+      return loadProgrammes();
     }).catch(function(error) {
       if (version !== epoch) return;
       body.textContent = '';
@@ -607,13 +514,13 @@
   var deviceLinks=null,peerAudio=null,peerPlaying=false,deviceNavigation=0;
   function deviceLogo(){
     var picture=document.createElement('picture'),dark=document.createElement('source'),image=document.createElement('img');
-    dark.media='(prefers-color-scheme: dark)';dark.srcset='assets/bluefin-connect-dark.png';
-    image.src='assets/bluefin-connect-light.png';image.alt='Bluefin';picture.appendChild(dark);picture.appendChild(image);return picture;
+    dark.media='(prefers-color-scheme: dark)';dark.srcset='assets/bluefin-connect-dark.svg';
+    image.src='assets/bluefin-connect-light.svg';image.alt='Bluefin';picture.appendChild(dark);picture.appendChild(image);return picture;
   }
   function renderDeviceLinks(){
     if(viewName!=='connect'||!deviceLinks)return;
     var old=document.activeElement,key=old&&old.dataset&&old.dataset.deviceFocus,scroll=window.scrollY;
-    content.textContent='';content.appendChild(el('h1','Bluefin Connect'));content.appendChild(deviceLinks.view());
+    content.textContent='';content.appendChild(el('h1','Bluefin Connect'));content.appendChild(deviceLinks.view());if(token)content.appendChild(button('Connected library device',function(){return show('libraryDevice');}));
     var controls=Array.from(content.querySelectorAll('[data-device-focus]'));
     var restored=controls.find(function(control){return control.dataset.deviceFocus===key&&!control.disabled;});
     if(restored)restored.focus({preventScroll:true});else if(!key)focusFirst(content);
@@ -634,7 +541,7 @@
     var owner=ensureDeviceLinks(),navigation=deviceNavigation;
     return owner.open().then(function(){if(viewName!=='connect'||navigation!==deviceNavigation||document.hidden)return;renderDeviceLinks();return owner.act('status');}).then(function(){if(viewName==='connect'&&navigation===deviceNavigation)renderDeviceLinks();});
   }
-  function output(){return peerPlaying||peerAudio&&peerAudio.active()?peerAudio:platform;}
+  function output(){if(accountMedia&&accountMedia.active())return accountMedia;return peerPlaying||peerAudio&&peerAudio.active()?peerAudio:platform;}
   function playPeerSong(code){
     ensureDeviceLinks();var account=token,past=stop(),own=playbackGeneration;
     var valid=function(){return own===playbackGeneration&&account===token&&!document.hidden;};
@@ -648,11 +555,20 @@
       });
   }
   function libraryAccountScreen(){
-    publicView=false;viewName='libraryAccount';content.textContent='';
     if(!connectionPanel)throw Error('The connection form is unavailable.');
-    content.appendChild(connectionPanel);node('connect').hidden=false;node('account').hidden=true;
-    accountMode='';node('server').focus();message('');return Promise.resolve();
+    content.appendChild(connectionPanel);node('accountCode').focus();message('');return Promise.resolve();
   }
+  async function libraryDeviceScreen(){
+    const captured=accountClient.session;
+    const allowed=function(){return accountClient.session===captured&&!!captured;};
+    const visible=function(){return viewName==='libraryDevice'&&!document.hidden;};
+    const render=function(){if(!visible()||!libraryDevice)return;content.textContent='';content.appendChild(el('h1','Connected library device'));
+      content.appendChild(button('Back to Connect',function(){return show('connect');}));content.appendChild(libraryDevice.view());};
+    libraryDevice=window.BluefinTVConnectedDevice.createServer({engine:window.BluefinTVDeviceEngine.load,
+      request:function(command){return accountClient.nas(command);},allowed:allowed,visible:visible,changed:render,logo:deviceLogo});
+    render();await libraryDevice.act('status');render();
+  }
+
   function playLibrary(item,items,parent){
     if(!publicSurface||!publicSurface.client.visible(item)||parent&&!publicSurface.client.visible(parent))throw Error('This public item is unavailable.');
     if(busy)return Promise.reject(Error('Wait for the current action.'));
@@ -727,11 +643,28 @@
       .catch(function(error){if(version===playbackGeneration)return stop().then(function(){throw error;});throw error;})
       .finally(function(){busy=false;});
   }
-  function play(item,start,selection){if(!leaseAvailable)throw new Error('This server needs the TV playback lease extension to play media.');if(busy)return Promise.reject(new Error('Wait for the current action.'));var kind=item.Type==='Audio'?'audio':'video';if(!platform.canPlay(kind))throw new Error('The platform has not reported support for the safe '+kind+' stream.');busy=true;
-    var opener = playbackOpener || document.activeElement;
-    return stop().then(function(){playbackOpener = opener; var body=policy.apply({op:'lease',item:item.Id,kind:kind,startTicks:start||0});if(selection){body.playback.audioStreamIndex=selection.audio;body.playback.subtitleStreamIndex=selection.subtitle;}return request('/Bluefin/TV/v1/leases','POST',body);}).then(function(result){grantURL(result.releaseUrl,true);var media=grantURL(result.mediaUrl,false);lease=result;current=item;document.getElementById('playingTitle').textContent=item.Name||'Now playing';document.getElementById('now').hidden=false;document.body.classList.add('playing');return platform.play(media);}).then(function(){showPlaybackControls(); document.getElementById('pause').focus();message('Playing on '+platform.name);return report('/Sessions/Playing');}).catch(function(e){return stop().then(function(){throw e;});}).finally(function(){busy=false;});}
-  function report(path,keepalive){if(!lease||!current||!token)return Promise.resolve();var position=platform.position();return request(path,'POST',{ItemId:current.Id,PlaySessionId:lease.playSessionId,PositionTicks:Math.round(position.position*10000000),IsPaused:!!position.paused,CanSeek:position.duration>0,PlayMethod:'Transcode'},keepalive).catch(function(){/* Reporting never elevates playback rights or retries account writes. */});}
-  function stop(){playbackGeneration++;var peerRetirement=peerAudio?peerAudio.stop():Promise.resolve();peerPlaying=false;if(publicSurface)publicSurface.client.cancel();publicPlaying=false;publicSelection=null;publicQueue=[];publicQueueIndex=0;publicParent=null;publicDirectory=null;node('next').disabled=false;node('previous').disabled=false;node('upNext').disabled=true;resetPlaybackControls();var previous=lease;var stopped=report('/Sessions/Playing/Stopped',true);lease=null;current=null;platform.stop();document.getElementById('now').hidden=true;document.body.classList.remove('playing');document.getElementById('tracklist').textContent='';if(playbackOpener && document.body.contains(playbackOpener))playbackOpener.focus();playbackOpener=null;if(previous)message('Playback stopped.');if(previous){grantURL(previous.releaseUrl,true);return Promise.all([peerRetirement,stopped,request(previous.releaseUrl,'DELETE',undefined,true).catch(function(){})]);}return peerRetirement;}
+  function play(item,start,selection){
+    if(!leaseAvailable)throw Error('This library does not offer TV playback.');if(busy)return Promise.reject(Error('Wait for the current action.'));busy=true;
+    const kind=item.Type==='Audio'?'audio':'video',opener=playbackOpener||document.activeElement,captured=accountClient.session;
+    let own;
+    return stop().then(function(){
+      own=playbackGeneration;playbackOpener=opener;
+      const body=policy.apply({op:'lease',item:item.Id,kind:kind,startTicks:start||0});
+      if(selection){body.playback.audioStreamIndex=selection.audio;body.playback.subtitleStreamIndex=selection.subtitle;}
+      return request('/Bluefin/TV/v1/leases','POST',body);
+    }).then(async function(result){
+      grantURL(result.releaseUrl,true);const path=grantURL(result.mediaUrl,false);
+      if(captured!==accountClient.session||own!==playbackGeneration||document.hidden){await request(result.releaseUrl,'DELETE').catch(function(){});throw Error('Playback was cancelled.');}
+      await accountClient.media(path,kind);lease=result;current=item;
+      accountMedia ||= window.BluefinTVAccountMedia.create({engine:window.BluefinTVDeviceEngine.load,account:accountClient,element:node('video'),
+        ended:function(){guard(stop);},failed:function(error){guard(stop);showError(error);}});
+      node('playingTitle').textContent=item.Name||'Now playing';node('now').hidden=false;document.body.classList.add('playing');
+      await accountMedia.play(path,kind,function(){return captured===accountClient.session&&own===playbackGeneration&&!document.hidden;});
+      showPlaybackControls();node('pause').focus();message('Playing through your encrypted library connection.');return report('/Sessions/Playing');
+    }).catch(function(error){return stop().then(function(){throw error;});}).finally(function(){busy=false;});
+  }
+  function report(path,keepalive){if(!lease||!current||!token)return Promise.resolve();var position=output().position();return request(path,'POST',{ItemId:current.Id,PlaySessionId:lease.playSessionId,PositionTicks:Math.round(position.position*10000000),IsPaused:!!position.paused,CanSeek:position.duration>0,PlayMethod:'Transcode'},keepalive).catch(function(){/* Reporting never elevates playback rights or retries account writes. */});}
+  function stop(){playbackGeneration++;var peerRetirement=Promise.all([peerAudio?peerAudio.stop():Promise.resolve(),accountMedia?accountMedia.stop():Promise.resolve()]);peerPlaying=false;if(publicSurface)publicSurface.client.cancel();publicPlaying=false;publicSelection=null;publicQueue=[];publicQueueIndex=0;publicParent=null;publicDirectory=null;node('next').disabled=false;node('previous').disabled=false;node('upNext').disabled=true;resetPlaybackControls();var previous=lease;var stopped=report('/Sessions/Playing/Stopped',true);lease=null;current=null;platform.stop();document.getElementById('now').hidden=true;document.body.classList.remove('playing');document.getElementById('tracklist').textContent='';if(playbackOpener && document.body.contains(playbackOpener))playbackOpener.focus();playbackOpener=null;if(previous)message('Playback stopped.');if(previous){grantURL(previous.releaseUrl,true);return Promise.all([peerRetirement,stopped,request(previous.releaseUrl,'DELETE',undefined,true).catch(function(){})]);}return peerRetirement;}
   function handoffPublic(url,verify){
     var account=token;
     if(verify&&!verify())return Promise.reject(Object.assign(Error('This public selection changed.'),{name:'AbortError'}));
@@ -742,7 +675,7 @@
     });
   }
   function step(action){if(publicSelection){var next=publicQueueIndex+(action==='previous'?-1:1);if(next<0||next>=publicQueue.length)return Promise.resolve();return playLibrary(publicQueue[next],publicQueue,publicParent);}if(publicPlaying)return Promise.resolve();queue=policy.apply({op:'queue',state:queue,action:action});var id=queue.queue[queue.cursor];if(!id)return stop();return request('/Items/'+id).then(function(item){return play(item);});}
-  function seek(delta){if(peerPlaying){var owned=peerAudio.position();return peerAudio.seek(Math.max(0,owned.position+delta));}if(publicPlaying&&!publicSelection)return;var position=platform.position();var target=policy.apply({op:'seek',position:Math.round(position.position*1000),delta:delta*1000,duration:Math.round(position.duration*1000)});platform.seek(target/1000);}
+  function seek(delta){if(peerPlaying){var owned=peerAudio.position();return peerAudio.seek(Math.max(0,owned.position+delta));}if(publicPlaying&&!publicSelection)return;var position=output().position();var target=policy.apply({op:'seek',position:Math.round(position.position*1000),delta:delta*1000,duration:Math.round(position.duration*1000)});if(lease&&current&&current.Type==='Audio')return play(current,target*10000);output().seek(target/1000);}
   function showPublicQueue(offset){
     if(!publicSelection)return;var host=node('tracklist'),items=publicQueue,parent=publicParent;host.textContent='';
     offset=offset===undefined?Math.max(0,publicQueueIndex-20):offset;var end=Math.min(items.length,offset+60);
@@ -755,7 +688,7 @@
   function tracks(){var host=document.getElementById('tracklist');host.textContent='';var nativeTracks=output().tracks();nativeTracks.forEach(function(track){host.appendChild(button(track.type+' · '+track.label,function(){output().selectTrack(track);host.textContent='';document.getElementById('tracks').focus();}));});
     // The safe server output may have a single transcoded track. Original item
     // stream indexes re-negotiate a new grant instead of mutating its fixed URL.
-    (current&&current.MediaStreams||[]).filter(function(s){return s.Type==='Audio'||s.Type==='Subtitle';}).slice(0,32).forEach(function(track){host.appendChild(button('Source '+track.Type+' · '+(track.DisplayTitle||track.Language||track.Index),function(){var item=current,position=platform.position().position;return play(item,Math.round(position*10000000),{audio:track.Type==='Audio'?track.Index:null,subtitle:track.Type==='Subtitle'?track.Index:null});}));});
+    (current&&current.MediaStreams||[]).filter(function(s){return s.Type==='Audio'||s.Type==='Subtitle';}).slice(0,32).forEach(function(track){host.appendChild(button('Source '+track.Type+' · '+(track.DisplayTitle||track.Language||track.Index),function(){var item=current,position=output().position().position;return play(item,Math.round(position*10000000),{audio:track.Type==='Audio'?track.Index:null,subtitle:track.Type==='Subtitle'?track.Index:null});}));});
     if(!host.children.length)host.appendChild(el('p','No selectable tracks are exposed by this stream.'));
     host.appendChild(button('Back to player',closeTracks));
     focusFirst(host);
@@ -772,38 +705,29 @@
       return stop();
     }
     if(publicSurface&&publicView){if(publicSurface.hasHistory())return publicSurface.back();return viewName==='home'?platform.exit():show('home');}
-    if(viewName==='freeTV'||viewName==='connect'||viewName==='libraryAccount')return show('home');
+    if(viewName==='freeTV'||viewName==='connect'||viewName==='libraryAccount'||viewName==='account'&&!token)return show('home');
     if (token) return backToBrowse();
-    if (accountMode) return cancelChallenge().then(function() { selectAccountMode(''); node('passwordChoice').focus(); });
-    if (!node('account').hidden) { node('changeServer').click(); return; }
+    if(challenge){challenge=null;node('deviceChallenge').hidden=true;return;}
     return platform.exit();
   }
   function focusFirst(host){var target=host.querySelector('button,input,select');if(target)target.focus();}
-  function move(key){var nodes=Array.prototype.filter.call(document.querySelectorAll('button,input,select,summary,a[href]'),function(node){return !node.disabled&&node.getClientRects().length&&getComputedStyle(node).visibility!=='hidden';});var active=document.activeElement,rect=active.getBoundingClientRect(),cx=rect.left+rect.width/2,cy=rect.top+rect.height/2;var best=null,score=Infinity;nodes.forEach(function(node){if(node===active)return;var box=node.getBoundingClientRect(),dx=box.left+box.width/2-cx,dy=box.top+box.height/2-cy;var along=key==='ArrowRight'?dx:key==='ArrowLeft'?-dx:key==='ArrowDown'?dy:-dy,across=key==='ArrowLeft'||key==='ArrowRight'?Math.abs(dy):Math.abs(dx);if(along>5&&along+across*3<score){score=along+across*3;best=node;}});if(best){best.focus();best.scrollIntoView({block:'nearest',inline:'nearest'});}}
+  function move(key){var nodes=Array.prototype.filter.call(document.querySelectorAll('button,input,select,summary,a[href]'),function(node){return !node.disabled&&node.getClientRects().length&&getComputedStyle(node).visibility!=='hidden';});var active=document.activeElement;if(nodes.indexOf(active)<0){var initial=nodes.find(function(node){var box=node.getBoundingClientRect();return box.bottom>0&&box.top<window.innerHeight&&box.right>0&&box.left<window.innerWidth;});if(initial)initial.focus();return;}var rect=active.getBoundingClientRect(),cx=rect.left+rect.width/2,cy=rect.top+rect.height/2;var best=null,score=Infinity;nodes.forEach(function(node){if(node===active)return;var box=node.getBoundingClientRect(),dx=box.left+box.width/2-cx,dy=box.top+box.height/2-cy;var along=key==='ArrowRight'?dx:key==='ArrowLeft'?-dx:key==='ArrowDown'?dy:-dy,across=key==='ArrowLeft'||key==='ArrowRight'?Math.abs(dy):Math.abs(dx);if(along>5&&along+across*3<score){score=along+across*3;best=node;}});if(best){best.focus();best.scrollIntoView({block:'nearest',inline:'nearest'});}}
   node('deviceConnect').onclick=function(){guard(function(){return show('connect').then(function(current){if(current&&viewName==='connect'&&!document.hidden)return ensureDeviceLinks().act('issue');});});};
-  node('connect').onsubmit = connect;
-  node('signin').onsubmit = signIn;
-  node('passwordChoice').onclick = function() { selectAccountMode('password'); };
-  node('signupChoice').onclick = function() { if (choices.allowSignups) selectAccountMode('signup'); };
-  node('passkeyChoice').onclick = function() { guard(function() { return beginChallenge('passkey'); }); };
-  node('codeChoice').onclick = function() { guard(function() { return beginChallenge('quickConnect'); }); };
-  node('changeServer').onclick = function() {
-    if (busy) return;
-    guard(function() {
-      return cancelChallenge().then(function() {
-        node('account').hidden = true;
-        node('connect').hidden = false;
-        node('server').focus();
-        message('');
-      });
-    });
-  };
+  node('connect').onsubmit=connect;
+  node('requestApproval').onclick=function(){guard(async function(){showApproval(await accountClient.requestAccess());});};
+  node('resumeAccount').onclick=function(){guard(async function(){await acceptAccount(await accountClient.resume());});};
+  node('discardAccount').onclick=function(){guard(async function(){await accountClient.discard();challenge=null;node('deviceChallenge').hidden=true;message('Saved connection retired.');});};
   document.querySelectorAll('[data-view]').forEach(function(node){node.onclick=function(){guard(function(){return show(node.dataset.view);});};});
   document.getElementById('pause').onclick=function(){guard(function(){return output().pause();});};document.getElementById('stop').onclick=function(){guard(stop);};document.getElementById('rewind').onclick=function(){guard(function(){seek(-10);});};document.getElementById('forward').onclick=function(){guard(function(){seek(30);});};document.getElementById('next').onclick=function(){guard(function(){return step('next');});};document.getElementById('previous').onclick=function(){guard(function(){return step('previous');});};document.getElementById('tracks').onclick=function(){guard(tracks);};node('upNext').onclick=function(){showPublicQueue();};
-  function signOut(){stopGuideClock();return stop().then(function(){return request('/Sessions/Logout','POST').catch(function(){});}).then(function(){
-    if(catalogController)catalogController.abort();epoch++;token='';user='';searchState=null;searchFacets=null;homeHistory=null;
-    artURLs.forEach(function(url){URL.revokeObjectURL(url);});artURLs=[];queue={queue:[],cursor:0,positionTicks:0};queueRevision=null;location.reload();
-  });}
+  async function signOut(){
+    stopGuideClock();const cleanup=stop(),retirement=accountClient.logout();
+    if(catalogController)catalogController.abort();epoch++;token='';user='';leaseAvailable=false;searchState=null;searchFacets=null;homeHistory=null;
+    artURLs.forEach(function(url){URL.revokeObjectURL(url);});artURLs=[];queue={queue:[],cursor:0,positionTicks:0};queueRevision=null;
+    const results=await Promise.allSettled([cleanup,retirement]);
+    if(results[1].status==='rejected')throw results[1].reason;
+    if(results[0].status==='rejected')throw results[0].reason;
+    location.reload();
+  }
 
   ['pointerdown', 'pointermove', 'touchstart', 'mousemove'].forEach(function(event) {
     node('now').addEventListener(event, showPlaybackControls, {passive: true});
@@ -819,10 +743,12 @@
       }
     }
     var key=(event.key&&event.key!=='Unidentified'?event.key:null)||({37:'ArrowLeft',38:'ArrowUp',39:'ArrowRight',40:'ArrowDown',13:'Enter',10009:'Back',461:'Back',415:'MediaPlay',19:'MediaPause',413:'MediaStop',412:'MediaRewind',417:'MediaFastForward',10232:'MediaTrackPrevious',10233:'MediaTrackNext',10252:'MediaPlayPause'}[event.keyCode]);if(/^Arrow/.test(key)){if(event.target.tagName==='SELECT')return;if(event.target.tagName==='INPUT'&&(key==='ArrowLeft'||key==='ArrowRight'))return;event.preventDefault();move(key);}else if(key==='Back'||key==='Escape'||key==='Backspace'&&event.target.tagName!=='INPUT'){event.preventDefault();guard(remoteBack);}else if(key==='MediaPlayPause'||key==='MediaPlay'||key==='MediaPause'){event.preventDefault();guard(function(){return output().pause(key==='MediaPlay'?false:key==='MediaPause'?true:undefined);});}else if(key==='MediaStop'){guard(stop);}else if(key==='MediaRewind'){seek(-10);}else if(key==='MediaFastForward'){seek(30);}else if(key==='MediaTrackNext'){guard(function(){return step('next');});}else if(key==='MediaTrackPrevious'){guard(function(){return step('previous');});}});
-  document.addEventListener('visibilitychange',function(){if(document.hidden){if(deviceLinks)deviceLinks.suspend().catch(showError);if(publicSurface)publicSurface.cancel();resetPlaybackControls();guard(stop);requestControllers.forEach(function(c){c.abort();});}else{if(deviceLinks)deviceLinks.resume().catch(showError);if(publicSurface&&publicView)guard(function(){return publicSurface.render();});if(token){if(guideClock)guideClock.update();message('Playback stopped while Bluefin was in the background. Select Play to resume.');}}});
-  window.addEventListener('pagehide',function(){if(deviceLinks)deviceLinks.destroy().catch(showError);if(publicSurface)publicSurface.cancel();stopGuideClock();if(challenge&&challenge.disposeQR)challenge.disposeQR();guard(stop);token='';});
+  document.addEventListener('visibilitychange',function(){if(document.hidden){if(deviceLinks)deviceLinks.suspend().catch(showError);if(publicSurface)publicSurface.cancel();resetPlaybackControls();guard(stop);guard(suspendAccount);token='';user='';requestControllers.forEach(function(c){c.abort();});}else if(!pageExited){accountLifecycle++;if(deviceLinks)deviceLinks.resume().catch(showError);guard(function(){return resumeAccount();});if(publicSurface&&publicView)guard(function(){return publicSurface.render();});if(token){if(guideClock)guideClock.update();message('Playback stopped while Bluefin was in the background. Select Play to resume.');}}});
+  window.addEventListener('bluefin-mesh-retired',function(){token='';user='';leaseAvailable=false;guard(stop);guard(suspendAccount);message('The library connection closed. Resume its saved connection to continue.');});
+  window.addEventListener('pagehide',function(){pageExited=true;if(deviceLinks)deviceLinks.destroy().catch(showError);if(publicSurface)publicSurface.cancel();stopGuideClock();if(challenge&&challenge.disposeQR)challenge.disposeQR();guard(stop);guard(suspendAccount);token='';});
   setInterval(function(){if(!lease&&!publicPlaying)return;var p=output().position();document.getElementById('clock').textContent=Math.floor(p.position/60)+':'+('0'+Math.floor(p.position%60)).slice(-2);if(Date.now()-lastReport>10000){lastReport=Date.now();guard(function(){return report('/Sessions/Playing/Progress');});}},1000);
   node('freeTV').onclick=function(){guard(function(){return show('freeTV');});};
+  const startupLifecycle=accountLifecycle;
   policy.load().then(function(){
     node('freeTV').disabled=false;
     platform.init(function(){
@@ -839,6 +765,6 @@
         handoff:handoffPublic});
       node('nav').hidden=false;node('utilities').hidden=false;message('');return show('home');
     }
-    message('');node('server').focus();
-  }).catch(function(e){var submit=document.querySelector('button[type=submit]');if(submit)submit.disabled=true;showError(e);});
+    message('');node('accountCode').focus();
+  }).then(async function(){try{await resumeAccount(startupLifecycle);}catch(error){if(accountForeground())message(error.message||'Resume Bluefin Connect to restore this library.');}}).catch(function(e){var submit=document.querySelector('button[type=submit]');if(submit)submit.disabled=true;showError(e);});
 }());

@@ -77,7 +77,6 @@ targets:
         NSSupportsLiveActivities: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        BluefinPasskeyRelyingPartyID: "$(BLUEFIN_PASSKEY_RP_ID)"
         BluefinPublicCatalogOrigin: "$(BLUEFIN_PUBLIC_CATALOG_ORIGIN)"
         NSAppleMusicUsageDescription: Connect Apple Music to show your library and play the music you choose in Bluefin.
         NSLocalNetworkUsageDescription: Connect to the media server you choose on your home network.
@@ -168,7 +167,6 @@ targets:
             CFBundleURLSchemes: [bluefin]
           - CFBundleURLName: Bluefin Top Shelf
             CFBundleURLSchemes: [bluefin-shelf]
-        BluefinPasskeyRelyingPartyID: "$(BLUEFIN_PASSKEY_RP_ID)"
         BluefinPublicCatalogOrigin: "$(BLUEFIN_PUBLIC_CATALOG_ORIGIN)"
         NSAppleMusicUsageDescription: Connect Apple Music to show your library and play the music you choose in Bluefin.
         NSLocalNetworkUsageDescription: Connect to the media server you choose on your home network.
@@ -267,7 +265,6 @@ targets:
         CFBundleName: Bluefin
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        BluefinPasskeyRelyingPartyID: "$(BLUEFIN_PASSKEY_RP_ID)"
         BluefinPublicCatalogOrigin: "$(BLUEFIN_PUBLIC_CATALOG_ORIGIN)"
         NSAppleMusicUsageDescription: Connect Apple Music to show your library and play the music you choose in Bluefin.
         NSLocalNetworkUsageDescription: Connect to your chosen media server.
@@ -321,7 +318,6 @@ targets:
         CFBundleName: Bluefin
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        BluefinPasskeyRelyingPartyID: "$(BLUEFIN_PASSKEY_RP_ID)"
         BluefinPublicCatalogOrigin: "$(BLUEFIN_PUBLIC_CATALOG_ORIGIN)"
         NSAppleMusicUsageDescription: Connect Apple Music to show your library and play the music you choose in Bluefin.
         NSMicrophoneUsageDescription: Dictate search words on this device or monitor your voice while singing. Bluefin does not save or transmit microphone audio.
@@ -391,6 +387,22 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.glopyglerky.bluefin.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_OBJC_BRIDGING_HEADER: ""
+  BluefinUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [UITests]
+    dependencies:
+      - target: Bluefin
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.glopyglerky.bluefin.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_OBJC_BRIDGING_HEADER: ""
+        OTHER_LDFLAGS: ""
+        SUPPORTS_MACCATALYST: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        TEST_TARGET_NAME: Bluefin
   BluefinTVTests:
     type: bundle.unit-test
     platform: tvOS
@@ -408,7 +420,7 @@ schemes:
       targets:
         Bluefin: all
     test:
-      targets: [BluefinTests]
+      targets: [BluefinTests, BluefinUITests]
   BluefinTV:
     build:
       targets:

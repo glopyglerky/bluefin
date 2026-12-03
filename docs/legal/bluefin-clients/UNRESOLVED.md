@@ -76,3 +76,19 @@ the retained metadata record. That record remains bound to its named source;
 it does not establish an exact metadata run on this combined source. The other
 62 input pins match. A final locked dependency check must cover the combined
 source before reusing this record as its qualification.
+
+## Common mesh source supplement — 2026-12-01
+
+The 31 newly selected package candidates are recorded in `third-party/mesh-protocol-sources-20261201.json`. Original legal files for `irpc-derive` were recovered at its published revision. The exact archive and recursive source trees for `binary-merge`, `inplace-vec-builder`, `genawaiter`, `genawaiter-macro` and `genawaiter-proc-macro` contain no separate full license file. Their original Cargo declarations are retained as declarations, without substituted copyright or boilerplate. Host procedural macros remain separate audit metadata. The added runtime rows conservatively include non-procedural source candidates; final selected target graphs, link membership and package verification remain separate.
+
+## Mesh security and native LAN source update — 2026-12-01
+
+`third-party/mesh-network-source-update-20261201.json` records 15 exact source
+packages, their original legal texts, published revisions, and the differences
+in the three owned Iroh/netwatch/netdev sources. It covers the Iroh 1.4.2
+security update and native desktop/NAS LAN discovery. Portmapper is an optional
+upstream declaration and is not selected in the five active application locks.
+Apple and Android use their native OS discovery adapters. Their target indexes
+retain other selected versions when a dependency has more than one version;
+the new mappings are conservative source candidates, not proof of target link
+membership. Historical source and build receipts retain their original scope.

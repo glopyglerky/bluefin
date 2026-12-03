@@ -1,6 +1,6 @@
 //! Shared native account journal and strict PQ application transport.
 //!
-//! Callers own durable storage and platform passkey UI. Every returned journal
+//! Callers own durable device-key storage. Every returned journal
 //! transition must be committed against its observed revision before calling the
 //! next step. Prepared Finish requests are replayed exactly until the server
 //! returns a bound outcome; a transient error never clears credential state.
@@ -13,6 +13,7 @@
 use serde_json::{Value, json};
 use url::Url;
 
+mod mesh_approval_return;
 mod mesh_browser;
 mod mesh_connection;
 
@@ -108,11 +109,19 @@ pub fn call(value: &Value) -> Result<Value> {
     let result = match operation {
         "meshNativeCreate"
         | "meshNativeInspect"
+        | "meshNativeRequestAccess"
+        | "meshNativeApprovalStatus"
         | "meshNativeStep"
         | "meshNativeCallback"
         | "meshNativePasskeyOptions"
         | "meshNativeCredential"
         | "meshNativeSession" => mesh_native::call(value, operation),
+        "meshApprovalReturnPrepare"
+        | "meshApprovalReturnListen"
+        | "meshApprovalReturnStatus"
+        | "meshApprovalReturnPersisted"
+        | "meshApprovalReturnDeliver"
+        | "meshApprovalReturnCancel" => mesh_approval_return::call(value, operation),
         "meshInviteDecode" | "meshInviteQr" | "meshApprovalRequestCreate" => {
             mesh_onboarding::call(value, operation)
         }
@@ -151,6 +160,8 @@ pub fn call(value: &Value) -> Result<Value> {
         | "meshRevoke"
         | "meshIdentityCreate"
         | "meshDeviceEnroll"
+        | "meshDeviceEnrollResolve"
+        | "meshDeviceEnrollRejectionValidate"
         | "meshBegin"
         | "meshPasskeyOptions"
         | "meshPasskeyRequestValidate"
@@ -166,10 +177,23 @@ pub fn call(value: &Value) -> Result<Value> {
         | "meshWarmConnection" => mesh_connection::call(value, operation),
         _ => Err(err("Unsupported native account operation.")),
     }?;
+    let response_limit = if operation == "meshRequest" {
+        value
+            .get("url")
+            .and_then(Value::as_str)
+            .and_then(|url| Url::parse(url).ok())
+            .filter(|url| url.query().is_none())
+            .map(|url| {
+                mesh_connection::response_limit(value["method"].as_str().unwrap_or(""), url.path())
+            })
+            .unwrap_or(RESPONSE_MAX)
+    } else {
+        RESPONSE_MAX
+    };
     if serde_json::to_vec(&result)
         .map_err(|_| err("Invalid account response."))?
         .len()
-        > RESPONSE_MAX
+        > response_limit
     {
         return Err(err("This account response exceeds the app limit."));
     }
@@ -340,6 +364,14 @@ impl SessionConnection {
     }
     /// Fetch bounded image bytes using the same protected account owner.
     pub fn image(&self, target: &Url) -> Result<Vec<u8>> {
+        let (status, bytes) = self.image_with_status(target)?;
+        if status != 200 {
+            return Err(err("The mesh image is unavailable."));
+        }
+        Ok(bytes)
+    }
+    /// Preserve authoritative status for bounded artwork cache decisions.
+    pub fn image_with_status(&self, target: &Url) -> Result<(u16, Vec<u8>)> {
         self.require_account()?;
         let path = self.config.path(target)?;
         if !mesh_proxy::media_path(&path) {
@@ -354,13 +386,16 @@ impl SessionConnection {
             None,
             true,
         ))?;
-        if response.status != 200
-            || !response.mime.starts_with("image/")
-            || response.bytes.len() > 5 * 1024 * 1024
-        {
-            return Err(err("The mesh image is unavailable."));
+        if response.status != 200 {
+            return Ok((response.status, Vec::new()));
         }
-        Ok(response.bytes)
+        if response.bytes.len() > 5 * 1024 * 1024 {
+            return Ok((413, Vec::new()));
+        }
+        if !response.mime.starts_with("image/") {
+            return Ok((415, Vec::new()));
+        }
+        Ok((200, response.bytes))
     }
     /// Probe this account's pinned channel without replaying a mutation.
     pub fn health(&self) -> Result<Value> {
@@ -390,12 +425,31 @@ impl SessionConnection {
         self.require_account()?;
         MediaProxy::from_config(self.config.clone())
     }
+    /// An exact TV-lease decoder. A bounded response uses chunked local HTTP
+    /// and fails without its terminator if the pinned server exceeds the bound.
+    pub fn tv_media_proxy(
+        &self,
+        resource: &Url,
+        response_limit: Option<usize>,
+    ) -> Result<MediaProxy> {
+        self.require_account()?;
+        let path = self.config.path(resource)?;
+        let prefix = mesh_proxy::tv_prefix(&path)?;
+        let (id, base) = mesh_proxy::start_tv(self.config.clone(), &path, response_limit)?;
+        Ok(MediaProxy {
+            id,
+            base,
+            config: self.config.clone(),
+            prefix: Some(prefix),
+        })
+    }
 }
 
 /// An application-owned local decoder route. Drop stops its listener and readers.
 ///
 /// This guard never stores a bearer credential or grants a remote HTTP fallback.
 pub struct MediaProxy {
+    prefix: Option<String>,
     id: u64,
     base: String,
     config: mesh_connection::Config,
@@ -408,7 +462,12 @@ impl MediaProxy {
     }
     fn from_config(config: mesh_connection::Config) -> Result<Self> {
         let (id, base) = mesh_proxy::start(config.clone())?;
-        Ok(Self { id, base, config })
+        Ok(Self {
+            id,
+            base,
+            config,
+            prefix: None,
+        })
     }
 
     /// Literal-loopback capability prefix, valid only while this guard is alive.
@@ -420,7 +479,12 @@ impl MediaProxy {
     /// Map an admitted same-session media resource to the owned decoder route.
     pub fn url(&self, resource: &Url) -> Result<Url> {
         let path = self.config.path(resource)?;
-        if !mesh_proxy::media_path(&path) {
+        if !mesh_proxy::media_path(&path)
+            || self
+                .prefix
+                .as_ref()
+                .is_some_and(|prefix| !path.starts_with(prefix))
+        {
             return Err(err("Unsupported mesh media route."));
         }
         Url::parse(&format!("{}{path}", self.base))

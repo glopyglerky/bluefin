@@ -3,8 +3,7 @@
 const NAME='bluefin-tv-device-links-v1',LIMIT=262144,AAD=new TextEncoder().encode(NAME);
 const TIZEN_ID='BluefinTV1.app',TIZEN_PACKAGE='BluefinTV1',WEBOS_ID='org.bluefin.tv';
 let contextKey=null,mode=null,databasePromise,releaseLease,leaseHeld=false,retired=false,acquiring=null;
-function context(){
-  if(retired)throw Error('This Bluefin device owner has closed.');
+export function tvApplicationContext(){
   const url=new URL(globalThis.location?.href||''),base=new URL(globalThis.document?.baseURI||url.href);
   if(url.username||url.password||url.search||base.protocol!==url.protocol||base.host!==url.host||
      new URL('.',base).href!==new URL('.',url).href)throw Error('The Bluefin application location changed.');
@@ -28,6 +27,10 @@ function context(){
   const root=new URL('.',url).href,key=JSON.stringify([kind,appId,root]);
   if(contextKey!==null&&contextKey!==key)throw Error('The Bluefin application identity changed.');
   return {schema:1,kind,appId,root,key};
+}
+function context(){
+  if(retired)throw Error('This Bluefin device owner has closed.');
+  return tvApplicationContext();
 }
 export function tvDeviceContext(){
   const value=context();return JSON.stringify({schema:1,kind:value.kind,appId:value.appId});
@@ -131,7 +134,7 @@ function packagedPolicy(url){
     xhr.onprogress=event=>{if(event.loaded>8192){xhr.abort();finish(Error('Application relay policy size limit.'));}};
     xhr.onerror=xhr.ontimeout=xhr.onabort=()=>finish(Error('Packaged application relay policy is unavailable.'));
     xhr.onload=()=>{try{
-      context();
+      tvApplicationContext();
       if(![0,200].includes(xhr.status)||xhr.responseURL&&xhr.responseURL!==url||
          typeof xhr.responseText!=='string'||new TextEncoder().encode(xhr.responseText).length>8192)
         throw Error('Invalid packaged relay policy.');
@@ -141,7 +144,7 @@ function packagedPolicy(url){
   });
 }
 export async function readMeshPolicy(){
-  const value=context(),url=new URL('mesh-policy.json',value.root).href;
+  const value=tvApplicationContext(),url=new URL('mesh-policy.json',value.root).href;
   if(value.kind!=='https')return packagedPolicy(url);
   const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),10000);let reader;
   try{
@@ -150,7 +153,7 @@ export async function readMeshPolicy(){
     reader=response.body.getReader();const chunks=[];let size=0;
     for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;
       if(size>8192)throw Error('Application relay policy size limit.');chunks.push(part.value);}
-    context();const bytes=new Uint8Array(size);let at=0;
+    tvApplicationContext();const bytes=new Uint8Array(size);let at=0;
     for(const chunk of chunks){bytes.set(chunk,at);at+=chunk.byteLength;}
     return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
   }finally{clearTimeout(timer);abort.abort();try{await reader?.cancel();}catch(_){}}

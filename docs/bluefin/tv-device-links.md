@@ -44,6 +44,8 @@ Stop cancels decoder preparation, waits for the exact peer close and worker clea
 
 Build the narrow engine from the existing universal crate with --no-default-features --features tv-web-host --lib --target wasm32-unknown-unknown, using the normal locked build environment. The ordinary browser export module is excluded only for this feature; the protocol, journal and grant implementations are shared.
 
+Use Rust 1.99.1's shipped target features consistently. Disabling `reference-types`, `bulk-memory` or `multivalue` only in application flags does not remove those features from the shipped standard library and C objects, and can break the matching wasm-bindgen runtime. Record the actual linked module's feature requirements. This is not an MVP-only or old-firmware compatibility claim; the installed runtime must compile the qualified module. Unsupported runtimes fail with update/reinstallation guidance and have no alternative account transport.
+
 Run the pinned wasm-bindgen 0.2.126 tool with --target web. Then use:
 
 ~~~text
@@ -55,9 +57,9 @@ node apps/bluefin-smarttv/tools/stage-common.cjs \
   <tizen|webos|vizio|browser> <new-output>
 ~~~
 
-The bundler uses the retained Metro 0.83.8 and Babel 7.29.13 dependencies. It does not install packages or fetch code. It checks every generated import against the local input inventory, replaces the generated default WASM locator with an unusable sentinel, and produces a classic script. The application always supplies the exact local WASM bytes. This avoids relying on ESM imports from packaged file origins.
+The bundler uses the retained Metro 0.83.8, Babel 7.29.13 and hls.js 1.7.4 dependencies. It does not install packages or fetch code. It checks every generated import against the local input inventory, replaces the generated default WASM locator with an unusable sentinel, and produces a classic script. The application always supplies the exact local WASM bytes. This avoids relying on ESM imports from packaged file origins.
 
-The assembler includes the complete engine, existing portable TV policy WASM, exact light/dark fin PNGs, unchanged media worker, all catalog/Sports modules and the unchanged approved public relay policy. It refuses an existing output directory, missing source, changed engine bytes and symlinked inputs. Any private relay configuration remains a separately bound deployment input.
+The assembler includes the complete engine, existing portable TV policy WASM, exact light/dark fin PNGs, immutable media worker named from its served SHA-256, all catalog/Sports modules and the unchanged approved public relay policy. It refuses an existing output directory, missing source, changed engine bytes and symlinked inputs. Any private relay configuration remains a separately bound deployment input.
 
 The older Vizio staging entry point now also requires the qualified device-engine directory. Its output remains a hosted candidate; it is not a claim of Vizio partner signing or acceptance.
 
@@ -74,3 +76,14 @@ The focused fixtures cover native caller/root rejection, encrypted journal persi
 - [wasm-bindgen JavaScript snippets](https://wasm-bindgen.github.io/wasm-bindgen/reference/js-snippets.html): generated local snippet imports.
 - [Metro bundling API](https://metrobundler.dev/docs/api/): the existing one-shot runBuild interface.
 - [Babel 7 core API](https://v7.babeljs.io/docs/babel-core): source parsing and the bounded generated-locator AST transform.
+
+
+## Library account authority
+
+The same narrow engine now exports the library account Connect state machine
+and its captured PQ stream reader. [TV PQ account](tv-pq-account.md) describes
+the separate account installation journal, live caller authorization and media
+bounds. Direct device links and library sign-out are separate controls. The
+assembler rejects an older engine without the account exports or the original
+HLS license. Its receipt records the actual served worker, engine and dependency
+hashes; worker updates never transfer in-memory authority to an old page.

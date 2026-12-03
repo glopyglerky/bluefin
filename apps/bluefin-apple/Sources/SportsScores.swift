@@ -84,26 +84,66 @@ struct SportsDashboard: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
+                #if os(tvOS)
+                HStack(spacing: BluefinTVLayout.controlSpacing) {
+                    NavigationLink(destination: SportsDiscoveryView(sports: sports)) {
+                        Label("All sports", systemImage: "sportscourt")
+                    }
+                    .bluefinActionStyle()
+                    .accessibilityIdentifier("sportsExploreAll")
+                    NavigationLink(destination: SportsSettingsView(sports: sports)) {
+                        Label("Manage following", systemImage: "slider.horizontal.3")
+                    }.bluefinActionStyle()
+                    Spacer()
+                }.focusSection()
+                #else
                 NavigationLink(destination: SportsDiscoveryView(sports: sports)) {
                     Label("Explore all sports and competitions", systemImage: "sportscourt")
                         .font(.headline).frame(maxWidth: .infinity, minHeight: 52)
                 }.buttonStyle(.bordered).accessibilityIdentifier("sportsExploreAll")
+                #endif
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 18) {
                         ForEach(SportsScoreLeague.allCases) { item in
                             Button { league = item } label: {
+                                #if os(tvOS)
+                                if league == item { Label(item.title, systemImage: "checkmark") }
+                                else { Text(item.title) }
+                                #else
                                 Text(item.title).font(.subheadline.weight(.semibold)).padding(.horizontal, 18).padding(.vertical, 12)
                                     .background(league == item ? BluefinStyle.text.opacity(0.15) : .clear, in: Capsule())
-                            }.buttonStyle(.plain)
-                                .accessibilityAddTraits(league == item ? .isSelected : [])
+                                #endif
+                            }
+                            #if os(tvOS)
+                            .bluefinActionStyle(primary: league == item)
+                            #else
+                            .buttonStyle(.plain)
+                            #endif
+                            .accessibilityAddTraits(league == item ? .isSelected : [])
                         }
                     }
+                    #if os(tvOS)
+                    .padding(.vertical, 12)
+                    .focusSection()
+                    #endif
                 }
                 VStack(spacing: 0) {
                     VStack(spacing: 16) {
+                        #if os(tvOS)
+                        HStack(spacing: 12) {
+                            ForEach(SportsDay.allCases) { day in
+                                Button(day.rawValue) { selection.wrappedValue = day }
+                                    .bluefinTVChoice(selected: selection.wrappedValue == day)
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Schedule")
+                        .focusSection()
+                        #else
                         Picker("Schedule", selection: selection) {
                             ForEach(SportsDay.allCases) { Text($0.rawValue).tag($0) }
                         }.pickerStyle(.segmented)
+                        #endif
                         HStack {
                             Button { dayOffset = max(-365, dayOffset - 1) } label: {
                                 Image(systemName: "chevron.left").frame(width: 44, height: 44)
@@ -114,15 +154,28 @@ struct SportsDashboard: View {
                             Button { dayOffset = min(365, dayOffset + 1) } label: {
                                 Image(systemName: "chevron.right").frame(width: 44, height: 44)
                             }.accessibilityLabel("Next day")
-                        }.buttonStyle(.plain)
+                        }
+                        #if os(tvOS)
+                        .bluefinActionStyle()
+                        #else
+                        .buttonStyle(.plain)
+                        #endif
                         HStack {
                             Button { favoritesOnly.toggle() } label: {
                                 Label("Following", systemImage: favoritesOnly ? "star.fill" : "star").font(.headline)
-                            }.buttonStyle(.plain).accessibilityValue(favoritesOnly ? "Following teams and leagues" : "All games")
+                            }
+                            #if os(tvOS)
+                            .bluefinActionStyle(primary: favoritesOnly)
+                            #else
+                            .buttonStyle(.plain)
+                            #endif
+                            .accessibilityValue(favoritesOnly ? "Following teams and leagues" : "All games")
                             Spacer()
+                            #if !os(tvOS)
                             NavigationLink(destination: SportsSettingsView(sports: sports)) {
                                 Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
                             }.accessibilityLabel("Manage following")
+                            #endif
                         }
                     }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 6)
                     ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
@@ -159,10 +212,20 @@ struct SportsDashboard: View {
                 NavigationLink(destination: SportsGuideDashboard(sports: sports)) {
                     Label("Sports on your live TV", systemImage: "tv").font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 52)
-                }.buttonStyle(.bordered)
-            }.padding(20).frame(maxWidth: 960).frame(maxWidth: .infinity)
+                }.bluefinActionStyle()
+            }
+            #if os(tvOS)
+            .padding(.horizontal, BluefinTVLayout.contentInset)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            #else
+            .padding(20).frame(maxWidth: 960).frame(maxWidth: .infinity)
+            #endif
         }
-        .background(BluefinBackground()).navigationTitle("Sports")
+        .background(BluefinBackground())
+        #if !os(tvOS)
+        .navigationTitle("Sports")
+        #endif
         .modifier(MusicNavigationTitle(large: true))
         .sheet(item: $selected) { event in SportsEventView(event: event, sports: sports).environmentObject(store) }
         .task(id: store.accountContext) { await sports.connect(store.session) }
@@ -174,6 +237,7 @@ struct SportsDashboard: View {
             } while !Task.isCancelled
         }
         .bluefinRefresh { await scores.load(store: store, league: league, date: date) }
+        .onChange(of: active) { if !$0 { selected = nil } }
         .onChange(of: store.accountContext) { _ in selected = nil; favoritesOnly = false }
     }
 }

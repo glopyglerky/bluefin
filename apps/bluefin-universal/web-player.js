@@ -30,7 +30,7 @@ async function mediaWorker() {
     };
     const timer = setTimeout(() => {
       container.removeEventListener('controllerchange', onChange);
-      reject(Error('The media worker did not activate. Reload the page and try again.'));
+      reject(Error('Close all Bluefin tabs and windows, then reopen Bluefin to finish updating and resume playback.'));
     }, 5000);
     container.addEventListener('controllerchange', onChange);
     onChange();

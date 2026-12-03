@@ -1,9 +1,28 @@
-//! Native passkey policy shared by browser execution and boundary tests.
+//! Current key-enrollment policy and retained legacy credential boundary fixtures.
+use mesh_connect::{ConnectInvite, InviteIntent};
+
+pub(super) fn require_device_connection(invite: &ConnectInvite) -> Result<(), String> {
+    if invite.service != "bluefin/connect/1"
+        || !matches!(
+            invite.intent,
+            InviteIntent::DeviceConnect | InviteIntent::DeviceApproval
+        )
+    {
+        return Err("Ask a connected Bluefin app for a fresh Bluefin Connect code. Legacy sign-in and signup codes cannot start a new device connection.".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+#[cfg(test)]
 use mesh_connect::ServerAddress;
+#[cfg(test)]
 use serde_json::Value;
+#[cfg(test)]
 use url::Url;
 
+#[cfg(test)]
 fn handle(value: &Value) -> Result<[u8; 16], String> {
     let encoded = value
         .as_str()
@@ -22,6 +41,7 @@ fn handle(value: &Value) -> Result<[u8; 16], String> {
 
 /// The trusted distribution origin selects the credential provider. The pinned
 /// NAS and stable account binding independently select this NAS's credential.
+#[cfg(test)]
 pub(super) fn validate(
     options: &Value,
     page_origin: &str,
@@ -67,6 +87,7 @@ pub(super) fn validate(
 
 /// Check before preparing a durable Finish. A malicious NAS must never receive
 /// an assertion from another NAS sharing the same distribution RP.
+#[cfg(test)]
 pub(super) fn validate_response(
     kind: &str,
     response: &Value,
@@ -204,5 +225,39 @@ mod tests {
                 .is_err()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod device_connection_tests {
+    use super::*;
+    #[test]
+    fn only_explicit_key_connect_and_device_approval_skip_legacy_credentials() {
+        let mut invite = ConnectInvite {
+            authority_id: [1; 32],
+            authority_generation: 1,
+            authority_epoch: [2; 32],
+            endpoint_id: [3; 32],
+            server_certificate_sha256: [4; 32],
+            invitation_id: [5; 32],
+            secret: [6; 32],
+            expires_at_unix_ms: 1000,
+            service: "bluefin/connect/1".into(),
+            intent: InviteIntent::DeviceConnect,
+            account_hint: Some([1; 32]),
+            relay_urls: vec![],
+            direct_addresses: vec!["127.0.0.1:12345".parse().unwrap()],
+        };
+        for intent in [InviteIntent::DeviceConnect, InviteIntent::DeviceApproval] {
+            invite.intent = intent;
+            assert!(require_device_connection(&invite).is_ok());
+        }
+        for intent in [InviteIntent::Login, InviteIntent::Signup] {
+            invite.intent = intent;
+            assert!(require_device_connection(&invite).is_err());
+        }
+        invite.intent = InviteIntent::DeviceConnect;
+        invite.service = "bluefin/peer-link/2".into();
+        assert!(require_device_connection(&invite).is_err());
     }
 }

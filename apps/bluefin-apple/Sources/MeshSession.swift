@@ -71,10 +71,12 @@ struct MeshInvitePreview: Codable, Sendable {
     let service: String
     var recipientFingerprint: String?
     var deviceLabel: String?
+    var automaticReturn: Bool?
+    var requestHash: String?
 
     var expiration: Date { Date(timeIntervalSince1970: Double(expiresAtUnixMs) / 1_000) }
     var isDeviceRequest: Bool {
-        service == "bluefin/device-approval-request/1" && intent == "device_request"
+        ["bluefin/device-approval-request/1", "bluefin/device-approval-request/2"].contains(service) && intent == "device_request"
     }
 
     func requireDeviceRequest(now: Date = .now) throws -> String {
@@ -84,11 +86,99 @@ struct MeshInvitePreview: Codable, Sendable {
               let label = deviceLabel, !label.isEmpty, label.utf8.count <= 128,
               label.trimmingCharacters(in: .whitespacesAndNewlines) == label,
               !label.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
-              expiration > now, expiration.timeIntervalSince(now) <= 330 else {
+              expiration > now,
+              expiration.timeIntervalSince(now) <= Double(BluefinConnectionCodeWindow.twoHours.rawValue) + 30 else {
             throw BluefinError.message("This device request is invalid or expired. Show a new code on the receiving device.")
+        }
+        if service == "bluefin/device-approval-request/2" {
+            guard automaticReturn == true, let requestHash, MeshServerIdentity.valid(requestHash) else {
+                throw BluefinError.message("This device request is missing its secure return address.")
+            }
         }
         return label
     }
+}
+struct MeshApprovalReturnDelivery: Codable, Sendable, Equatable {
+    let requestHash: String
+    let deliveryId: String
+    let approvalHash: String
+    let code: String
+    let recipientFingerprint: String
+    let senderEndpointId: String
+    let senderCertificateSha256: String
+
+    func requireRequest(_ request: MeshInvitePreview) throws {
+        guard request.automaticReturn == true, request.requestHash == requestHash,
+              request.recipientFingerprint == recipientFingerprint,
+              [requestHash, deliveryId, approvalHash, recipientFingerprint,
+               senderEndpointId, senderCertificateSha256].allSatisfy(MeshServerIdentity.valid),
+              !code.isEmpty, code.utf8.count <= 2_048 else {
+            throw BluefinError.message("This approval does not match the receiving device request.")
+        }
+    }
+}
+struct MeshApprovalReturnStatus: Decodable, Sendable {
+    let state: String
+    let delivery: MeshApprovalReturnDelivery?
+
+    func requireRequest(_ request: MeshInvitePreview) throws {
+        guard ["waiting", "received", "persisted", "acknowledged", "expired", "cancelled"].contains(state),
+              state != "waiting" || delivery == nil,
+              !["received", "persisted", "acknowledged"].contains(state) || delivery != nil else {
+            throw BluefinError.message("The device approval returned an invalid state.")
+        }
+        try delivery?.requireRequest(request)
+    }
+}
+struct MeshApprovalReturnPrepared: Decodable, Sendable {
+    let request: MeshInvitePreview
+    let returnNonce: String
+    let status: MeshApprovalReturnStatus
+}
+struct MeshApprovalDeliveryResult: Decodable, Sendable {
+    let requestHash: String
+    let deliveryId: String
+    let approvalHash: String
+    let state: String
+}
+struct MeshApprovalEnrollment: Codable, Sendable {
+    let identity: MeshIdentity
+    let deviceLabel: String
+}
+/// This small journal owns only the return handshake. It never grants an account.
+/// The exact enrollment is also saved atomically in MeshPending before Persisted.
+struct MeshApprovalReturnJournal: Codable, Sendable {
+    let request: MeshInvitePreview
+    let returnNonce: String
+    var delivery: MeshApprovalReturnDelivery?
+    var enrollment: MeshApprovalEnrollment?
+    var completed: Bool?
+    var cancelled: Bool?
+}
+struct MeshApprovalIssuer: Codable, Sendable {
+    let server: String
+    let userId: String
+    let deviceId: String
+    let meshSessionId: String?
+    let companionGeneration: UUID?
+
+    init(_ session: AccountSession) {
+        server = session.server; userId = session.userId; deviceId = session.deviceId
+        meshSessionId = session.meshSessionId; companionGeneration = session.companionGeneration
+    }
+    func matches(_ session: AccountSession) -> Bool {
+        server == session.server && userId == session.userId && deviceId == session.deviceId &&
+            meshSessionId == session.meshSessionId && companionGeneration == session.companionGeneration
+    }
+}
+struct MeshApprovalDeliveryJournal: Codable, Sendable {
+    let request: MeshInvitePreview
+    let invitation: MeshIssuedInvite
+    let deliveryId: String
+    let installationDeviceId: String
+    let issuer: MeshApprovalIssuer
+    var approvalHash: String?
+    var cancelled: Bool?
 }
 struct MeshBeginResponse: Codable, Sendable {
     let challengeId: String
@@ -119,10 +209,14 @@ struct MeshCompletion: Codable, Sendable {
     var challengeId: String?
     var reason: MeshFinishRejectionReason?
 }
-struct MeshDeviceApprovalResult: Decodable, Sendable {
+struct MeshDeviceApprovalResult: Codable, Sendable {
     let kind: String
     let session: MeshCompletion?
     let serverAddress: MeshJSON?
+    var requestId: String?
+    var requestHash: String?
+    var invitationId: String?
+    var deviceFingerprint: String?
 }
 struct MeshSignupStatus: Codable, Sendable {
     let state: String
@@ -300,10 +394,12 @@ struct MeshPending: Codable {
     var reconnectTarget: MeshReconnectTarget?
     var deviceApprovalLabel: String?
     var deviceApprovalAddress: MeshJSON?
+    var enrollmentRejection: MeshDeviceApprovalResult?
+    var approvalReturn: MeshApprovalReturnJournal?
 }
 
-/// An installation key is separate from an Apple/WebAuthn passkey and from
-/// peer music sharing. The seed stays in this device's protected Keychain.
+/// Bluefin's installation identity is the primary Connect key. It is separate
+/// from peer music sharing and stays in this app's device-only protected Keychain.
 @MainActor enum MeshInstallationIdentity {
     private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -392,6 +488,50 @@ enum MeshPendingVault {
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw BluefinError.message("Your pending connection could not be removed.")
+        }
+    }
+}
+
+/// Receiver and sender journals are separate from both the installation key
+/// and account enrollment. Clearing a request can never delete the device key.
+enum MeshApprovalReturnVault {
+    enum Slot: String { case receiver, sender }
+    private static func query(_ slot: Slot) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "org.glopyglerky.bluefin.mesh.approval-return",
+         kSecAttrAccount as String: slot.rawValue, kSecAttrSynchronizable as String: false]
+    }
+    static func load<T: Decodable>(_ slot: Slot, as type: T.Type = T.self) throws -> T? {
+        var request = query(slot)
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data, data.count <= 65_536 else {
+            throw BluefinError.message("Unlock this device to resume its Bluefin approval.")
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+    static func save<T: Encodable>(_ value: T, in slot: Slot) throws {
+        let data = try JSONEncoder().encode(value)
+        guard data.count <= 65_536 else { throw BluefinError.message("The saved approval is too large.") }
+        let status = SecItemUpdate(query(slot) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var request = query(slot)
+            request[kSecValueData as String] = data
+            request[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            guard SecItemAdd(request as CFDictionary, nil) == errSecSuccess else {
+                throw BluefinError.message("Your Bluefin approval could not be saved securely.")
+            }
+        } else if status != errSecSuccess {
+            throw BluefinError.message("Your saved Bluefin approval could not be updated.")
+        }
+    }
+    static func clear(_ slot: Slot) throws {
+        let status = SecItemDelete(query(slot) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw BluefinError.message("Your saved Bluefin approval could not be removed.")
         }
     }
 }

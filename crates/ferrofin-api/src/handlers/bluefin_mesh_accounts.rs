@@ -219,15 +219,16 @@ pub struct Service {
     authority: [u8; 32],
     epoch: [u8; 32],
     generation: u64,
-    webauthn: Webauthn,
+    webauthn: Option<Webauthn>,
     native_passkeys: Option<native::Profile>,
     rp_id: String,
     origin: String,
-    browser_page: Url,
-    web_launch: WebLaunchBase,
+    browser_page: Option<Url>,
+    web_launch: Option<WebLaunchBase>,
     pending: Mutex<HashMap<String, Pending>>,
     gate: Mutex<()>,
     operations: Semaphore,
+    approval_return_identity: bluefin_mesh_connect::native::DeviceIdentity,
     // Test-only observation of the completed pre-store checks; no release hook.
     #[cfg(test)]
     relay_precheck: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
@@ -274,37 +275,58 @@ impl Service {
         web_launch_url: Option<&str>,
         native_config: Option<&NativePasskeyConfig>,
     ) -> Result<Arc<Self>, ApiError> {
-        let native_passkeys = native_config.map(native::Profile::new).transpose()?;
         if address.service != SERVICE {
             return Err(failed());
         }
-        let origin_url = Url::parse(published_url).map_err(|_| failed())?;
-        if origin_url.scheme() != "https"
-            || !origin_url.username().is_empty()
-            || origin_url.password().is_some()
-            || origin_url.query().is_some()
-            || origin_url.fragment().is_some()
-        {
+        let configuration =
+            configuration::Configuration::legacy(published_url, web_launch_url, native_config)?;
+        Self::activate(db, address, configuration).await
+    }
+
+    /// Activates built-in key Connect without requiring platform credentials.
+    /// A valid configured legacy credential provider remains available separately.
+    /// The fallback API origin is private routing metadata, never a URL to visit.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid mesh identity, an invalid explicit web launch, or unavailable
+    /// issuer storage/randomness. Missing or ineligible legacy credentials do not
+    /// prevent built-in key enrollment.
+    pub async fn new_for_builtin_keys(
+        db: Database,
+        published_url: Option<&str>,
+        address: ServerAddress,
+        web_launch_url: Option<&str>,
+        native_config: Option<&NativePasskeyConfig>,
+    ) -> Result<Arc<Self>, ApiError> {
+        address.validate().map_err(|_| failed())?;
+        if address.service != SERVICE {
             return Err(failed());
         }
-        let rp_id = origin_url.domain().ok_or_else(failed)?.to_owned();
-        let origin = origin_url.origin().ascii_serialization();
-        let webauthn = WebauthnBuilder::new(&rp_id, &Url::parse(&origin).map_err(|_| failed())?)
-            .map_err(|_| failed())?
-            .rp_name("Bluefin")
-            .build()
-            .map_err(|_| failed())?;
-        let mut browser_page = origin_url.clone();
-        browser_page
-            .path_segments_mut()
-            .map_err(|()| failed())?
-            .pop_if_empty()
-            .extend(["Bluefin", "Accounts", "Mesh", "Passkey"]);
-        let default_launch = format!("{origin}/web/bluefin/");
-        // Validate before activating a new epoch: a bad launch configuration
-        // must not retire the existing live issuer.
-        let web_launch = WebLaunchBase::parse(web_launch_url.unwrap_or(&default_launch))
-            .map_err(|_| failed())?;
+        let configuration = configuration::Configuration::builtin(
+            published_url,
+            &address,
+            web_launch_url,
+            native_config,
+        )?;
+        Self::activate(db, address, configuration).await
+    }
+
+    async fn activate(
+        db: Database,
+        address: ServerAddress,
+        configuration: configuration::Configuration,
+    ) -> Result<Arc<Self>, ApiError> {
+        let configuration::Configuration {
+            webauthn,
+            native_passkeys,
+            rp_id,
+            origin,
+            browser_page,
+            web_launch,
+        } = configuration;
+        let approval_return_identity =
+            bluefin_mesh_connect::native::DeviceIdentity::generate().map_err(storage)?;
         let epoch = random()?;
         let mut tx = db
             .writer()
@@ -343,6 +365,7 @@ impl Service {
             pending: Mutex::new(HashMap::new()),
             gate: Mutex::new(()),
             operations: Semaphore::new(16),
+            approval_return_identity,
             #[cfg(test)]
             relay_precheck: std::sync::Mutex::new(None),
             #[cfg(test)]
@@ -456,19 +479,24 @@ impl Service {
         } = presentation;
         let _gate = self.gate.lock().await;
         self.live().await?;
+        if matches!(intent, InviteIntent::Login | InviteIntent::Signup)
+            && self.webauthn.is_none()
+            && self.native_passkeys.is_none()
+        {
+            return Err(configuration::unavailable());
+        }
         let policy = self.policy(state).await?;
         let device_approval = intent == InviteIntent::DeviceApproval;
         if device_approval != device_fingerprint.is_some()
-            || (device_approval && lifetime > 300)
             || (!device_approval && device_request_expires.is_some())
         {
             return Err(ApiError::BadRequest(
-                "Import the receiving device's Bluefin request and approve it within five minutes."
+                "Import the receiving device's Bluefin request and approve it before it expires."
                     .into(),
             ));
         }
         match intent {
-            InviteIntent::Login | InviteIntent::DeviceApproval => {
+            InviteIntent::Login | InviteIntent::DeviceApproval | InviteIntent::DeviceConnect => {
                 let user = user.ok_or_else(failed)?;
                 self.account_allowed(state, user).await?;
             }
@@ -478,10 +506,18 @@ impl Service {
                 }
             }
         }
-        if !(30..=3600).contains(&lifetime) {
-            return Err(ApiError::BadRequest(
-                "Choose a code lifetime between 30 and 3600 seconds.".into(),
-            ));
+        let maximum = if matches!(
+            intent,
+            InviteIntent::DeviceApproval | InviteIntent::DeviceConnect
+        ) {
+            bluefin_mesh_connect::MAX_CONNECT_WINDOW_SECONDS
+        } else {
+            3600
+        };
+        if !(30..=maximum).contains(&lifetime) {
+            return Err(ApiError::BadRequest(format!(
+                "Choose a code lifetime between 30 and {maximum} seconds."
+            )));
         }
         let hint = user.map(|id| {
             let mut bytes = self.authority.to_vec();
@@ -521,7 +557,7 @@ impl Service {
         self.live_tx(&mut tx).await?;
         let changed=sqlx::query("INSERT INTO BluefinMeshInvites(Id,Epoch,CapsuleHash,Intent,UserId,Expires,State,DeviceApprovalFingerprint) SELECT ?,?,?,?,?,?,'issued',? WHERE (SELECT COUNT(*) FROM BluefinMeshInvites)<?")
             .bind(invite.invitation_id.to_vec()).bind(self.epoch.to_vec()).bind(digest(code.as_bytes()).to_vec())
-            .bind(match intent { InviteIntent::Login | InviteIntent::DeviceApproval => "login", InviteIntent::Signup => "signup" })
+            .bind(match intent { InviteIntent::Login | InviteIntent::DeviceApproval | InviteIntent::DeviceConnect => "login", InviteIntent::Signup => "signup" })
             .bind(user.map(guid_to_db)).bind(i64::try_from(invite.expires_at_unix_ms).map_err(storage)?).bind(device_fingerprint.map(|key| key.to_vec())).bind(MAX_RECORDS)
             .execute(&mut *tx).await.map_err(storage)?.rows_affected();
         if changed != 1 {
@@ -546,18 +582,27 @@ impl Service {
         } = presentation;
         let web_link = self
             .web_launch
-            .invitation_url(invite)
+            .as_ref()
+            .map(|base| base.invitation_url(invite))
+            .transpose()
             .map_err(|_| failed())?;
         let native_link = format!("bluefin://connect/{code}");
+        let link = web_link.as_deref().unwrap_or(&native_link);
         // Prepare every representation before committing an invitation that
         // could otherwise be stranded by an image/URL size failure.
-        let mut response = json!({"code":code,"link":web_link,"webLink":web_link,"nativeLink":native_link,
+        let mut response = json!({"code":code,"link":link,"nativeLink":native_link,
             "appearance":appearance,"expiresAtUnixMs":invite.expires_at_unix_ms,
-            "intent":match invite.intent {InviteIntent::Login=>"login",InviteIntent::Signup=>"signup",InviteIntent::DeviceApproval=>"device_approval"},"singleUse":true,"handle":hex(&invite.invitation_id)});
+            "intent":match invite.intent {InviteIntent::Login=>"login",InviteIntent::Signup=>"signup",InviteIntent::DeviceApproval=>"device_approval",InviteIntent::DeviceConnect=>"device_connect"},"singleUse":true,"handle":hex(&invite.invitation_id)});
+        if let Some(web_link) = web_link {
+            response["webLink"] = json!(web_link);
+        }
+        if invite.intent == InviteIntent::DeviceApproval {
+            response["approvalHash"] = json!(hex(&digest(code.as_bytes())));
+        }
         if include_images {
             use base64_022::Engine;
             let theme = QrTheme::for_appearance(appearance);
-            let renderer = QrRenderer::new(&web_link).map_err(|_| failed())?;
+            let renderer = QrRenderer::new(&native_link).map_err(|_| failed())?;
             response["pngBase64"] = Value::String(
                 base64_022::engine::general_purpose::STANDARD
                     .encode(renderer.png(&theme).map_err(|_| failed())?),
@@ -645,7 +690,7 @@ impl Service {
         }
         let bound: Option<String> = row.get("UserId");
         match invite.intent {
-            InviteIntent::Login | InviteIntent::DeviceApproval => {
+            InviteIntent::Login | InviteIntent::DeviceApproval | InviteIntent::DeviceConnect => {
                 let user =
                     Uuid::parse_str(bound.as_deref().ok_or_else(failed)?).map_err(|_| failed())?;
                 self.account_allowed(state, user).await?;
@@ -680,7 +725,7 @@ impl Service {
         let current=sqlx::query("SELECT UserId,Expires FROM BluefinMeshInvites WHERE Id=? AND Epoch=? AND CapsuleHash=? AND Intent=? AND State='issued'")
             .bind(invite.invitation_id.to_vec()).bind(self.epoch.to_vec())
             .bind(digest(code.as_bytes()).to_vec())
-            .bind(match invite.intent { InviteIntent::Login | InviteIntent::DeviceApproval => "login", InviteIntent::Signup => "signup" })
+            .bind(match invite.intent { InviteIntent::Login | InviteIntent::DeviceApproval | InviteIntent::DeviceConnect => "login", InviteIntent::Signup => "signup" })
             .fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(used)?;
         if current.get::<Option<String>, _>("UserId") != bound {
             return Err(used());
@@ -743,6 +788,9 @@ impl Service {
             .operations
             .try_acquire()
             .map_err(|_| ApiError::ServiceUnavailable("Please retry shortly.".into()))?;
+        if input["body"]["type"] == "device_enroll_resolve" {
+            return self.resolve_device_enrollment(state, peer, input).await;
+        }
         if input["body"]["type"] == "passkey_options" {
             return native::options(self, state, peer, input).await;
         }
@@ -773,7 +821,7 @@ impl Service {
                 invitation,
                 device_label,
             } => {
-                self.enroll_approved_device(
+                self.enroll_device(
                     state,
                     peer,
                     request_id,
@@ -844,6 +892,12 @@ impl Service {
             .bind(request_id.to_vec()).fetch_optional(self.db.pool()).await.map_err(storage)? {
             if row.get::<Vec<u8>,_>("DevicePublicKey")!=peer || row.get::<Vec<u8>,_>("RequestHash")!=request_hash {return Err(failed());}
             let saved:Value=serde_json::from_str(&row.get::<String,_>("Response")).map_err(storage)?;
+            if saved["body"]["type"]=="device_enroll_rejected" {
+                let typed:Envelope<Response>=serde_json::from_value(saved.clone()).map_err(storage)?;
+                typed.require_version().map_err(|_|failed())?;
+                if !typed.body.verified_device_enroll_rejection(request,peer).map_err(|_|failed())? {return Err(failed());}
+                return Ok(Some(saved));
+            }
             if saved["body"]["type"]=="finish_rejected" {
                 let typed:Envelope<Response>=serde_json::from_value(saved.clone()).map_err(storage)?;
                 typed.require_version().map_err(|_|failed())?;
@@ -872,7 +926,7 @@ impl Service {
         }
         Ok(None)
     }
-    async fn enroll_approved_device(
+    async fn enroll_device(
         &self,
         state: &AppState,
         peer: &[u8],
@@ -884,11 +938,13 @@ impl Service {
         let _policy_gate = state.account_gate.lock().await;
         let row = self.invite_row(&invite).await?;
         let fingerprint = digest(peer);
+        let expected_fingerprint = match invite.intent {
+            InviteIntent::DeviceApproval => Some(fingerprint.to_vec()),
+            InviteIntent::DeviceConnect => None,
+            InviteIntent::Login | InviteIntent::Signup => return Err(failed()),
+        };
         if row.get::<String, _>("State") != "issued"
-            || row
-                .get::<Option<Vec<u8>>, _>("DeviceApprovalFingerprint")
-                .as_deref()
-                != Some(fingerprint.as_slice())
+            || row.get::<Option<Vec<u8>>, _>("DeviceApprovalFingerprint") != expected_fingerprint
         {
             return Err(used());
         }
@@ -921,13 +977,13 @@ impl Service {
             "UPDATE BluefinMeshInvites
              SET State='consumed',OutcomeId=?,ClaimedDevice=?,ClaimRequestId=?,ClaimRequestHash=?
              WHERE Id=? AND Epoch=? AND CapsuleHash=? AND Intent='login' AND UserId=?
-               AND State='issued' AND Expires>? AND DeviceApprovalFingerprint=?
+               AND State='issued' AND Expires>? AND DeviceApprovalFingerprint IS ?
                AND NOT EXISTS(SELECT 1 FROM Permissions WHERE UserId=BluefinMeshInvites.UserId AND Kind=? AND Value!=0)
                AND EXISTS(SELECT 1 FROM Permissions WHERE UserId=BluefinMeshInvites.UserId AND Kind=? AND Value!=0)",
         )
         .bind(&session_id).bind(peer).bind(request_id.to_vec()).bind(request_hash.to_vec())
         .bind(invite.invitation_id.to_vec()).bind(self.epoch.to_vec()).bind(digest(code.as_bytes()).to_vec())
-        .bind(user_id).bind(now()).bind(fingerprint.to_vec())
+        .bind(user_id).bind(now()).bind(expected_fingerprint)
         .bind(i32::from(PermissionKind::IsDisabled)).bind(i32::from(PermissionKind::EnableRemoteAccess))
         .execute(&mut *tx).await.map_err(storage)?.rows_affected();
         if changed != 1 {
@@ -950,6 +1006,11 @@ impl Service {
         label: String,
         name: Option<String>,
     ) -> Result<Value, ApiError> {
+        self.ceremony_owner(false)?;
+        let browser_page = self
+            .browser_page
+            .as_ref()
+            .ok_or_else(configuration::unavailable)?;
         let DeviceRequest {
             peer,
             request_id,
@@ -982,7 +1043,7 @@ impl Service {
         let (public, ceremony, kind) = self.begin_ceremony(state, &invite, &row, name).await?;
         let challenge = hex(&random()?);
         let browser_secret = hex(&random()?);
-        let browser_url = format!("{}#{}.{}", self.browser_page, challenge, browser_secret);
+        let browser_url = format!("{}#{}.{}", browser_page, challenge, browser_secret);
         let expires = std::cmp::min(
             now() + 300_000,
             i64::try_from(invite.expires_at_unix_ms).map_err(|_| used())?,
@@ -1047,7 +1108,7 @@ impl Service {
         name: Option<String>,
     ) -> Result<(Value, Ceremony, &'static str), ApiError> {
         let result = match invite.intent {
-            InviteIntent::DeviceApproval => return Err(failed()),
+            InviteIntent::DeviceApproval | InviteIntent::DeviceConnect => return Err(failed()),
             InviteIntent::Login => {
                 if name.is_some() {
                     return Err(failed());
@@ -1064,7 +1125,7 @@ impl Service {
                     )
                 } else {
                     let (public, private) = self
-                        .webauthn
+                        .ceremony_owner(false)?
                         .start_passkey_authentication(&keys)
                         .map_err(|_| failed())?;
                     (
@@ -1100,7 +1161,7 @@ impl Service {
                     ));
                 }
                 let (public, private) = self
-                    .webauthn
+                    .ceremony_owner(false)?
                     .start_passkey_registration(credential_user, &name, &display, None)
                     .map_err(|_| failed())?;
                 (
@@ -1962,7 +2023,7 @@ async fn issue(
     let own = auth.user.as_ref().and_then(|u| Uuid::parse_str(&u.id).ok());
     let admin = is_administrator_identity(&state, &auth).await?;
     let account = match input.intent {
-        InviteIntent::DeviceApproval => {
+        InviteIntent::DeviceApproval | InviteIntent::DeviceConnect => {
             if auth.is_api_key || (input.account_id.is_some() && input.account_id != own) {
                 return Err(failed());
             }
@@ -2105,6 +2166,7 @@ async fn invite_status(
 pub(crate) fn routes() -> Router<AppState> {
     web::routes()
         .merge(device_requests::routes())
+        .merge(super::bluefin_device_links::routes())
         .route("/Bluefin/Accounts/Mesh/Invite", post(issue))
         .route("/Bluefin/Accounts/Mesh/Invites/{id}", get(invite_status))
         .route("/Bluefin/Accounts/Mesh/Requests", get(requests))
@@ -2149,6 +2211,9 @@ mod qr_presentation_tests {
     }
 }
 
+#[path = "bluefin_mesh_configuration.rs"]
+mod configuration;
+
 #[path = "bluefin_mesh_web.rs"]
 mod web;
 
@@ -2167,3 +2232,6 @@ mod expired_finish;
 
 #[path = "bluefin_mesh_device_requests.rs"]
 mod device_requests;
+
+#[path = "bluefin_mesh_device_enrollment.rs"]
+mod device_enrollment;

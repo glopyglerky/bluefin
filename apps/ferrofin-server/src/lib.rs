@@ -733,16 +733,11 @@ async fn serve_once(
     boot_stage(started, "admin seeded");
     let mesh = if let Some(mesh_config) = mesh_config {
         let result = async {
-            let published_url = config
-                .published_url
-                .as_deref()
-                .or_else(|| mesh_config.native_passkeys.as_ref().map(|profile| profile.origin.as_str()))
-                .context("mesh passkeys require a native distribution profile or configured HTTPS relying party")?;
             let bound = mesh_connect::Bound::bind(mesh_config).await?;
             let account =
-                match ferrofin_api::handlers::bluefin_mesh_accounts::Service::new_with_native_passkeys(
+                match ferrofin_api::handlers::bluefin_mesh_accounts::Service::new_for_builtin_keys(
                     db.clone(),
-                    published_url,
+                    config.published_url.as_deref(),
                     bound.address()?,
                     mesh_config.web_launch_url.as_deref(),
                     mesh_config.native_passkeys.as_ref(),
@@ -755,12 +750,23 @@ async fn serve_once(
                         return Err(anyhow::Error::from(error));
                     }
                 };
-            Ok::<_, anyhow::Error>((bound, account))
+            let device_links = match bound.device_links(db.clone(), mesh_config).await {
+                Ok(links) => links,
+                Err(error) => {
+                    bound.close().await;
+                    return Err(error);
+                }
+            };
+            Ok::<_, anyhow::Error>((bound, account, device_links))
         }
         .await;
         match result {
-            Ok((bound, account)) => {
-                wired.state = wired.state.clone().with_mesh_accounts(account);
+            Ok((bound, account, device_links)) => {
+                wired.state = wired
+                    .state
+                    .clone()
+                    .with_mesh_accounts(account)
+                    .with_device_links(device_links);
                 Some(bound)
             }
             Err(error) => {

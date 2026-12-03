@@ -6,7 +6,11 @@ let databasePromise;
 // the page never touches IndexedDB or asks for storage permissions.
 let storageMode = 'memory';
 let memoryJournal = {revision:0,value:null};
+let memoryInstallation = null;
+let memoryOutbox = {revision:0,value:null};
 let journalTouched = false;
+let accountRevision = 0;
+export function meshAccountRevision(){return Number.isSafeInteger(accountRevision)?accountRevision:NaN;}
 export async function selectMeshStorage(remember) {
   if (typeof remember !== 'boolean') throw Error('Invalid connection storage choice');
   const next = remember ? 'persistent' : 'memory';
@@ -15,8 +19,10 @@ export async function selectMeshStorage(remember) {
     const current = storageMode === 'memory' ? memoryJournal : JSON.parse(await loadPersistentMeshVault());
     if (current.value !== null) throw Error('A connection is already active in this tab');
   }
+  const pending=storageMode==='memory'?memoryOutbox:JSON.parse(await loadPersistentRecord('approval-outbox','bluefin-mesh-approval-outbox-v1'));
+  if(pending.value!==null)throw Error('Resume the saved approval delivery before changing storage');
   if (remember) {await database();persistentLifecycle();} // Explicit opt-in only; failures stay visible.
-  storageMode=next;journalTouched=false;
+  storageMode=next;journalTouched=false;accountRevision++;
 }
 export async function loadMeshVault() {
   journalTouched=true;
@@ -28,13 +34,55 @@ export async function saveMeshVault(expected, serialized) {
       || (serialized !== null && (typeof serialized !== 'string' || !serialized.length
           || new TextEncoder().encode(serialized).byteLength > journalLimit))) throw Error('Invalid connection journal');
   journalTouched=true;
-  if (storageMode === 'persistent') return savePersistentMeshVault(expected,serialized);
+  if (storageMode === 'persistent') {await savePersistentMeshVault(expected,serialized);accountRevision++;return;}
   if (memoryJournal.revision !== expected) throw Error('Connection changed in this tab');
-  memoryJournal={revision:expected+1,value:serialized};
+  memoryJournal={revision:expected+1,value:serialized};accountRevision++;
+}
+// A separate installation record survives normal journal clear and sign-out.
+// Rust owns seed generation and validation; this binding only protects bytes.
+export async function loadOrCreateMeshInstallation(candidate) {
+  if (typeof candidate !== 'string' || !candidate.length ||
+      new TextEncoder().encode(candidate).byteLength > 1024)
+    throw Error('Invalid Bluefin installation key');
+  if (storageMode === 'memory') return memoryInstallation ??= candidate;
+  const db=await database(), secret=await key(db), storeName='installation';
+  const read=()=>request(db.transaction('vault').objectStore('vault').get(storeName));
+  let record=await read();
+  if (!record) {
+    const iv=crypto.getRandomValues(new Uint8Array(12)), plain=new TextEncoder().encode(candidate);
+    let bytes;
+    try {bytes=await crypto.subtle.encrypt({
+      name:'AES-GCM',iv,additionalData:new TextEncoder().encode('bluefin-mesh-installation-v1')
+    },secret,plain);} finally {plain.fill(0);}
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction('vault','readwrite');
+      const timer=setTimeout(()=>{try{tx.abort();}catch(_){}reject(Error('Installation key storage did not respond'));},5000);
+      tx.objectStore('vault').add({version:1,iv,bytes},storeName);
+      tx.oncomplete=()=>{clearTimeout(timer);resolve();};
+      // A competing tab may have installed the origin's key first. Read its
+      // actual committed record; never replace it with this candidate.
+      tx.onabort=()=>{clearTimeout(timer);resolve();};
+      tx.onerror=event=>event.preventDefault();
+    });
+    record=await read();
+  }
+  if (!record || record.version!==1 || !(record.bytes instanceof ArrayBuffer) ||
+      record.bytes.byteLength>1040 || !(record.iv instanceof Uint8Array) || record.iv.byteLength!==12)
+    throw Error('The protected Bluefin installation key is invalid');
+  const plain=new Uint8Array(await crypto.subtle.decrypt({
+    name:'AES-GCM',iv:record.iv,additionalData:new TextEncoder().encode('bluefin-mesh-installation-v1')
+  },secret,record.bytes));
+  try {return new TextDecoder('utf-8',{fatal:true}).decode(plain);}
+  finally {plain.fill(0);}
 }
 export function meshRemembered() {return storageMode === 'persistent';}
 export function clearEphemeralMeshVault() {
-  if (storageMode === 'memory') memoryJournal={revision:memoryJournal.revision+1,value:null};
+  accountRevision++;
+  if (storageMode === 'memory') {
+    memoryJournal={revision:memoryJournal.revision+1,value:null};
+    memoryInstallation=null;
+    memoryOutbox={revision:memoryOutbox.revision+1,value:null};
+  }
 }
 
 const request = value => new Promise((resolve,reject) => {
@@ -78,20 +126,20 @@ async function key(db) {
   if (!stored) throw Error('Protected connection key unavailable');
   return stored;
 }
-async function loadPersistentMeshVault() {
+async function loadPersistentRecord(recordName, aad) {
   const db = await database(), secret = await key(db);
-  const record = await request(db.transaction('vault').objectStore('vault').get('record'));
+  const record = await request(db.transaction('vault').objectStore('vault').get(recordName));
   if (!record) return JSON.stringify({revision:0,value:null});
   if (!Number.isSafeInteger(record.revision) || record.revision < 1) throw Error('Invalid connection journal');
   if (record.bytes === null) return JSON.stringify({revision:record.revision,value:null});
   if (!(record.bytes instanceof ArrayBuffer) || record.bytes.byteLength > journalLimit + 16
       || !(record.iv instanceof Uint8Array) || record.iv.byteLength !== 12) throw Error('Invalid connection journal');
   const bytes = new Uint8Array(await crypto.subtle.decrypt(
-    {name:'AES-GCM',iv:record.iv,additionalData:new TextEncoder().encode('bluefin-mesh-v1')},secret,record.bytes));
+    {name:'AES-GCM',iv:record.iv,additionalData:new TextEncoder().encode(aad)},secret,record.bytes));
   try {return JSON.stringify({revision:record.revision,value:new TextDecoder('utf-8',{fatal:true}).decode(bytes)});}
   finally {bytes.fill(0);}
 }
-async function savePersistentMeshVault(expected, serialized) {
+async function savePersistentRecord(recordName, aad, expected, serialized) {
   if (!Number.isSafeInteger(expected) || expected < 0 || expected >= Number.MAX_SAFE_INTEGER) throw Error('Invalid connection revision');
   const db = await database(), secret = await key(db);
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -100,20 +148,36 @@ async function savePersistentMeshVault(expected, serialized) {
     const plain = new TextEncoder().encode(serialized);
     if (!plain.byteLength || plain.byteLength > journalLimit) {plain.fill(0);throw Error('Connection journal limit');}
     try {bytes = await crypto.subtle.encrypt(
-      {name:'AES-GCM',iv,additionalData:new TextEncoder().encode('bluefin-mesh-v1')},secret,plain);}
+      {name:'AES-GCM',iv,additionalData:new TextEncoder().encode(aad)},secret,plain);}
     finally {plain.fill(0);}
   }
   return new Promise((resolve,reject) => {
     const transaction = db.transaction('vault','readwrite'), store = transaction.objectStore('vault');
-    const old = store.get('record');
+    const old = store.get(recordName);
     old.onsuccess = () => {
       if ((old.result?.revision || 0) !== expected) {transaction.abort();return;}
-      store.put({revision:expected+1,iv,bytes},'record');
+      store.put({revision:expected+1,iv,bytes},recordName);
     };
     transaction.oncomplete = () => {persistentLifecycle()?.postMessage({type:"journal"});resolve();};
     transaction.onabort = () => reject(Error('Connection changed in another tab. Resume the saved connection.'));
     transaction.onerror = () => reject(Error('Connection could not be saved'));
   });
+}
+async function loadPersistentMeshVault() {return loadPersistentRecord('record','bluefin-mesh-v1');}
+async function savePersistentMeshVault(expected, serialized) {
+  return savePersistentRecord('record','bluefin-mesh-v1',expected,serialized);
+}
+export async function loadMeshApprovalOutbox() {
+  if (storageMode==='persistent') return loadPersistentRecord('approval-outbox','bluefin-mesh-approval-outbox-v1');
+  return JSON.stringify(memoryOutbox);
+}
+export async function saveMeshApprovalOutbox(expected, serialized) {
+  if (!Number.isSafeInteger(expected)||expected<0||expected>=Number.MAX_SAFE_INTEGER||
+      (serialized!==null&&(typeof serialized!=='string'||!serialized.length||new TextEncoder().encode(serialized).byteLength>journalLimit)))
+    throw Error('Invalid saved approval delivery');
+  if (storageMode==='persistent') return savePersistentRecord('approval-outbox','bluefin-mesh-approval-outbox-v1',expected,serialized);
+  if (memoryOutbox.revision!==expected) throw Error('Approval delivery changed in this tab');
+  memoryOutbox={revision:expected+1,value:serialized};
 }
 export function takeMeshLaunch() {
   return globalThis.takeBluefinLaunch?.() || '';
@@ -269,6 +333,7 @@ function persistentLifecycle() {
 function stopOutput(handle) {dispatchEvent(new CustomEvent('bluefin-mesh-retired',{detail:handle}));}
 export function setMeshLifecycleHandler(handler) { lifecycleHandler=handler; }
 export function notifyMeshRetiring(handle) {
+  accountRevision++;
   stopOutput(handle);
   if (storageMode === 'persistent') persistentLifecycle()?.postMessage({type:'retire',handle});
 }
@@ -278,8 +343,8 @@ function receiveLifecycle(event) {
   const value=event.data;
   if (value?.type === 'retire' && typeof value.handle === 'string'
       && /^bluefin-mesh-v1:[a-f0-9]{64}$/.test(value.handle)) {
-    stopOutput(value.handle);lifecycleHandler?.(value.handle).catch(()=>{});
-  } else if (value?.type === 'journal') {lifecycleHandler?.('').catch(()=>{});}
+    accountRevision++;stopOutput(value.handle);lifecycleHandler?.(value.handle).catch(()=>{});
+  } else if (value?.type === 'journal') {accountRevision++;lifecycleHandler?.('').catch(()=>{});}
 }
 document.addEventListener('visibilitychange',()=>{
   if (document.visibilityState === 'visible') lifecycleHandler?.('').catch(()=>{});

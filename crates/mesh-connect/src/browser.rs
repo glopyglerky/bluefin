@@ -1,10 +1,26 @@
 //! Browser iroh transport with the same strict pinned PQ inner TLS profile.
 //! The outer transport is relay-only. No certificate bypass, public discovery,
 //! default relay, or HTTP credential fallback is provided.
+#[path = "approval_return_runtime.rs"]
+pub mod approval_return;
 #[path = "device_link_runtime.rs"]
 pub mod device_link;
 #[path = "native/identity.rs"]
 mod identity;
+#[path = "native/installation.rs"]
+mod installation;
+#[cfg(feature = "mesh-protocols")]
+#[path = "native/mesh_blobs.rs"]
+pub mod mesh_blobs;
+#[cfg(feature = "mesh-protocols")]
+#[path = "native/mesh_gossip.rs"]
+pub mod mesh_gossip;
+#[cfg(feature = "mesh-protocols")]
+#[path = "native/mesh_protocol_platform.rs"]
+mod mesh_protocol_platform;
+#[cfg(feature = "mesh-protocols")]
+#[path = "native/mesh_runtime.rs"]
+pub mod mesh_runtime;
 #[path = "peer_media_runtime.rs"]
 pub mod peer_media;
 #[path = "native/tls.rs"]
@@ -53,7 +69,7 @@ fn quic_transport() -> iroh::endpoint::QuicTransportConfig {
 
 /// The trusted HTTPS application's independent relay policy. An invitation
 /// supplies routing hints only and cannot populate this allowlist.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelayPolicy {
     allowed: BTreeSet<String>,
 }
@@ -129,6 +145,7 @@ pub fn now_ms() -> Result<u64> {
 #[derive(Clone)]
 pub struct PqcEndpoint {
     endpoint: Endpoint,
+    lease: Arc<installation::Lease>,
     identity: DeviceIdentity,
     relay_policy: RelayPolicy,
     service: Option<String>,
@@ -140,19 +157,15 @@ impl PqcEndpoint {
         relay_policy: RelayPolicy,
     ) -> Result<Self> {
         tls::provider()?;
-        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal)
-            .clear_address_lookup()
-            .clear_relay_transports()
-            .relay_mode(relay_policy.mode()?)
-            // Each tab/endpoint has its own relay registration. The stable
-            // device identity is authenticated by the inner pinned PQ TLS layer.
-            // Reusing the outer key would let restored tabs displace one another.
-            .transport_config(quic_transport())
-            .bind()
-            .await
-            .map_err(|_| Error::Network)?;
+        // Account tabs do not own the exclusive installation identity lease.
+        // Keep their outer identity ephemeral; the inner PQ identity is pinned.
+        let lease =
+            installation::acquire(iroh::SecretKey::generate(), &relay_policy, None, true, None)
+                .await?;
+        let endpoint = lease.endpoint();
         Ok(Self {
             endpoint,
+            lease,
             identity: identity.clone(),
             relay_policy,
             service: None,
@@ -194,22 +207,13 @@ impl PqcEndpoint {
             }
             None => None,
         };
-        let endpoint = Endpoint::builder(iroh::endpoint::presets::Minimal)
-            .clear_address_lookup()
-            .clear_relay_transports()
-            .secret_key(identity.iroh_secret()?)
-            .relay_mode(relay_policy.mode()?)
-            .transport_config(quic_transport())
-            .alpns(
-                service
-                    .map(|s| vec![s.as_bytes().to_vec()])
-                    .unwrap_or_default(),
-            )
-            .bind()
-            .await
-            .map_err(|_| Error::Network)?;
+        let lease =
+            installation::acquire(identity.iroh_secret()?, &relay_policy, None, true, service)
+                .await?;
+        let endpoint = lease.endpoint();
         Ok(Self {
             endpoint,
+            lease,
             identity: identity.clone(),
             relay_policy,
             service: service.map(str::to_owned),
@@ -217,6 +221,9 @@ impl PqcEndpoint {
         })
     }
     async fn ready_peer_address(&self) -> Result<ServerAddress> {
+        if self.is_closed() {
+            return Err(Error::Closed);
+        }
         // A browser has no UDP route. It must have an approved registered relay
         // before presenting a code that another installation can reach.
         timeout(HANDSHAKE_TIMEOUT, self.endpoint.online())
@@ -249,9 +256,10 @@ impl PqcEndpoint {
     pub async fn incoming(&self) -> Result<PendingConnection> {
         let config = self.server_config.clone().ok_or(Error::ServiceMismatch)?;
         let service = self.service.clone().ok_or(Error::ServiceMismatch)?;
-        let incoming = self.endpoint.accept().await.ok_or(Error::Closed)?;
+        let (incoming, owner) = self.lease.incoming().await?;
         Ok(PendingConnection {
             incoming,
+            owner,
             endpoint: self.endpoint.clone(),
             config,
             service,
@@ -263,6 +271,30 @@ impl PqcEndpoint {
     pub fn endpoint_id(&self) -> [u8; 32] {
         *self.endpoint.id().as_bytes()
     }
+    pub fn is_closed(&self) -> bool {
+        self.lease.is_closed()
+    }
+
+    pub fn certificate_sha256(&self) -> [u8; 32] {
+        self.identity.certificate_sha256()
+    }
+
+    /// A saved descriptor retains the installation's admitted relay routes
+    /// across reconnects. New listeners first await live relay registration.
+    pub fn server_address(&self) -> Result<ServerAddress> {
+        if self.is_closed() {
+            return Err(Error::Closed);
+        }
+        let address = ServerAddress {
+            endpoint_id: self.endpoint_id(),
+            server_certificate_sha256: self.certificate_sha256(),
+            service: self.service.clone().ok_or(Error::ServiceMismatch)?,
+            relay_urls: self.relay_policy.allowed.iter().cloned().collect(),
+            direct_addresses: Vec::new(),
+        };
+        address.validate()?;
+        Ok(address)
+    }
 
     pub async fn connect(&self, invite: &ConnectInvite) -> Result<PqcConnection> {
         invite.validate_at(now_ms()?)?;
@@ -270,6 +302,9 @@ impl PqcEndpoint {
     }
 
     pub async fn connect_server(&self, address: &ServerAddress) -> Result<PqcConnection> {
+        if self.is_closed() {
+            return Err(Error::Closed);
+        }
         let peer = self.relay_policy.peer(address)?;
         let id =
             EndpointId::from_bytes(&address.endpoint_id).map_err(|_| Error::InvalidIdentity)?;
@@ -290,6 +325,7 @@ impl PqcEndpoint {
                 outer.close(1u32.into(), b"authentication failed");
                 return Err(Error::Authentication);
             }
+            let owner = self.lease.track(&outer)?;
             let (send, recv) = outer.open_bi().await.map_err(|_| Error::Network)?;
             let name = rustls::pki_types::ServerName::try_from(tls::SERVER_NAME)
                 .map_err(|_| Error::InvalidIdentity)?;
@@ -311,6 +347,7 @@ impl PqcEndpoint {
                 stream: TlsStream::Client(stream),
                 outer,
                 _endpoint: self.endpoint.clone(),
+                _owner: owner,
                 binding,
                 peer_device: None,
                 failed: false,
@@ -328,7 +365,7 @@ impl PqcEndpoint {
     }
 
     pub async fn close(&self) {
-        self.endpoint.close().await;
+        self.lease.close().await;
     }
 }
 
@@ -360,24 +397,33 @@ impl AuthenticatedDevice {
 /// An unverified incoming transport. It has no device identity and cannot
 /// carry application frames until authenticate completes the full PQ handshake.
 pub struct PendingConnection {
-    incoming: iroh::endpoint::Incoming,
+    incoming: iroh::endpoint::Connection,
+    owner: installation::ChannelOwner,
     endpoint: Endpoint,
     config: Arc<rustls::ServerConfig>,
     service: String,
 }
 impl PendingConnection {
+    /// Untrusted outer transport key for rate limiting only. Application
+    /// authorization still requires the complete inner PQ authentication.
+    pub(crate) fn remote_endpoint_id(&self) -> [u8; 32] {
+        *self.incoming.remote_id().as_bytes()
+    }
+
     pub fn refuse(self) {
-        self.incoming.refuse();
+        self.incoming
+            .close(1u32.into(), b"service admission refused");
     }
     pub async fn authenticate(self) -> Result<PqcConnection> {
         let Self {
             incoming,
+            owner,
             endpoint,
             config,
             service,
         } = self;
         let future = async move {
-            let outer = incoming.await.map_err(|_| Error::Network)?;
+            let outer = incoming;
             if outer.alpn() != service.as_bytes() {
                 return Err(Error::ServiceMismatch);
             }
@@ -412,6 +458,7 @@ impl PendingConnection {
                 stream: TlsStream::Server(stream),
                 outer,
                 _endpoint: endpoint,
+                _owner: owner,
                 binding,
                 peer_device,
                 failed: false,
@@ -437,11 +484,16 @@ pub struct PqcConnection {
     stream: TlsStream<QuicIo>,
     outer: iroh::endpoint::Connection,
     _endpoint: Endpoint,
+    _owner: installation::ChannelOwner,
     binding: [u8; 32],
     peer_device: Option<AuthenticatedDevice>,
     failed: bool,
 }
 impl PqcConnection {
+    pub fn remote_endpoint(&self) -> String {
+        self.outer.remote_id().to_string()
+    }
+
     pub fn peer_device(&self) -> Option<&AuthenticatedDevice> {
         self.peer_device.as_ref()
     }
@@ -462,7 +514,7 @@ impl PqcConnection {
         }
         self.send_frame(&protocol::encode(value)?).await
     }
-    async fn send_frame(&mut self, bytes: &[u8]) -> Result<()> {
+    pub(crate) async fn send_frame(&mut self, bytes: &[u8]) -> Result<()> {
         if self.failed {
             return Err(Error::Closed);
         }
@@ -496,7 +548,7 @@ impl PqcConnection {
         }
         result
     }
-    async fn receive_frame(&mut self) -> Result<Vec<u8>> {
+    pub(crate) async fn receive_frame(&mut self) -> Result<Vec<u8>> {
         if self.failed {
             return Err(Error::Closed);
         }
@@ -524,8 +576,20 @@ impl PqcConnection {
         self.failed = true;
         self.outer.close(1u32.into(), b"protocol closed");
     }
+    pub fn abort(&mut self) {
+        self.poison();
+    }
     pub async fn close(&mut self) {
-        let _ = timeout(Duration::from_secs(2), self.stream.shutdown()).await;
+        // Preserve the final framed receipt before releasing this lease's
+        // channel. Browser and native peers use the same bounded drain.
+        if !self.failed {
+            let _ = timeout(Duration::from_secs(2), async {
+                if self.stream.shutdown().await.is_ok() {
+                    let _ = self.stream.get_ref().0.writer().stopped().await;
+                }
+            })
+            .await;
+        }
         self.failed = true;
         self.outer.close(0u32.into(), b"closed");
     }

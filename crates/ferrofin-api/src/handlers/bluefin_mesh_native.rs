@@ -115,13 +115,16 @@ impl Service {
                 .ok_or_else(unavailable)?
                 .webauthn)
         } else {
-            Ok(&self.webauthn)
+            self.webauthn
+                .as_ref()
+                .ok_or_else(super::configuration::unavailable)
         }
     }
     pub(super) fn relying_party(&self, native: bool) -> Result<&str, ApiError> {
         if native {
             Ok(&self.native_passkeys.as_ref().ok_or_else(unavailable)?.rp_id)
         } else {
+            self.ceremony_owner(false)?;
             Ok(&self.rp_id)
         }
     }

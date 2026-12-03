@@ -19,6 +19,10 @@ pub(super) struct Tunnel {
     drain: Option<fn(u64) -> Result<()>>,
 }
 impl Tunnel {
+    pub(super) fn uses_device_account(&self) -> bool {
+        self.mesh.is_some()
+    }
+
     pub(super) fn from_request(api: &Api<'_>) -> Result<Option<Self>> {
         if let Some(connection) = &api.mesh {
             let proxy = connection.media_proxy()?;

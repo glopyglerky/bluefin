@@ -1,10 +1,24 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {grantResource,publicResource,publicLibraryResource} from './media-policy.mjs';
-const root='https://fixture.invalid/Bluefin/TV/v1/media/'+'a'.repeat(64)+'/0';
+const origin='http://127.0.0.1:54321',capability='c'.repeat(64),lease='/Bluefin/TV/v1/media/'+'a'.repeat(64)+'/';
+const root=origin+'/'+capability+lease+'0';
 test('adaptive manifests and segments must use the same exact grant',() => {
- assert.equal(grantResource(root,root.slice(0,-1)+'123'),root.slice(0,-1)+'123');
- for(const uri of [root+'?token=secret',root.replace('a'.repeat(64),'b'.repeat(64)),root.replace('fixture.invalid','foreign.invalid'),root+'/../1',root+'#x','https://user:pass@fixture.invalid/','file:///tmp/media','1']) assert.throws(() => grantResource(root,uri));
+ for(const id of ['0','1','123','4294967295'])for(const uri of [id,lease+id,'/'+capability+lease+id,origin+'/'+capability+lease+id]){
+  assert.equal(grantResource(root,uri),root.slice(0,-1)+id);
+ }
+ for(const uri of [root+'?token=secret',root.replace('a'.repeat(64),'b'.repeat(64)),root.replace(capability,'d'.repeat(64)),root.replace('127.0.0.1','foreign.invalid'),root.replace(':54321',':54322'),root+'#x','https://user:pass@fixture.invalid/','file:///tmp/media']) assert.throws(() => grantResource(root,uri));
+ assert.throws(()=>grantResource('https://fixture.invalid'+lease+'0','1'));
+});
+
+test('native PQ media rejects raw traversal and URL escapes before normalization',()=>{
+ for(const uri of ['./1','0/../1','%31','%2e/1','0/%2e%2e/1','0\\..\\1',lease+'./1',lease+'0/../1',lease+'%2e/1',
+  lease+'0/%2E%2E/1',lease+'0\\..\\1',' '+root,root+'\t',root.replace('/0','/\n1'),'//127.0.0.1:54321/'+capability+lease+'1'])assert.throws(()=>grantResource(root,uri),uri);
+ for(const value of ['00','01','4294967296','9999999999','-1','1.0','1e1','0x1']){
+  assert.throws(()=>grantResource(root,value));assert.throws(()=>grantResource(root,lease+value));
+  assert.throws(()=>grantResource(root.slice(0,-1)+value,'1'));
+ }
+ for(const badRoot of [root+'/../0',root.replace('/0','/./0'),root.replace('/0','/%30'),' '+root,root+'\t'])assert.throws(()=>grantResource(badRoot,'1'));
 });
 
 test('public broadcaster media never shares the account capability policy',()=>{

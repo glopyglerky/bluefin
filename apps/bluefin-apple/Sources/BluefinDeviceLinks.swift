@@ -3,18 +3,6 @@ import CryptoKit
 import Foundation
 import Security
 
-struct BluefinDevicePeer: Codable, Sendable, Equatable, Identifiable {
-    let endpointID: [UInt8]
-    let certificateSHA256: [UInt8]
-
-    enum CodingKeys: String, CodingKey {
-        case endpointID = "endpoint_id"
-        case certificateSHA256 = "certificate_sha256"
-    }
-
-    var id: String { endpointID.map { String(format: "%02x", $0) }.joined() }
-}
-
 struct BluefinStorageOffer: Codable, Sendable, Identifiable {
     let address: MeshJSON
     let grantId: [UInt8]
@@ -79,29 +67,17 @@ struct BluefinStorageBackup: Codable, Sendable {
 @MainActor final class BluefinDeviceLinks: ObservableObject {
     static let shared = BluefinDeviceLinks()
 
+    private typealias PendingClaim = BluefinDeviceClaim
+
     private struct Profile: Codable {
         let seed: String
         var peers: [BluefinDevicePeer]
         var issueRequestId: String? = nil
         var savedIssuePeer: BluefinDevicePeer? = nil
         var pendingClaim: PendingClaim? = nil
-    }
-
-    private struct PendingClaim: Codable {
-        enum Phase: Codable {
-            case preparing
-            case confirming(BluefinDevicePeer)
-            case acknowledging(BluefinDevicePeer)
-        }
-
-        let requestId: String
-        let code: String
-        var phase: Phase
-
-        var isComplete: Bool {
-            if case .acknowledging = phase { return true }
-            return false
-        }
+        var meshGroups: [BluefinMeshGroup]? = nil
+        var meshRoutes: [BluefinMeshRoute]? = nil
+        var meshPaused: Bool? = nil
     }
 
     private struct Status: Decodable, Sendable {
@@ -109,30 +85,56 @@ struct BluefinStorageBackup: Codable, Sendable {
         let peer: BluefinDevicePeer?
         let invitation: MeshIssuedInvite?
         let replaceable: Bool?
+        let peerAddress: BluefinMeshAddress?
     }
 
     @Published private(set) var invitation: MeshIssuedInvite?
     @Published private(set) var peers: [BluefinDevicePeer] = []
-    @Published private(set) var musicShare: BluefinMusicShare?
-    @Published private(set) var sharingMusic = false
+    @Published private(set) var meshGroups: [BluefinMeshGroup] = []
+    @Published private(set) var meshPaused = false
+    @Published private(set) var musicShares: [BluefinMusicShare] = []
+    @Published private(set) var sharingPeers: Set<String> = []
+    @Published private(set) var revokingMusic: Set<String> = []
     @Published private(set) var problem: String?
     @Published private(set) var busy = false
     @Published private(set) var canResumeClaim = false
+    @Published private(set) var canCancelClaim = false
+
+    var linkStatus: String {
+        if busy { return "Updating device link…" }
+        if invitation != nil { return "Waiting for the other device to use your code" }
+        if canResumeClaim { return "Link unfinished. Resume to keep connecting." }
+        if peers.isEmpty { return "No devices linked" }
+        return peers.count == 1 ? "1 device linked" : "\(peers.count) devices linked"
+    }
 
     private var observation: Task<Void, Never>?
     private var observationID: UUID?
-    private var shareExpiry: Task<Void, Never>?
-    private var openingMusic = false
+    private var shareExpiry: [String: Task<Void, Never>] = [:]
+    private var openingMusicPeers: Set<String> = []
+    private var retiringPeers: Set<String> = []
     private struct IncomingMusic {
         let handle: String
         let peer: BluefinDevicePeer
         weak var library: DeviceMusicLibrary?
     }
-    private var incomingMusic: IncomingMusic?
+    private var incomingMusic: [String: IncomingMusic] = [:]
     private var profile: Profile?
+    private var profileRevision = UUID()
     private var creatingIdentity: Task<MeshIdentity, Error>?
+    private var reportedPublicIdentity = false
     private let service = "org.glopyglerky.bluefin.device-links"
     private let maximumPeers = 64
+
+    var sharingMusic: Bool { !sharingPeers.isEmpty || !revokingMusic.isEmpty }
+
+    func musicShares(for peer: BluefinDevicePeer) -> [BluefinMusicShare] {
+        musicShares.filter { $0.recipient == peer }
+    }
+
+    func changingMusic(for peer: BluefinDevicePeer) -> Bool {
+        sharingPeers.contains(peer.id) || musicShares(for: peer).contains { revokingMusic.contains($0.id) }
+    }
 
     func load() {
         guard profile == nil else {
@@ -153,8 +155,100 @@ struct BluefinStorageBackup: Codable, Sendable {
         }
     }
 
+    /// This optional diagnostic uses the normal saved-profile loader. It does
+    /// not publish the profile, resume its journal, or create a missing key.
+    func reportPublicIdentityIfRequested() async {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard !reportedPublicIdentity, arguments.contains(BluefinPublicPeerDiagnostic.launchArgument) else { return }
+        reportedPublicIdentity = true
+        do {
+            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+            let record = try await BluefinPublicPeerDiagnostic.record(arguments: arguments, build: build) {
+                guard let existing = try self.profile ?? self.readProfile() else { return nil }
+                return try await RustBridge.call("meshDeviceLinkPublicIdentity",
+                    fields: ["deviceSeed": existing.seed], as: BluefinPublicPeerIdentity.self)
+            }
+            if let record { try FileHandle.standardOutput.write(contentsOf: record) }
+        } catch {
+            // A diagnostic failure must not change onboarding or disclose a
+            // protected profile through error output.
+            return
+        }
+    }
+
+    func startMesh() async {
+        do { _ = try await identity() }
+        catch { problem = error.localizedDescription }
+    }
+
+    func refreshNearbyRoute(peer: BluefinDevicePeer, fields: [String: Any]) async throws {
+        guard let saved = profile, saved.meshPaused != true, saved.peers.contains(peer),
+              !retiringPeers.contains(peer.id) else { throw claimFailure("unavailable") }
+        let revision = profileRevision
+        let previous = (saved.meshRoutes ?? []).first(where: { $0.peer == peer })
+        var request = fields
+        request["deviceSeed"] = saved.seed
+        // No global busy admission spans this bounded, untrusted network probe.
+        let address: BluefinMeshAddress = try await RustBridge.call("meshProtocolsLanProbeDarwin", fields: request)
+        try Task.checkCancellation()
+        guard profileRevision == revision, var current = profile, current.seed == saved.seed,
+              current.meshPaused != true, current.peers.contains(peer), !retiringPeers.contains(peer.id),
+              address.relay_urls.allSatisfy({ previous?.relay_urls.contains($0) == true }) else {
+            throw claimFailure("unavailable")
+        }
+        let route = try BluefinMeshRoute(peer: peer, address: address)
+        if route != previous {
+            try rememberRoute(address, peer: peer, in: &current)
+            try writeProfile(current)
+        }
+    }
+
+    func setMeshPaused(_ paused: Bool) throws {
+        guard var current = profile else { throw claimFailure("unavailable") }
+        current.meshPaused = paused
+        try writeProfile(current)
+    }
+
+    func saveMeshGroup(name: String, code: String, recipients: Set<String>) throws {
+        guard var current = profile, !busy, !recipients.isEmpty,
+              recipients.isSubset(of: Set(current.peers.map(\.id))) else {
+            throw BluefinError.message("Choose the linked devices allowed to exchange notifications.")
+        }
+        let supplied = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        let topic: String
+        if supplied.isEmpty {
+            var bytes = [UInt8](repeating: 0, count: 32)
+            guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+                throw BluefinError.message("A group code could not be created.")
+            }
+            topic = BluefinBlobShare.hex(bytes)
+        } else {
+            guard supplied.hasPrefix("BFG1-") else { throw BluefinError.message("Enter a Bluefin notification group code.") }
+            topic = String(supplied.dropFirst(5))
+        }
+        guard topic.utf8.count == 64, topic.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              topic != String(repeating: "0", count: 64) else { throw BluefinError.message("This group code is invalid.") }
+        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty, label.utf8.count <= 160 else { throw BluefinError.message("Give this group a name of up to 160 bytes.") }
+        var groups = current.meshGroups ?? []
+        let group = BluefinMeshGroup(topic: topic, name: label, peers: recipients.sorted())
+        if let index = groups.firstIndex(where: { $0.topic == topic }) { groups[index] = group }
+        else {
+            guard groups.count < 32 else { throw BluefinError.message("Remove an old notification group first.") }
+            groups.append(group)
+        }
+        current.meshGroups = groups
+        try writeProfile(current)
+    }
+
+    func leaveMeshGroup(_ group: BluefinMeshGroup) throws {
+        guard var current = profile else { return }
+        current.meshGroups = (current.meshGroups ?? []).filter { $0.topic != group.topic }
+        try writeProfile(current)
+    }
+
     func showCode() async {
-        guard !busy, !sharingMusic, invitation == nil else { return }
+        guard !busy, invitation == nil else { return }
         problem = nil
         busy = true
         defer { busy = false }
@@ -163,9 +257,8 @@ struct BluefinStorageBackup: Codable, Sendable {
             guard current.peers.count < maximumPeers else {
                 throw BluefinError.message("Remove an old linked device before adding another one.")
             }
-            guard musicShare == nil, incomingMusic == nil, !openingMusic,
-                  current.pendingClaim?.isComplete != false else {
-                throw BluefinError.message("Finish the active connection or track share first.")
+            guard current.pendingClaim?.isComplete != false else {
+                throw BluefinError.message("Finish the saved device link first.")
             }
             if let existing = current.issueRequestId {
                 if observation == nil { startObserving(existing, seed: current.seed) }
@@ -176,7 +269,8 @@ struct BluefinStorageBackup: Codable, Sendable {
             current.savedIssuePeer = nil
             try writeProfile(current)
             let status: Status = try await RustBridge.call("meshDeviceLinkIssue",
-                fields: ["deviceSeed": current.seed, "requestId": request])
+                fields: ["deviceSeed": current.seed, "requestId": request,
+                         "lifetimeSeconds": BluefinConnectionCodeWindow.selected.rawValue])
             try await updateIssue(status, requestId: request, seed: current.seed)
             if profile?.issueRequestId == request { startObserving(request, seed: current.seed) }
         } catch is CancellationError {} catch {
@@ -191,18 +285,38 @@ struct BluefinStorageBackup: Codable, Sendable {
         UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     }
 
+    func closeCode() async throws {
+        guard !busy else { throw BluefinError.message("Wait for the connection to finish changing.") }
+        busy = true
+        defer { busy = false }
+        try await retireIssuedCode()
+    }
+
+    private func retireIssuedCode() async throws {
+        guard let current = profile, let request = current.issueRequestId else { return }
+        let status: Status = try await RustBridge.call("meshDeviceLinkRetire", fields: [
+            "deviceSeed": current.seed, "requestId": request])
+        try await updateIssue(status, requestId: request, seed: current.seed)
+        guard profile?.issueRequestId == nil else {
+            throw BluefinError.message("The other device is finishing this link. Try again when it has connected.")
+        }
+        observation?.cancel()
+        invitation = nil
+    }
+
     func receive(_ code: String) async throws {
-        guard !busy, !sharingMusic, profile?.issueRequestId == nil,
-              musicShare == nil, incomingMusic == nil, !openingMusic else {
-            throw BluefinError.message("Finish the active connection or track share first.")
+        guard !busy else {
+            throw BluefinError.message("Finish the active device link first.")
         }
         busy = true
         defer { busy = false }
-        var current = try await identity()
-        if let issue = current.issueRequestId {
-            if observation == nil { startObserving(issue, seed: current.seed) }
-            throw BluefinError.message("Finish the active connection first.")
+        _ = try await identity()
+        guard invitation?.code != code else {
+            throw BluefinError.message("Use the code displayed on your other Bluefin device.")
         }
+        problem = nil
+        try await retireIssuedCode()
+        guard var current = profile else { throw claimFailure("unavailable") }
         if let pending = current.pendingClaim, pending.code != code {
             if pending.isComplete {
                 try await finishClaim(pending, seed: current.seed)
@@ -232,7 +346,9 @@ struct BluefinStorageBackup: Codable, Sendable {
 
     func clearIncompleteClaim() throws {
         guard !busy, var current = profile, current.pendingClaim?.isComplete == false else { return }
-        current.pendingClaim = nil
+        guard PendingClaim.cancel(&current.pendingClaim) else {
+            throw BluefinError.message("Confirmation may have reached the other device. Resume this device link to recover its result.")
+        }
         try writeProfile(current)
         problem = nil
     }
@@ -255,7 +371,7 @@ struct BluefinStorageBackup: Codable, Sendable {
                     claim.phase = .acknowledging(peer)
                     // The peer and final recipient acknowledgment advance in
                     // the same Keychain item, before the listener is released.
-                    try remember(peer, pending: claim)
+                    try remember(peer, pending: claim, address: result.peerAddress)
                     break
                 }
                 guard result.state == "pending", attempt < 5 else { throw claimFailure(result.state) }
@@ -319,11 +435,17 @@ struct BluefinStorageBackup: Codable, Sendable {
     }
 
     func forget(_ peer: BluefinDevicePeer) async throws {
-        guard !sharingMusic, !openingMusic, !busy else { throw BluefinError.message("Wait for the connection to finish changing.") }
+        guard !changingMusic(for: peer), !openingMusicPeers.contains(peer.id), !busy else {
+            throw BluefinError.message("Wait for this device's connection to finish changing.")
+        }
         busy = true
-        defer { busy = false }
-        if musicShare?.recipient == peer { try await stopSharingMusic() }
-        if let incoming = incomingMusic, incoming.peer == peer {
+        retiringPeers.insert(peer.id)
+        defer { busy = false; retiringPeers.remove(peer.id) }
+        try await BluefinMeshProtocols.shared.revokePeer(peer)
+        for share in musicShares(for: peer) {
+            try await stopSharingMusic(grantID: share.offer.share.grantID)
+        }
+        for incoming in incomingMusic.values.filter({ $0.peer == peer }) {
             if let teardown = incoming.library?.stopSharedMusic(incoming.handle) {
                 try await teardown.value
             } else {
@@ -331,6 +453,10 @@ struct BluefinStorageBackup: Codable, Sendable {
             }
         }
         guard let current = profile else { return }
+        let _: EmptyValue = try await RustBridge.call("peerMediaRevokePeer", fields: [
+            "deviceSeed": current.seed,
+            "peer": try JSONSerialization.jsonObject(with: JSONEncoder().encode(peer))
+        ])
         if let root = try Self.storageDirectory(create: false) {
             let _: EmptyValue = try await RustBridge.call("peerStorageRevokePeer",
                 fields: try Self.storageFields(peer, seed: current.seed, root: root))
@@ -339,6 +465,12 @@ struct BluefinStorageBackup: Codable, Sendable {
             throw BluefinError.message("The linked-device profile changed. Try again.")
         }
         latest.peers.removeAll { $0 == peer }
+        latest.meshRoutes = latest.meshRoutes?.filter { $0.peer != peer }
+        latest.meshGroups = latest.meshGroups?.map { group in
+            var next = group
+            next.peers.removeAll { $0 == peer.id }
+            return next
+        }
         try writeProfile(latest)
     }
 
@@ -591,11 +723,11 @@ struct BluefinStorageBackup: Codable, Sendable {
     }
 
     func shareMusic(_ track: DeviceMusicTrack, to peer: BluefinDevicePeer, from library: DeviceMusicLibrary) async throws {
-        guard !sharingMusic, !busy, profile?.issueRequestId == nil, musicShare == nil, incomingMusic == nil, !openingMusic else {
-            throw BluefinError.message("Finish the active connection or track share first.")
+        guard !sharingPeers.contains(peer.id), !retiringPeers.contains(peer.id) else {
+            throw BluefinError.message("Wait for sharing with this device to finish changing.")
         }
-        sharingMusic = true
-        defer { sharingMusic = false }
+        sharingPeers.insert(peer.id)
+        defer { sharingPeers.remove(peer.id) }
         let current = try await identity()
         guard current.peers.contains(peer) else {
             throw BluefinError.message("Link this device before sharing a song with it.")
@@ -606,61 +738,72 @@ struct BluefinStorageBackup: Codable, Sendable {
         fields["durationSeconds"] = 600
         let offer: BluefinMusicOffer = try await RustBridge.call("peerMediaShare", fields: fields)
         do {
+            guard profile?.seed == current.seed, peers.contains(peer), !retiringPeers.contains(peer.id) else {
+                throw BluefinError.message("This device was removed before sharing finished.")
+            }
             let code = try offer.code()
-            musicShare = BluefinMusicShare(offer: offer, recipient: peer, code: code,
-                                           expiresAt: .now.addingTimeInterval(600))
+            let active = BluefinMusicShare(offer: offer, recipient: peer, code: code,
+                                          expiresAt: .now.addingTimeInterval(600))
+            musicShares.append(active)
             let grant = offer.share.grantID
-            shareExpiry = Task { [weak self] in
+            shareExpiry[active.id] = Task { [weak self] in
                 do {
                     try await Task.sleep(nanoseconds: 600_000_000_000)
-                    guard self?.musicShare?.offer.share.grantID == grant else { return }
-                    try await self?.stopSharingMusic()
+                    try await self?.stopSharingMusic(grantID: grant)
                 } catch is CancellationError {} catch {
                     self?.problem = error.localizedDescription
                 }
             }
         } catch {
-            let _: EmptyValue = try await RustBridge.call("peerMediaRevoke", fields: ["grantId": offer.share.grantID])
+            let _: EmptyValue = try await RustBridge.call("peerMediaRevoke", fields: [
+                "deviceSeed": current.seed, "grantId": offer.share.grantID
+            ])
             throw error
         }
     }
 
-    func stopSharingMusic() async throws {
-        guard !sharingMusic else { throw BluefinError.message("Wait for sharing to finish changing.") }
-        guard let active = musicShare else { return }
-        sharingMusic = true
-        defer { sharingMusic = false }
+    func stopSharingMusic(grantID: [UInt8]) async throws {
+        guard let active = musicShares.first(where: { $0.offer.share.grantID == grantID }),
+              !revokingMusic.contains(active.id) else { return }
+        revokingMusic.insert(active.id)
+        defer { revokingMusic.remove(active.id) }
+        var fields: [String: Any] = ["grantId": grantID]
+        if let seed = profile?.seed { fields["deviceSeed"] = seed }
         let _: EmptyValue = try await RustBridge.call("peerMediaRevoke",
-            fields: ["grantId": active.offer.share.grantID])
-        musicShare = nil
-        shareExpiry?.cancel()
-        shareExpiry = nil
+            fields: fields)
+        musicShares.removeAll { $0.id == active.id }
+        shareExpiry.removeValue(forKey: active.id)?.cancel()
     }
 
     func openSharedMusic(_ offer: BluefinMusicOffer, library: DeviceMusicLibrary) async throws -> String {
-        guard !busy, !sharingMusic, profile?.issueRequestId == nil, musicShare == nil, incomingMusic == nil, !openingMusic else {
-            throw BluefinError.message("Finish the active connection or track share first.")
-        }
-        openingMusic = true
-        defer { openingMusic = false }
         let current = try await identity()
         guard let peer = current.peers.first(where: { offer.share.matches($0) }) else {
             throw BluefinError.message("Link the device that offered this song first.")
         }
+        guard !openingMusicPeers.contains(peer.id), !retiringPeers.contains(peer.id) else {
+            throw BluefinError.message("Wait for this device's shared song to finish opening.")
+        }
+        openingMusicPeers.insert(peer.id)
+        defer { openingMusicPeers.remove(peer.id) }
         let share = try JSONSerialization.jsonObject(with: JSONEncoder().encode(offer.share))
         let opened: BluefinMusicReader = try await RustBridge.call("peerMediaOpen",
             fields: ["deviceSeed": current.seed, "share": share])
-        incomingMusic = IncomingMusic(handle: opened.handle, peer: peer, library: library)
+        guard profile?.seed == current.seed, peers.contains(peer), !retiringPeers.contains(peer.id) else {
+            let _: EmptyValue = try await RustBridge.call("peerMediaClose", fields: ["handle": opened.handle])
+            throw BluefinError.message("This device was removed before the song opened.")
+        }
+        incomingMusic[opened.handle] = IncomingMusic(handle: opened.handle, peer: peer, library: library)
         return opened.handle
     }
 
     func canPlaySharedMusic(_ handle: String) -> Bool {
-        !busy && incomingMusic?.handle == handle
+        guard let incoming = incomingMusic[handle] else { return false }
+        return !retiringPeers.contains(incoming.peer.id) && peers.contains(incoming.peer)
     }
 
     func closeSharedMusic(_ handle: String) async throws {
         let _: EmptyValue = try await RustBridge.call("peerMediaClose", fields: ["handle": handle])
-        if incomingMusic?.handle == handle { incomingMusic = nil }
+        incomingMusic.removeValue(forKey: handle)
     }
 
     private func updateIssue(_ status: Status, requestId: String, seed: String) async throws {
@@ -679,13 +822,15 @@ struct BluefinStorageBackup: Codable, Sendable {
             invitation = nil
             if sealed.state == "used" {
                 guard let peer = sealed.peer else { throw claimFailure("unavailable") }
-                try remember(peer, issueRequestId: requestId)
+                try remember(peer, issueRequestId: requestId, address: sealed.peerAddress)
                 var saved = fields
                 saved["savedPeer"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(peer))
                 let finished: Status = try await RustBridge.call("meshDeviceLinkRetire", fields: saved)
                 guard finished.replaceable == true else { return }
             } else if sealed.state == "unavailable" {
                 problem = "The connection code is no longer active. Tap the logo for a new code."
+            } else if status.state == "expired" {
+                problem = "The code expired. Share a new device code to try again."
             }
         case "unavailable", "busy":
             invitation = nil
@@ -720,19 +865,24 @@ struct BluefinStorageBackup: Codable, Sendable {
     }
 
     private func validatePeer(_ peer: BluefinDevicePeer) throws {
-        guard peer.endpointID.count == 32, peer.certificateSHA256.count == 32 else {
+        guard peer.endpointID.count == 32, peer.certificateSHA256.count == 32,
+              peer.endpointID.contains(where: { $0 != 0 }), peer.certificateSHA256.contains(where: { $0 != 0 }) else {
             throw claimFailure("unavailable")
         }
     }
 
     private func remember(_ peer: BluefinDevicePeer, pending: PendingClaim? = nil,
-                          issueRequestId: String? = nil) throws {
+                          issueRequestId: String? = nil, address: BluefinMeshAddress? = nil) throws {
         try validatePeer(peer)
         guard var current = profile else { throw claimFailure("unavailable") }
         if let issueRequestId {
             guard current.issueRequestId == issueRequestId else { throw claimFailure("unavailable") }
             if let saved = current.savedIssuePeer {
                 guard saved == peer else { throw claimFailure("unavailable") }
+                if current.peers.contains(peer), let address {
+                    try rememberRoute(address, peer: peer, in: &current)
+                    try writeProfile(current)
+                }
                 return
             }
             // Polling can acknowledge this saved receipt after Remove Device.
@@ -746,8 +896,16 @@ struct BluefinStorageBackup: Codable, Sendable {
             }
             current.peers.append(peer)
         }
+        if let address { try rememberRoute(address, peer: peer, in: &current) }
         if let pending { current.pendingClaim = pending }
         try writeProfile(current)
+    }
+
+    private func rememberRoute(_ address: BluefinMeshAddress, peer: BluefinDevicePeer, in profile: inout Profile) throws {
+        let route = try BluefinMeshRoute(peer: peer, address: address)
+        var routes = (profile.meshRoutes ?? []).filter { $0.peer != peer }
+        routes.append(route)
+        profile.meshRoutes = routes
     }
 
     private var query: [String: Any] {
@@ -763,14 +921,18 @@ struct BluefinStorageBackup: Codable, Sendable {
         var value: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &value)
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = value as? Data, data.count <= 64 * 1024 else {
+        guard status == errSecSuccess, let data = value as? Data, data.count <= 256 * 1024 else {
             throw BluefinError.message("Unlock your device to open Bluefin Connect.")
         }
-        return try JSONDecoder().decode(Profile.self, from: data)
+        let decoded = try JSONDecoder().decode(Profile.self, from: data)
+        try validateGroups(decoded)
+        return decoded
     }
 
     private func writeProfile(_ current: Profile) throws {
+        try validateGroups(current)
         let data = try JSONEncoder().encode(current)
+        guard data.count <= 256 * 1024 else { throw BluefinError.message("The saved device settings exceed this installation’s limit.") }
         var status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecItemNotFound {
             var request = query
@@ -783,8 +945,40 @@ struct BluefinStorageBackup: Codable, Sendable {
     }
 
     private func publish(_ current: Profile) {
+        profileRevision = UUID()
         profile = current
         peers = current.peers
+        meshGroups = current.meshGroups ?? []
+        meshPaused = current.meshPaused ?? false
         canResumeClaim = current.pendingClaim?.isComplete == false
+        canCancelClaim = current.pendingClaim?.canCancel == true
+        BluefinMeshProtocols.shared.configure(seed: current.seed, peers: current.peers,
+            routes: current.meshRoutes ?? [], groups: meshGroups, paused: meshPaused)
+    }
+
+    private func validateGroups(_ profile: Profile) throws {
+        let groups = profile.meshGroups ?? []
+        let linked = Set(profile.peers.map(\.id))
+        let routes = profile.meshRoutes ?? []
+        guard profile.peers.count <= maximumPeers, linked.count == profile.peers.count else {
+            throw BluefinError.message("The saved device identities are invalid.")
+        }
+        for peer in profile.peers { try validatePeer(peer) }
+        guard routes.count <= maximumPeers, Set(routes.map { $0.peer.id }).count == routes.count,
+              routes.allSatisfy({ route in
+                  profile.peers.contains(route.peer) && route.relay_urls.count <= 2 &&
+                  route.direct_addresses.count <= 4 &&
+                  Set(route.relay_urls).count == route.relay_urls.count &&
+                  Set(route.direct_addresses).count == route.direct_addresses.count &&
+                  route.relay_urls.allSatisfy { !$0.isEmpty && $0.utf8.count <= 2048 } &&
+                  route.direct_addresses.allSatisfy { !$0.isEmpty && $0.utf8.count <= 96 }
+              }) else { throw BluefinError.message("The saved device routes are invalid.") }
+        guard groups.count <= 32, Set(groups.map(\.topic)).count == groups.count,
+              groups.allSatisfy({ group in
+                  group.topic.utf8.count == 64 && group.topic != String(repeating: "0", count: 64) &&
+                  group.topic.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } &&
+                  !group.name.isEmpty && group.name.utf8.count <= 160 && group.peers.count <= 64 &&
+                  Set(group.peers).count == group.peers.count && Set(group.peers).isSubset(of: linked)
+              }) else { throw BluefinError.message("The saved notification groups are invalid. Their permissions have not been restored.") }
     }
 }

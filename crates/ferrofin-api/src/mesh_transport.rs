@@ -304,6 +304,24 @@ fn exact_binary_resource(segments: &[&str]) -> bool {
         _ => false,
     }
 }
+fn exact_tv_media_resource(uri: &Uri) -> bool {
+    // Unlike the legacy media routes, this capability has one canonical spelling.
+    // Do not use the lowercased, empty-segment-filtered route projection below.
+    let Some(tail) = uri.path().strip_prefix("/Bluefin/TV/v1/media/") else {
+        return false;
+    };
+    let Some((grant, resource)) = tail.split_once('/') else {
+        return false;
+    };
+    uri.query().is_none()
+        && grant.len() == 64
+        && grant
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && resource
+            .parse::<u32>()
+            .is_ok_and(|id| id.to_string() == resource)
+}
 fn validate_request(input: &HttpRequest, media: bool) -> Result<(Method, Uri), ApiError> {
     if input.method.len() > 12 || input.path.len() > 8192 || input.headers.len() > 32 {
         return Err(malformed());
@@ -327,6 +345,10 @@ fn validate_request(input: &HttpRequest, media: bool) -> Result<(Method, Uri), A
     }
     let body_limit = if method == Method::PUT && uri.path() == "/sports/api/v1/preferences" {
         bluefin_contract::sports::MAX_BODY_BYTES
+    } else if method == Method::POST
+        && input.path == bluefin_mesh_connect::protocol::DEVICE_CONTROL_PATH
+    {
+        bluefin_mesh_connect::protocol::DEVICE_CONTROL_MAX_BYTES
     } else {
         8192
     };
@@ -334,9 +356,11 @@ fn validate_request(input: &HttpRequest, media: bool) -> Result<(Method, Uri), A
         return Err(malformed());
     }
     if let Some(value) = &input.json_body
-        && (method != Method::PUT
-            || uri.path() != "/sports/api/v1/preferences"
+        && (!((method == Method::PUT && uri.path() == "/sports/api/v1/preferences")
+            || (method == Method::POST
+                && input.path == bluefin_mesh_connect::protocol::DEVICE_CONTROL_PATH))
             || !input.body.is_empty()
+            || !value.is_object()
             || serde_json::to_vec(value).map_err(|_| malformed())?.len() > body_limit)
     {
         return Err(malformed());
@@ -365,7 +389,8 @@ fn validate_request(input: &HttpRequest, media: bool) -> Result<(Method, Uri), A
             || !(matches!(
                 segments.first().copied(),
                 Some("videos" | "audio" | "items" | "livetv")
-            ) || exact_binary_resource(&segments)))
+            ) || exact_binary_resource(&segments)
+                || exact_tv_media_resource(&uri)))
     {
         return Err(denied());
     }
@@ -437,14 +462,39 @@ fn forwarded_request(
     Ok(request)
 }
 
+/// Tests use the same admission and internal request construction as the live
+/// PQ bridge. Production callers cannot manufacture a transport origin here.
+#[cfg(test)]
+pub(crate) fn forwarded_test_request(
+    method: &str,
+    path: &str,
+    body: Vec<u8>,
+    authorization: &MeshAuthorization,
+    origin: &str,
+    media: bool,
+) -> Result<Request<Body>, ApiError> {
+    let input = HttpRequest {
+        method: method.into(),
+        path: path.into(),
+        headers: vec![],
+        body,
+        json_body: None,
+    };
+    let (method, uri) = validate_request(&input, media)?;
+    forwarded_request(input, method, &uri, authorization, origin)
+}
+
 async fn sanitized_response_body(
     response: axum::response::Response,
     content_type: &str,
     manifest: bool,
     secret: &str,
+    device_control: bool,
 ) -> Result<Vec<u8>, ApiError> {
     let cap = if manifest {
         MAX_MANIFEST_BYTES
+    } else if device_control {
+        bluefin_mesh_connect::protocol::DEVICE_CONTROL_RESPONSE_MAX_BYTES
     } else {
         MAX_CONTROL_BYTES
     };
@@ -514,6 +564,8 @@ async fn forward(
             &content_type,
             manifest,
             authorization.token.expose(),
+            control.kind == ControlKind::Control
+                && uri.path() == bluefin_mesh_connect::protocol::DEVICE_CONTROL_PATH,
         )
         .await?;
         headers.retain(|(k, _)| k != "content-length");
@@ -681,6 +733,94 @@ fn sanitize_manifest(bytes: &[u8], secret: &str) -> Result<Vec<u8>, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tv_media_admission_requires_the_exact_read_only_capability_route() {
+        let grant = "a1".repeat(32);
+        for resource in ["0", "1", "4294967295"] {
+            for method in ["GET", "HEAD"] {
+                let request = HttpRequest {
+                    method: method.into(),
+                    path: format!("/Bluefin/TV/v1/media/{grant}/{resource}"),
+                    headers: vec![],
+                    body: vec![],
+                    json_body: None,
+                };
+                assert!(validate_request(&request, true).is_ok());
+            }
+        }
+        for path in [
+            format!("/bluefin/tv/v1/media/{grant}/0"),
+            format!("/Bluefin/TV/v1/media/{}/0", grant.to_uppercase()),
+            format!("/Bluefin/TV/v1/media//{grant}/0"),
+            format!("/Bluefin/TV/v1/media/{grant}/0/"),
+            format!("/Bluefin/TV/v1/media/{grant}/00"),
+            format!("/Bluefin/TV/v1/media/{grant}/+1"),
+            format!("/Bluefin/TV/v1/media/{grant}/-1"),
+            format!("/Bluefin/TV/v1/media/{grant}/4294967296"),
+            format!("/Bluefin/TV/v1/media/{grant}/0?part=1"),
+            format!("/Bluefin/TV/v1/media/{grant}/0?"),
+            format!("/Bluefin/TV/v1/media/{grant}/%30"),
+            format!("/Bluefin/TV/v1/media/{grant}/../0"),
+            format!("/Bluefin/TV/v1/media/{grant}/https://other.example"),
+            "/Bluefin/TV/v1/leases".into(),
+            "/Bluefin/TV/v1".into(),
+        ] {
+            let request = HttpRequest {
+                method: "GET".into(),
+                path,
+                headers: vec![],
+                body: vec![],
+                json_body: None,
+            };
+            assert!(
+                validate_request(&request, true).is_err(),
+                "{}",
+                request.path
+            );
+        }
+        for method in ["POST", "PUT", "PATCH", "DELETE"] {
+            let request = HttpRequest {
+                method: method.into(),
+                path: format!("/Bluefin/TV/v1/media/{grant}/0"),
+                headers: vec![],
+                body: vec![],
+                json_body: None,
+            };
+            assert!(validate_request(&request, true).is_err());
+        }
+    }
+    #[test]
+    fn installation_import_allowance_is_exact_bounded_and_control_only() {
+        use base64_022::{Engine as _, engine::general_purpose::STANDARD};
+        use bluefin_mesh_connect::protocol::{DEVICE_CONTROL_MAX_BYTES, DEVICE_CONTROL_PATH};
+        let value = json!({"action":"protocols","command":{"action":"import","label":"Owned sample","data":STANDARD.encode(vec![1;32*1024])}});
+        let mut request = HttpRequest {
+            method: "POST".into(),
+            path: DEVICE_CONTROL_PATH.into(),
+            headers: vec![],
+            body: vec![],
+            json_body: Some(value),
+        };
+        assert!(validate_request(&request, false).is_ok());
+        assert!(validate_request(&request, true).is_err());
+        for path in [
+            "/Bluefin/Connect/Devices/",
+            "/Bluefin/Connect/Devices?admin=true",
+            "/Items",
+        ] {
+            request.path = path.into();
+            assert!(validate_request(&request, false).is_err());
+        }
+        request.path = DEVICE_CONTROL_PATH.into();
+        request.method = "PUT".into();
+        assert!(validate_request(&request, false).is_err());
+        request.method = "POST".into();
+        request.body.push(1);
+        assert!(validate_request(&request, false).is_err());
+        request.body.clear();
+        request.json_body = Some(json!({"value":"a".repeat(DEVICE_CONTROL_MAX_BYTES)}));
+        assert!(validate_request(&request, false).is_err());
+    }
     #[test]
     fn claimed_http_origin_and_credential_routes_are_rejected() {
         for path in [

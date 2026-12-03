@@ -322,6 +322,25 @@ fn token_header_and_search_query() {
     assert!(req.contains("Token=\"secret-token\""));
 }
 #[test]
+fn ordinary_mesh_invites_issue_short_lived_device_key_capabilities() {
+    assert_eq!(
+        mesh_account_invite_body(&json!({})).unwrap(),
+        json!({"intent":"device_connect","lifetimeSeconds":1800,"includeImages":false})
+    );
+    let fingerprint = "a".repeat(64);
+    assert_eq!(
+        mesh_account_invite_body(&json!({"deviceFingerprint":fingerprint})).unwrap(),
+        json!({"intent":"device_approval","deviceFingerprint":fingerprint,
+            "lifetimeSeconds":1800,"includeImages":false})
+    );
+    assert!(mesh_account_invite_body(&json!({"deviceFingerprint":"0".repeat(64)})).is_err());
+    assert!(mesh_account_invite_body(
+        &json!({"deviceRequest":"request","deviceFingerprint":fingerprint})
+    )
+    .is_err());
+}
+
+#[test]
 fn mesh_invite_only_recognizes_the_documented_legacy_passkey_conflict() {
     let required = r#"{"error":"conflict: Add a passkey before creating a connection code."}"#;
     for (operation, status, body, expected) in [
@@ -411,6 +430,32 @@ fn playback_preserves_metadata_and_removes_query_credentials() {
     assert_eq!(r["playSessionId"], "p");
     h.join().unwrap();
 }
+
+#[test]
+fn playback_accepts_ferrofin_hls_for_compact_item_id() {
+    let _guard = stream::tests::SERIAL.lock().unwrap();
+    let item = "0000000000000000000000000000beef";
+    let (server, fixture) = mock(
+        "200 OK",
+        r#"{"PlaySessionId":"p","MediaSources":[{"Id":"m","TranscodingUrl":"videos/00000000-0000-0000-0000-00000000beef/master.m3u8"}]}"#,
+    );
+    let plan = call(&json!({
+        "operation": "playback", "server": server, "allowLocalHttp": true,
+        "token": "fixture", "userId": "u", "itemId": item, "mediaType": "Video",
+    }))
+    .unwrap();
+    assert_eq!(plan["playMethod"], "Transcode");
+    assert!(plan["url"]
+        .as_str()
+        .unwrap()
+        .starts_with("http://127.0.0.1:"));
+    call(&json!({"operation":"stopPlaybackProxy","proxyId":plan["proxyId"]})).unwrap();
+    assert!(fixture
+        .join()
+        .unwrap()
+        .starts_with(&format!("POST /jellyfin/Items/{item}/PlaybackInfo")));
+}
+
 #[test]
 fn limits_and_ffi() {
     let _ffi = FFI_TEST_LOCK.lock().unwrap();
@@ -889,18 +934,25 @@ fn device_approval_invite_uses_one_canonical_bounded_request() {
     let body =
         mesh_account_invite_body(&json!({"deviceRequest":format!("bluefin://connect/{code}")}))
             .unwrap();
+    let lifetime = body["lifetimeSeconds"].as_u64().unwrap();
+    assert!((1_790..=1_800).contains(&lifetime));
     assert_eq!(
         body,
         json!({"intent":"device_approval","deviceRequest":code,
-        "lifetimeSeconds":300,"includeImages":false})
+        "lifetimeSeconds":lifetime,"includeImages":false})
     );
     assert!(body.get("deviceFingerprint").is_none());
     assert!(mesh_account_invite_body(
         &json!({"deviceRequest":code,"deviceFingerprint":"a".repeat(64)})
     )
     .is_err());
-    let expired =
-        DeviceApprovalRequest::new([17; 32], "Expired device".into(), now - 300_001).unwrap();
+    let expired = DeviceApprovalRequest::new_with_lifetime(
+        [17; 32],
+        "Expired device".into(),
+        now - 300_001,
+        300,
+    )
+    .unwrap();
     assert!(
         mesh_account_invite_body(&json!({"deviceRequest":expired.to_code().unwrap()})).is_err()
     );
@@ -914,10 +966,10 @@ fn device_approval_invite_uses_one_canonical_bounded_request() {
 }
 
 #[test]
-fn approved_device_self_upgrade_keeps_legacy_internal_binding_and_login_intent() {
+fn approved_device_self_upgrade_keeps_internal_binding_and_primary_key_intent() {
     assert_eq!(
         mesh_account_invite_body(&json!({"deviceFingerprint":"a".repeat(64)})).unwrap(),
-        json!({"intent":"device_approval","deviceFingerprint":"a".repeat(64),"lifetimeSeconds":300,"includeImages":false})
+        json!({"intent":"device_approval","deviceFingerprint":"a".repeat(64),"lifetimeSeconds":1800,"includeImages":false})
     );
     for invalid in [
         json!(null),
@@ -929,6 +981,6 @@ fn approved_device_self_upgrade_keeps_legacy_internal_binding_and_login_intent()
     }
     assert_eq!(
         mesh_account_invite_body(&json!({})).unwrap(),
-        json!({"intent":"login","lifetimeSeconds":600,"includeImages":false})
+        json!({"intent":"device_connect","lifetimeSeconds":1800,"includeImages":false})
     );
 }

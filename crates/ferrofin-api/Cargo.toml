@@ -20,7 +20,7 @@ test-util = []
 
 [dependencies]
 bluefin-catalog = { workspace = true, features = ["http"] }
-bluefin-mesh-connect = { workspace = true, default-features = true, features = ["images", "native"] }
+bluefin-mesh-connect = { workspace = true, default-features = true, features = ["images", "native", "mesh-protocols", "lan-discovery"] }
 base64-022 = { workspace = true, default-features = true }
 # Already locked for the workspace; ES256 MusicKit developer-token signing.
 aws-lc-rs = { workspace = true, default-features = false }
@@ -85,6 +85,9 @@ tracing-opentelemetry.workspace = true
 zip = { workspace = true, default-features = false, features = ["deflate", "time"] }  # backup archives; `time` stamps entries with now
 
 [dev-dependencies]
+# Decode the actual invitation image so native app routing cannot regress.
+image = { workspace = true, default-features = false, features = ["png"] }
+rqrr.workspace = true
 webauthn-authenticator-rs = { workspace = true, default-features = false, features = ["softpasskey"] }
 ferrofin-core = { workspace = true, default-features = true }
 # Self dev-dependency so unit + integration tests build with the `test-util`

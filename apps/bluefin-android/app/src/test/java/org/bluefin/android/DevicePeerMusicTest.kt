@@ -10,6 +10,7 @@ import java.util.Base64
 class DevicePeerMusicTest {
     private val sender = DeviceLinkPeer("01".repeat(32), "02".repeat(32))
     private val recipient = DeviceLinkPeer("03".repeat(32), "04".repeat(32))
+    private val otherRecipient = DeviceLinkPeer("09".repeat(32), "0a".repeat(32))
     private val track = ImportedAudio("05".repeat(32), "Selected local song", "wav", 140_000, 1234)
     private fun offer(item: ImportedAudio = track, issuer: DeviceLinkPeer = sender, grant: Int = 6): PeerMusicOffer {
         val peer = issuer.json()
@@ -24,7 +25,10 @@ class DevicePeerMusicTest {
         var sent = offer()
         val effects = mutableListOf<String>()
         var failRevoke = false
+        val failedGrants = mutableSetOf<String>()
         var failClose = false
+        val revokedGrants = mutableListOf<String>()
+        val revokedPeers = mutableListOf<Pair<String, DeviceLinkPeer>>()
         var readHook: (() -> Unit)? = null
         var lastBytes: ByteArray? = null
         var capturedRevision: Long? = null
@@ -32,10 +36,10 @@ class DevicePeerMusicTest {
         override fun catalog() = current
         override fun importAudio(catalog: ImportedAudioCatalog, path: String, title: String) = current
         override fun removeAudio(catalog: ImportedAudioCatalog, id: String): ImportedAudioCatalog {
-            effects += "remove"; return current.copy(revision = current.revision + 1, items = emptyList()).also { current = it }
+            effects += "remove"; return current.copy(revision = current.revision + 1, items = current.items.filterNot { it.id == id }).also { current = it }
         }
         override fun share(seed: String, peer: DeviceLinkPeer, catalog: ImportedAudioCatalog, id: String): PeerMusicOffer {
-            effects += "share"; capturedRevision = catalog.revision; assertEquals(track.id, id); assertEquals(recipient, peer); return sent
+            effects += "share"; capturedRevision = catalog.revision; assertTrue(catalog.items.any { it.id == id }); return sent
         }
         override fun open(seed: String, offer: PeerMusicOffer): String {
             effects += "open"; handles++; return Base64.getEncoder().encodeToString(ByteArray(32) { handles.toByte() })
@@ -44,7 +48,14 @@ class DevicePeerMusicTest {
             effects += "read"; readHook?.invoke(); return ByteArray(count) { 9 }.also { lastBytes = it }
         }
         override fun close(handle: String) { effects += "close"; check(!failClose) { "Synthetic close failure" } }
-        override fun revoke(offer: PeerMusicOffer) { effects += "revoke"; check(!failRevoke) { "Synthetic revoke failure" } }
+        override fun revoke(offer: PeerMusicOffer) {
+            effects += "revoke"; revokedGrants += offer.grantId
+            check(!failRevoke && offer.grantId !in failedGrants) { "Synthetic revoke failure" }
+        }
+        override fun revokePeer(seed: String, peer: DeviceLinkPeer) {
+            effects += "revokePeer"; revokedPeers += seed to peer
+            check(!failRevoke) { "Synthetic peer revocation failure" }
+        }
     }
     private class Store : MeshStore {
         var record = MeshRecord()
@@ -57,7 +68,7 @@ class DevicePeerMusicTest {
     private val linkPort = object : DeviceLinkPort {
         override fun identity(): String = error("No new identity expected")
         override fun inspect(code: String): DeviceLinkInspection = error("No link operation expected")
-        override fun issue(seed: String, requestId: String): DeviceLinkReply = error("No link operation expected")
+        override fun issue(seed: String, requestId: String, lifetime: DeviceLinkCodeLifetime): DeviceLinkReply = error("No link operation expected")
         override fun status(seed: String, requestId: String): DeviceLinkReply = error("No link operation expected")
         override fun retire(seed: String, requestId: String, savedPeer: DeviceLinkPeer?): DeviceLinkReply = error("No link operation expected")
         override fun claim(seed: String, pending: DeviceLinkIncoming, operation: String): DeviceLinkReply = error("No link operation expected")
@@ -90,6 +101,9 @@ class DevicePeerMusicTest {
         }
         assertEquals(0, devicePeerMusicRequestFields("ownedLibraryList", JSONObject()).length())
         assertTrue(runCatching { devicePeerMusicRequestFields("peerMediaClose", JSONObject().put("handle", "arbitrary")) }.isFailure)
+        val scoped = JSONObject().put("deviceSeed", "08".repeat(32)).put("peer", recipient.json())
+        assertEquals(2, devicePeerMusicRequestFields("peerMediaRevokePeer", scoped).length())
+        assertTrue(runCatching { devicePeerMusicRequestFields("peerMediaRevokePeer", scoped.put("server", "private")) }.isFailure)
     }
     @Test fun requestedRangesRejectOverflowAndNeverReadBeyondTrackOrChunk() {
         val port = Port(); val reader = PeerMusicReader(sender, offer(), "owned", port)
@@ -128,9 +142,68 @@ class DevicePeerMusicTest {
     @Test fun expiredShareIsRevokedBeforeAnExplicitReplacement() {
         var now = 1000L; val port = Port(); val resources = DevicePeerMusicResources(port) { now }
         resources.share("08".repeat(32), recipient, track.id)
-        assertTrue(runCatching { resources.share("08".repeat(32), recipient, track.id) }.isFailure)
+        port.sent = offer(grant = 7)
         now += 600001; resources.share("08".repeat(32), recipient, track.id)
         assertEquals(listOf("share", "revoke", "share"), port.effects)
+        assertEquals(listOf(port.sent.grantId), resources.view().shares.map { it.offer.grantId })
+    }
+    @Test fun severalRecipientsAndGrantsRemainIndependent() {
+        val seed = "08".repeat(32); val port = Port(); val resources = DevicePeerMusicResources(port) { 1000 }
+        val first = resources.share(seed, recipient, track.id)
+        port.sent = offer(grant = 7)
+        val second = resources.share(seed, otherRecipient, track.id)
+        port.sent = offer(grant = 8)
+        val third = resources.share(seed, recipient, track.id)
+        assertEquals(listOf(first, second, third), resources.view().shares)
+        resources.stopSharing(first.offer.grantId)
+        resources.stopSharing(first.offer.grantId)
+        assertEquals(listOf(second, third), resources.view().shares)
+        assertEquals(listOf(first.offer.grantId), port.revokedGrants)
+        resources.forget(seed, recipient)
+        assertEquals(listOf(second), resources.view().shares)
+        assertEquals(listOf(seed to recipient), port.revokedPeers)
+    }
+    @Test fun removingAnImportAttemptsAllItsGrantsAndPreservesUnrelatedSongs() {
+        val seed = "08".repeat(32); val port = Port(); val resources = DevicePeerMusicResources(port) { 1000 }
+        val otherTrack = track.copy(id = "0f".repeat(32), title = "Another imported song")
+        port.current = port.current.copy(items = listOf(track, otherTrack))
+        val first = resources.share(seed, recipient, track.id)
+        port.sent = offer(grant = 7)
+        val second = resources.share(seed, otherRecipient, track.id)
+        port.sent = offer(item = otherTrack, grant = 8)
+        val unrelated = resources.share(seed, otherRecipient, otherTrack.id)
+        port.failedGrants += first.offer.grantId
+        assertTrue(runCatching { resources.removeAudio(track.id) }.isFailure)
+        assertEquals(listOf(first.offer.grantId, second.offer.grantId), port.revokedGrants)
+        assertEquals(listOf(first, unrelated), resources.view().shares)
+        assertFalse("remove" in port.effects)
+        port.failedGrants.clear()
+        assertEquals(listOf(otherTrack), resources.removeAudio(track.id).items)
+        assertEquals(listOf(unrelated), resources.view().shares)
+    }
+    @Test fun peerFenceInvalidatesItsReaderBeforeFailureAndKeepsRetryableCustody() {
+        val seed = "08".repeat(32); val port = Port(); val resources = DevicePeerMusicResources(port) { 1000 }
+        val unrelated = resources.share(seed, otherRecipient, track.id)
+        val reader = resources.open(seed, sender, offer())
+        port.failRevoke = true
+        assertTrue(runCatching { resources.forget(seed, sender) }.isFailure)
+        assertFalse(reader.isActive); assertFalse(reader.closed.isCompleted)
+        assertEquals(reader, resources.view().reading)
+        assertEquals(listOf(unrelated), resources.view().shares)
+        port.failRevoke = false; resources.forget(seed, sender)
+        assertTrue(reader.closed.isCompleted); assertNull(resources.view().reading)
+        assertEquals(listOf(unrelated), resources.view().shares)
+    }
+    @Test fun nativeShareBoundDoesNotDisplaceExistingGrants() {
+        val seed = "08".repeat(32); val port = Port(); val resources = DevicePeerMusicResources(port) { 1000 }
+        repeat(peerAudioMaximumShares) { index ->
+            port.sent = offer(grant = index + 1)
+            resources.share(seed, recipient, track.id)
+        }
+        port.sent = offer(grant = 100)
+        assertTrue(runCatching { resources.share(seed, otherRecipient, track.id) }.isFailure)
+        assertEquals(peerAudioMaximumShares, resources.view().shares.size)
+        assertEquals(peerAudioMaximumShares, port.effects.count { it == "share" })
     }
     @Test fun staleCloseCannotCloseTheReplacementOccurrence() {
         val port = Port(); val resources = DevicePeerMusicResources(port) { 1000 }
@@ -174,5 +247,18 @@ class DevicePeerMusicTest {
         assertTrue(runCatching { coordinator.openSong(offer()) }.isFailure)
         assertTrue(runCatching { coordinator.shareAudio(recipient, track.id) }.isFailure)
         assertTrue(port.effects.isEmpty())
+    }
+    @Test fun pendingPairingDoesNotBlockExplicitMediaWithPreviouslyLinkedPeers() = runBlocking {
+        val store = Store(); val ledger = DeviceLinkLedger(store)
+        val pending = DeviceLinkOutgoing("0b".repeat(16))
+        ledger.save(ledger.load(), DeviceLinkProfile("08".repeat(32), listOf(recipient, sender), outgoing = pending))
+        val port = Port(); val resources = DevicePeerMusicResources(port) { 1000 }
+        val coordinator = DeviceLinkCoordinator(ledger, linkPort, automaticObservation = false, music = resources)
+        assertEquals(1, coordinator.shareAudio(recipient, track.id).music.shares.size)
+        val reader = coordinator.openSong(offer())
+        assertTrue(reader.isActive); assertEquals(pending, ledger.load().profile!!.outgoing)
+        coordinator.closeSong(reader.handle)
+        coordinator.stopSharing(offer().grantId)
+        assertNull(resources.view().reading); assertTrue(resources.view().shares.isEmpty())
     }
 }

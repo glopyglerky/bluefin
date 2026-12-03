@@ -10,10 +10,11 @@ function element(){return {hidden:true,disabled:false,value:'',checked:false,tex
  append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;},
  removeAttribute(name){delete this[name];},setAttribute(name,value){this[name]=value;}};}
 async function page({preview,request}={}){
- const ids=['login','settings','status','mesh','logout','connection','connection-code','connection-image','save-image','connection-status',
- 'signup-requests','login-code','signup-code','refresh-requests','copy-code','device-request','device-request-code','device-request-image',
+ const ids=['login','settings','status','mesh','logout','connection','connection-code','connection-image','save-image','connection-status','connection-window',
+ 'connection-details','signup-requests','login-code','signup-code','refresh-requests','copy-code','device-request','device-request-code','device-request-image',
  'device-request-preview','device-request-name','device-request-expiry','approve-device','cancel-device-request'];
  const nodes=Object.fromEntries(ids.map(id=>[id,element()]));
+ nodes['connection-window'].value='1800';
  const fields={username:element(),password:element(),allowSignups:element(),meshSignupApproval:element()};
  for(const name of ['login','settings']){
   nodes[name].elements={namedItem:key=>fields[key]};nodes[name].querySelector=()=>element();
@@ -25,7 +26,7 @@ async function page({preview,request}={}){
  class Clock extends DefaultDate {constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}}
  class PageURL extends URL {static createObjectURL(){return 'blob:fixture/'+(++timer);}static revokeObjectURL(value){revoked.push(value);}}
  const context=vm.createContext({document:{querySelector:value=>nodes[value.slice(1)],createElement:()=>element()},
-  location:{protocol:'https:',pathname:'/Bluefin/Accounts/Admin'},crypto:{randomUUID:()=> 'fixture-browser'},
+  location:{protocol:'https:',pathname:'/Bluefin/Accounts/Admin'},crypto:{randomUUID:()=> 'fixture-browser',getRandomValues:value=>{for(let i=0;i<value.length;i++)value[i]=(i+session)%256;return value;}},
   Date:Clock,URL:PageURL,Blob,Uint8Array,atob,console,
   setTimeout(fn,delay){const id=++timer;timers.set(id,{fn,at:now+delay});return id;},clearTimeout(id){timers.delete(id);},
   navigator:{clipboard:{writeText:async()=>{}}},
@@ -39,10 +40,12 @@ async function page({preview,request}={}){
     else if(url.endsWith('/Mesh/Requests'))result=[];
     else if(url.endsWith('/DeviceRequest/Preview')||url.endsWith('/DeviceRequest/Image'))result=preview??{
      code,deviceLabel:'Living Room TV',expiresAtUnixMs:now+300000,intent:'device_request',service:'bluefin/device-approval-request/1',singleUse:false};
-    else if(url.endsWith('/Mesh/Invite'))result={code:'MC1-EXAMPLE',singleUse:true,intent:body.intent,handle:'a'.repeat(64),expiresAtUnixMs:now+240000,pngBase64:'iVBORw0KGgo='};
-    else if(url.endsWith('/Sessions/Logout'))return {ok:true,status:204};
+    else if(url.endsWith('/Mesh/Invite'))result={code:'MC1-EXAMPLE',singleUse:true,intent:body.intent,handle:'a'.repeat(64),expiresAtUnixMs:now+240000,pngBase64:'iVBORw0KGgo=',approvalHash:'b'.repeat(64)};
+    else if(url.endsWith('/DeviceRequest/Deliver'))result={requestHash:'c'.repeat(64),deliveryId:body.deliveryId,approvalHash:'b'.repeat(64),state:'persisted'};
+     else if(url.endsWith('/Sessions/Logout'))return {ok:true,status:204};
     else result={state:'issued'};
    }
+   if(result?.httpStatus)return {ok:false,status:result.httpStatus,json:async()=>result};
    return {ok:true,status:200,json:async()=>result};
   }});
  vm.runInContext(source,context,{filename:'settings.js'});
@@ -56,6 +59,12 @@ async function page({preview,request}={}){
  return {nodes,calls,click,submit,settle,timers,revoked,
   async image(file){await nodes['device-request-image'].handlers.get('change')({target:{files:[file]}});await settle();},
   advance(milliseconds){now+=milliseconds;},
+  async runTimer(delay){
+   const item=[...timers].find(([,value])=>value.at===now+delay);
+   assert.ok(item,'expected scheduled timer at delay '+delay);
+   const [id,value]=item;timers.delete(id);now=value.at;await value.fn();await settle();
+  },
+  deliveries(){return calls.filter(call=>call.url.endsWith('/DeviceRequest/Deliver'));},
   invitations(){return calls.filter(call=>call.url.endsWith('/Mesh/Invite'));}};
 }
 
@@ -94,11 +103,11 @@ test('expiration prevents approval even when a suspended page has not run its ti
  assert.match(p.nodes.status.textContent,/expired/);
 });
 
-test('small request clock skew is tolerated without requesting a longer approval grant',async()=>{
- const p=await page({preview:{code,deviceLabel:'Phone',expiresAtUnixMs:2330000,intent:'device_request',service:'bluefin/device-approval-request/1',singleUse:false}});
+test('small request clock skew is tolerated within the maximum approval duration',async()=>{
+ const p=await page({preview:{code,deviceLabel:'Phone',expiresAtUnixMs:9230000,intent:'device_request',service:'bluefin/device-approval-request/1',singleUse:false}});
  await p.submit('device-request',code);assert.equal(p.nodes['device-request-preview'].hidden,false);
  await p.click('approve-device');assert.equal(p.invitations().length,1);
- assert.equal(p.invitations()[0].body.lifetimeSeconds,300);
+ assert.equal(p.invitations()[0].body.lifetimeSeconds,7200);
 });
 
 test('logout during image reading cannot preview or approve under a replacement account',async()=>{
@@ -131,7 +140,7 @@ test('late preview and issuance replies cannot reopen a signed-out account',asyn
 test('invalid preview responses never enable an approval or inject device markup',async()=>{
  for(const preview of [
   {code:'https://example.invalid',deviceLabel:'TV',expiresAtUnixMs:2200000,intent:'device_request',service:'bluefin/device-approval-request/1',singleUse:false},
-  {code,deviceLabel:'TV',expiresAtUnixMs:2500000,intent:'device_request',service:'bluefin/device-approval-request/1',singleUse:false},
+  {code,deviceLabel:'TV',expiresAtUnixMs:9230001,intent:'device_request',service:'bluefin/device-approval-request/1',singleUse:false},
   {code,deviceLabel:'TV',expiresAtUnixMs:2200000,intent:'device_approval',service:'bluefin/connect/1',singleUse:true},
  ]){
   const p=await page({preview});await p.submit('device-request',code);await p.click('approve-device');
@@ -158,4 +167,146 @@ test('canceling a preview while its approved invitation is in flight cannot reop
  resolve({code:'MC1-EXAMPLE',singleUse:true,intent:'device_approval',handle:'a'.repeat(64),expiresAtUnixMs:2200000,pngBase64:'iVBORw0KGgo='});await flight;
  assert.equal(p.nodes.connection.hidden,true);assert.equal(p.nodes['connection-code'].value,'');
  assert.equal(p.nodes['device-request-preview'].hidden,true);assert.equal(p.invitations().length,1);
+});
+
+const returningPreview = overrides => ({code:'BR2-EXAMPLE',deviceLabel:'Living Room TV',
+ expiresAtUnixMs:2300000,intent:'device_request',service:'bluefin/device-approval-request/2',
+ singleUse:false,automaticReturn:true,requestHash:'c'.repeat(64),...overrides});
+
+test('normal Connect defaults to a thirty-minute single-use Bluefin identity grant',async()=>{
+ const p=await page();await p.click('login-code');
+ assert.deepEqual(JSON.parse(JSON.stringify(p.invitations()[0].body)),{intent:'device_connect',lifetimeSeconds:1800});
+ assert.equal(p.nodes.connection.hidden,false);
+ assert.equal(p.nodes['connection-details'].hidden,false);
+ assert.match(p.nodes['connection-status'].textContent,/device key is created automatically/);
+ await p.click('signup-code');assert.equal(p.invitations().length,1);
+});
+
+test('the selected code window is used when creating a connection code',async()=>{
+ const p=await page();
+ p.nodes['connection-window'].value='7200';
+ await p.click('login-code');
+ assert.equal(p.invitations()[0].body.lifetimeSeconds,7200);
+});
+
+test('duplicate normal Connect clicks do not issue competing identity grants',async()=>{
+ let resolve;const p=await page({request:call=>call.url.endsWith('/Mesh/Invite')?new Promise(done=>{resolve=done;}):undefined});
+ const first=p.click('login-code');await p.settle();await p.click('login-code');
+ assert.equal(p.invitations().length,1);
+ resolve({code:'MC1-EXAMPLE',singleUse:true,intent:'device_connect',handle:'a'.repeat(64),expiresAtUnixMs:2240000,pngBase64:'iVBORw0KGgo='});
+ await first;assert.equal(p.nodes['login-code'].disabled,false);
+});
+
+test('a BR2 approval returns to the waiting device without displaying a return code',async()=>{
+ const p=await page({preview:returningPreview()});await p.submit('device-request','BR2-EXAMPLE');
+ assert.equal(p.deliveries().length,0,'preview alone does not approve a device');
+ await p.click('approve-device');
+ assert.equal(p.invitations().length,1);assert.equal(p.deliveries().length,1);
+ assert.equal(p.deliveries()[0].body.deviceRequest,'BR2-EXAMPLE');
+ assert.equal(p.deliveries()[0].body.code,'MC1-EXAMPLE');
+ assert.match(p.deliveries()[0].body.deliveryId,/^[a-f0-9]{64}$/);
+ assert.equal(p.nodes.connection.hidden,false);
+ assert.equal(p.nodes['connection-details'].hidden,true);
+ assert.equal(p.nodes['connection-code'].value,'');
+ assert.match(p.nodes['connection-status'].textContent,/Approval delivered/);
+ assert.doesNotMatch(p.nodes.status.textContent,/Device connected/,'persistence is not completed enrollment');
+});
+
+test('delivery retries retain exactly one grant, request, and delivery identity after a lost reply',async()=>{
+ let attempts=0;
+ const p=await page({preview:returningPreview(),request:call=>{
+  if(call.url.endsWith('/DeviceRequest/Deliver')&&attempts++===0)throw new Error('simulated network loss');
+ }});
+ await p.submit('device-request','BR2-EXAMPLE');await p.click('approve-device');
+ assert.equal(p.deliveries().length,1);assert.match(p.nodes['connection-status'].textContent,/retry automatically/);
+ await p.runTimer(500);
+ assert.equal(p.deliveries().length,2);
+ assert.deepEqual(p.deliveries()[0].body,p.deliveries()[1].body);
+ assert.equal(p.invitations().length,1);
+ assert.match(p.nodes['connection-status'].textContent,/Approval delivered/);
+});
+
+test('a busy receiver and pending receipt retry with the original bound tuple',async()=>{
+ let attempts=0;
+ const p=await page({preview:returningPreview(),request:call=>{
+  if(!call.url.endsWith('/DeviceRequest/Deliver'))return;
+  if(attempts++===0)return {httpStatus:503};
+  if(attempts===2)return {requestHash:'c'.repeat(64),deliveryId:call.body.deliveryId,approvalHash:'b'.repeat(64),state:'pending'};
+ }});
+ await p.submit('device-request','BR2-EXAMPLE');await p.click('approve-device');
+ await p.runTimer(500);await p.runTimer(1000);
+ assert.equal(p.deliveries().length,3);assert.equal(p.invitations().length,1);
+ for(const call of p.deliveries())assert.deepEqual(call.body,p.deliveries()[0].body);
+ assert.match(p.nodes['connection-status'].textContent,/Approval delivered/);
+});
+
+test('invalid acknowledgements and terminal rejection cannot trigger a fresh grant or another delivery',async()=>{
+ for(const failure of ['request','approval','delivery','state',400,401,410]){
+  const p=await page({preview:returningPreview(),request:call=>{
+   if(!call.url.endsWith('/DeviceRequest/Deliver'))return;
+   if(typeof failure==='number')return {httpStatus:failure};
+   return {requestHash:failure==='request'?'d'.repeat(64):'c'.repeat(64),
+    approvalHash:failure==='approval'?'d'.repeat(64):'b'.repeat(64),
+    deliveryId:failure==='delivery'?'d'.repeat(64):call.body.deliveryId,
+    state:failure==='state'?'connected':'persisted'};
+  }});
+  await p.submit('device-request','BR2-EXAMPLE');await p.click('approve-device');
+  assert.equal(p.invitations().length,1);assert.equal(p.deliveries().length,1);
+  assert.equal(p.nodes.connection.hidden,true);
+  assert.equal(p.timers.size,0);
+  assert.doesNotMatch(p.nodes.status.textContent,/Device connected/);
+ }
+});
+
+test('expiry ends pending delivery without generating another invitation',async()=>{
+ const p=await page({preview:returningPreview(),request:call=>call.url.endsWith('/DeviceRequest/Deliver')?{httpStatus:503}:undefined});
+ await p.submit('device-request','BR2-EXAMPLE');await p.click('approve-device');
+ const pending=[...p.timers.values()].find(timer=>timer.at===2000500);assert.ok(pending);
+ p.advance(300001);await pending.fn();await p.settle();
+ assert.equal(p.deliveries().length,1);assert.equal(p.invitations().length,1);
+ assert.equal(p.nodes.connection.hidden,true);assert.match(p.nodes.status.textContent,/expired/);
+});
+
+test('logout fences an in-flight delivery receipt and all retry timers',async()=>{
+ let resolve;const p=await page({preview:returningPreview(),request:call=>call.url.endsWith('/DeviceRequest/Deliver')?new Promise(done=>{resolve=done;}):undefined});
+ await p.submit('device-request','BR2-EXAMPLE');await p.click('approve-device');await p.settle();
+ const first=p.deliveries()[0].body;await p.click('logout');
+ resolve({requestHash:'c'.repeat(64),approvalHash:'b'.repeat(64),deliveryId:first.deliveryId,state:'pending'});
+ await p.settle();
+ assert.equal(p.deliveries().length,1);assert.equal(p.invitations().length,1);
+ assert.equal(p.nodes.connection.hidden,true);assert.equal(p.timers.size,0);
+});
+
+test('request protocol, return capability and hash must agree before approval',async()=>{
+ for(const preview of [
+  returningPreview({automaticReturn:false}),
+  returningPreview({service:'bluefin/device-approval-request/1'}),
+  returningPreview({code:'BR1-EXAMPLE'}),
+  returningPreview({requestHash:'invalid'}),
+  returningPreview({code:'BR2-'+'A'.repeat(2048)})
+ ]){
+  const p=await page({preview});await p.submit('device-request','BR2-EXAMPLE');await p.click('approve-device');
+  assert.equal(p.invitations().length,0);assert.equal(p.deliveries().length,0);
+  assert.equal(p.nodes['device-request-preview'].hidden,true);
+ }
+});
+
+test('only a used invitation reports completed device connection',async()=>{
+ const p=await page({preview:returningPreview(),request:call=>/\/Mesh\/Invites\//.test(call.url)?{state:'used'}:undefined});
+ await p.submit('device-request','BR2-EXAMPLE');await p.click('approve-device');
+ await p.runTimer(2000);
+ assert.equal(p.nodes.status.textContent,'Device connected.');
+ assert.equal(p.nodes.connection.hidden,true);assert.equal(p.deliveries().length,1);
+});
+
+
+test('explicit request cancellation fences an active automatic delivery and its late receipt',async()=>{
+ let resolve;const p=await page({preview:returningPreview(),request:call=>call.url.endsWith('/DeviceRequest/Deliver')?new Promise(done=>{resolve=done;}):undefined});
+ await p.submit('device-request','BR2-EXAMPLE');await p.click('approve-device');
+ assert.equal(p.deliveries().length,1);
+ const first=p.deliveries()[0].body;await p.click('cancel-device-request');
+ resolve({requestHash:'c'.repeat(64),approvalHash:'b'.repeat(64),deliveryId:first.deliveryId,state:'pending'});
+ await p.settle();
+ assert.equal(p.nodes.connection.hidden,true);assert.equal(p.nodes['device-request-preview'].hidden,true);
+ assert.equal(p.timers.size,0);assert.equal(p.deliveries().length,1);assert.equal(p.invitations().length,1);
 });

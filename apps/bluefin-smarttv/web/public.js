@@ -191,19 +191,19 @@
         return value;
       });
     }
-    function bookEndpoint(signal){
+    function publicEndpoint(signal){
       function configured(value){
-        if(!value||value.schema!==1)throw Error('The public book service configuration is invalid.');
+        if(!value||value.schema!==1)throw Error('The public service configuration is invalid.');
         var raw=value.base;
         if(!raw&&window.location&&window.location.protocol==='https:')raw=window.location.origin;
-        if(!raw)throw Error('Book reading is unavailable in this package. Open the original source.');
+        if(!raw)throw Error('This public source is unavailable in this package. Open its original page.');
         var url=new URL(raw);
-        if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.pathname!=='/'||url.port&&url.port!=='443')throw Error('The public book service configuration is invalid.');
+        if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.pathname!=='/'||url.port&&url.port!=='443')throw Error('The public service configuration is invalid.');
         return url.origin+'/Bluefin/Public/v1/read';
       }
       if(options.configuration!==undefined)return Promise.resolve().then(function(){return configured(options.configuration);});
       return transport(new URL('public-service.json',window.location.href).href,{method:'GET',credentials:'omit',redirect:'error',cache:'no-store',signal:signal})
-        .then(function(response){if(!response.ok){if(response.status===404)return {schema:1,base:null};throw Error('The public book configuration is unavailable.');}return readText(response,4096).then(JSON.parse);})
+        .then(function(response){if(!response.ok){if(response.status===404)return {schema:1,base:null};throw Error('The public service configuration is unavailable.');}return readText(response,4096).then(JSON.parse);})
         .then(configured);
     }
     function readBook(item){
@@ -220,7 +220,7 @@
       var controller=window.AbortController?new AbortController():{abort:function(){}},timer;
       controllers.push(controller);
       var deadline=new Promise(function(_,reject){timer=setTimeout(function(){controller.abort();reject(Error('The book source took too long to respond.'));},18000);});
-      var work=bookEndpoint(controller.signal).then(function(url){
+      var work=publicEndpoint(controller.signal).then(function(url){
         live();
         if(backoff[url]>Date.now())throw Error('The book service asked Bluefin to wait. Try again later.');
         return transport(url,{method:'POST',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',
@@ -244,7 +244,7 @@
       if(controllers.length>=4)return Promise.reject(Error('Wait for the current public requests.'));
       controllers.push(controller);
       var deadline=new Promise(function(_,reject){timer=setTimeout(function(){controller.abort();reject(Error('The public source took too long to respond.'));},30000);});
-      var work=bookEndpoint(controller.signal).then(function(url){
+      var work=publicEndpoint(controller.signal).then(function(url){
         current();
         if(backoff[url]>Date.now())throw Error('The public service asked Bluefin to wait. Try again later.');
         return transport(url,{method:'POST',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',
@@ -312,7 +312,7 @@
         if(controllers.length>=4)throw Error('Wait for the current public requests.');
         controller=new AbortController();controllers.push(controller);
       }catch(error){return Promise.reject(error);}
-      return bookEndpoint(controller.signal).then(function(endpoint){
+      return publicEndpoint(controller.signal).then(function(endpoint){
         if(!scope.current()||controller.signal.aborted)throw abort();
         return window.BluefinYouTubeCatalog.read({fetch:transport,origin:endpoint.slice(0,-'/Bluefin/Public/v1/read'.length),
           source:scope.source,cursor:next,signal:controller.signal,current:scope.current});

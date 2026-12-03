@@ -20,6 +20,7 @@ use mesh_connect::{
     },
 };
 use std::{
+    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -31,6 +32,7 @@ use std::{
 };
 use tokio::sync::{Semaphore, watch};
 const IDLE: Duration = Duration::from_secs(10);
+const MAX_SHARED_SONGS: usize = 64;
 
 struct Imported {
     file: Mutex<Option<File>>,
@@ -571,18 +573,30 @@ struct Hosted {
     _file: Arc<Imported>,
     view: SharedSong,
 }
-#[derive(Default)]
 pub(crate) struct Resources {
-    host: Option<Hosted>,
+    bind: std::net::SocketAddr,
+    hosts: BTreeMap<String, Hosted>,
     output: Option<Arc<Output>>,
+    preparation: Option<Arc<Output>>,
     offered: Option<Offer>,
 }
-impl Resources {
-    pub fn busy(&self) -> bool {
-        self.host.is_some() || self.output.is_some()
+impl Default for Resources {
+    fn default() -> Self {
+        Self::with_bind(([0, 0, 0, 0], 0).into())
     }
-    pub fn shared(&self) -> Option<SharedSong> {
-        self.host.as_ref().map(|host| host.view.clone())
+}
+impl Resources {
+    fn with_bind(bind: std::net::SocketAddr) -> Self {
+        Self {
+            bind,
+            hosts: BTreeMap::new(),
+            output: None,
+            preparation: None,
+            offered: None,
+        }
+    }
+    pub fn shared(&self) -> Vec<SharedSong> {
+        self.hosts.values().map(|host| host.view.clone()).collect()
     }
     pub fn previewed(&self) -> Option<(OwnedTrack, Peer)> {
         self.offered
@@ -598,12 +612,14 @@ impl Resources {
             .cloned()
     }
     pub async fn reconcile(&mut self) -> Result<()> {
-        if self
-            .host
-            .as_ref()
-            .is_some_and(|host| !host.host.is_active())
-        {
-            if let Some(host) = self.host.take() {
+        let expired: Vec<_> = self
+            .hosts
+            .iter()
+            .filter(|(_, host)| !host.host.is_active())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in expired {
+            if let Some(host) = self.hosts.remove(&id) {
                 host.host.revoke().await;
             }
         }
@@ -633,8 +649,11 @@ impl Resources {
         cancel: Arc<AtomicBool>,
         staged_audio: bool,
     ) -> Result<()> {
-        if self.busy() {
-            return Err("Stop the current shared song first.".into());
+        if self.hosts.len() >= MAX_SHARED_SONGS {
+            return Err("Stop an existing share before creating another.".into());
+        }
+        if self.preparation.is_some() {
+            return Err("The previous audio preparation is still closing.".into());
         }
         if !profile.peers.contains(&peer) {
             return Err("Choose a directly linked recipient.".into());
@@ -678,7 +697,7 @@ impl Resources {
         let expires = crate::desktop_device_links::now_ms()?.saturating_add(600_000);
         let host = PeerMediaHost::start(
             &identity,
-            "0.0.0.0:0".parse().map_err(|_| "Invalid local listener.")?,
+            self.bind,
             relays,
             Recipient::from_linked_peer(peer).map_err(|_| "Invalid linked recipient.")?,
             resource,
@@ -686,7 +705,7 @@ impl Resources {
             move |offset, buffer| reader.read(offset, buffer),
         )
         .await
-        .map_err(|_| "The peer song listener could not start.")?;
+        .map_err(|error| format!("The peer song listener could not start: {error}."))?;
         if cancel.load(Ordering::Acquire) {
             host.revoke().await;
             return Err("Audio preparation was canceled.".into());
@@ -702,17 +721,21 @@ impl Resources {
                 return Err(error);
             }
         };
-        self.host = Some(Hosted {
-            host,
-            _file: copied,
-            view: SharedSong {
-                id: uuid::Uuid::new_v4().simple().to_string(),
-                recipient: peer,
-                item: offer.item,
-                code,
-                expires,
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        self.hosts.insert(
+            id.clone(),
+            Hosted {
+                host,
+                _file: copied,
+                view: SharedSong {
+                    id,
+                    recipient: peer,
+                    item: offer.item,
+                    code,
+                    expires,
+                },
             },
-        });
+        );
         Ok(())
     }
     async fn probe_desktop(
@@ -723,7 +746,7 @@ impl Resources {
         let probe = Output::start(Input::Local(copied.clone()), copied.item.clone(), None).await?;
         // Keep custody if the bounded UI cleanup attempt cannot yet confirm
         // retirement. A subsequent import must not recover this active copy.
-        self.output = Some(probe.clone());
+        self.preparation = Some(probe.clone());
         let url = probe.url.clone();
         let decoded = tokio::task::spawn_blocking({
             let cancel = cancel.clone();
@@ -732,7 +755,7 @@ impl Resources {
         .await
         .map_err(|_| "Audio decoder check stopped.");
         probe.retire().await?;
-        self.output = None;
+        self.preparation = None;
         decoded??;
         Ok(())
     }
@@ -742,8 +765,8 @@ impl Resources {
         relays: Vec<String>,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        if self.busy() {
-            return Err("Stop the current shared song first.".into());
+        if self.output.is_some() {
+            return Err("Stop the current playback before playing another song.".into());
         }
         let offer = self
             .offered
@@ -775,27 +798,26 @@ impl Resources {
         // owner must retain this endpoint even when Play returns an error.
         self.output = Some(output);
         if cancel.load(Ordering::Acquire) {
-            self.retire().await?;
+            self.stop_playback().await?;
             return Err("Playback was canceled.".into());
         }
         Ok(())
     }
     pub async fn revoke(&mut self, id: &str) -> Result<()> {
-        if self.host.as_ref().is_none_or(|value| value.view.id != id) {
-            return Err("The sharing grant changed.".into());
-        }
-        if let Some(host) = self.host.take() {
+        if let Some(host) = self.hosts.remove(id) {
             host.host.revoke().await;
         }
         Ok(())
     }
     pub async fn forget(&mut self, peer: [u8; 32]) -> Result<()> {
-        if self
-            .host
-            .as_ref()
-            .is_some_and(|value| value.view.recipient.endpoint_id == peer)
-        {
-            if let Some(host) = self.host.take() {
+        let grants: Vec<_> = self
+            .hosts
+            .iter()
+            .filter(|(_, host)| host.view.recipient.endpoint_id == peer)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in grants {
+            if let Some(host) = self.hosts.remove(&id) {
                 host.host.revoke().await;
             }
         }
@@ -820,10 +842,7 @@ impl Resources {
         }
         Ok(())
     }
-    pub async fn retire(&mut self) -> Result<()> {
-        if let Some(host) = self.host.take() {
-            host.host.revoke().await;
-        }
+    pub async fn stop_playback(&mut self) -> Result<()> {
         if let Some(output) = &self.output {
             output.retire().await?;
         }
@@ -831,13 +850,30 @@ impl Resources {
         self.offered = None;
         Ok(())
     }
+    pub async fn cancel_preparation(&mut self) -> Result<()> {
+        if let Some(output) = &self.preparation {
+            output.retire().await?;
+        }
+        self.preparation = None;
+        Ok(())
+    }
     /// Closing the owner is different from a bounded UI cleanup attempt: its
     /// stable-identity lease cannot end before every endpoint acknowledges stop.
     /// If the worker never acknowledges, retain this owner until process exit.
     pub async fn shutdown(&mut self) -> Result<()> {
-        if let Some(host) = self.host.take() {
+        for (_, host) in std::mem::take(&mut self.hosts) {
             host.host.revoke().await;
         }
+        if let Some(output) = &self.preparation {
+            output.stop();
+            while !output.stopped() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        let preparation = self
+            .preparation
+            .take()
+            .map(|output| output.cleanup_receipt());
         let result = if let Some(output) = &self.output {
             output.stop();
             while !output.stopped() {
@@ -851,7 +887,7 @@ impl Resources {
         // while distinguishing it from an endpoint which is still unconfirmed.
         self.output = None;
         self.offered = None;
-        result
+        result.and(preparation.unwrap_or(Ok(())))
     }
     #[cfg(test)]
     pub(crate) fn pending_retirement_fixture()
@@ -967,6 +1003,121 @@ mod tests {
             .timeout(Duration::from_secs(5))
             .build()
             .unwrap()
+    }
+    #[tokio::test]
+    async fn independent_peer_shares_survive_playback_stop_and_unrelated_forget() {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            fn profile() -> (Profile, Peer) {
+                let mut seed = [0; 32];
+                seed[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+                seed[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+                let identity = DeviceIdentity::from_seed(seed).unwrap();
+                (
+                    Profile::new(seed),
+                    Peer {
+                        endpoint_id: identity.listener_endpoint_id().unwrap(),
+                        certificate_sha256: identity.certificate_sha256(),
+                    },
+                )
+            }
+            let (mut a, a_peer) = profile();
+            let (mut b, b_peer) = profile();
+            let (c, c_peer) = profile();
+            a.remember(b_peer).unwrap();
+            a.remember(c_peer).unwrap();
+            b.remember(a_peer).unwrap();
+            let files = Files::new();
+            let (path, mut bytes) = files.wav();
+            bytes[24..28].copy_from_slice(&48000_u32.to_le_bytes());
+            bytes[28..32].copy_from_slice(&96000_u32.to_le_bytes());
+            fs::write(&path, &bytes).unwrap();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let mut source = Resources::with_bind(([127, 0, 0, 1], 0).into());
+            for peer in [b_peer, c_peer] {
+                source
+                    .share(
+                        &a,
+                        vec![],
+                        files.0.join("custody"),
+                        path.clone(),
+                        peer,
+                        cancel.clone(),
+                        true,
+                    )
+                    .await
+                    .unwrap();
+            }
+            let shares = source.shared();
+            assert_eq!(shares.len(), 2);
+            let b_offer =
+                Offer::decode(&shares.iter().find(|s| s.recipient == b_peer).unwrap().code)
+                    .unwrap();
+            let c_share = shares.iter().find(|s| s.recipient == c_peer).unwrap();
+            let c_offer = Offer::decode(&c_share.code).unwrap();
+            let mut reverse = Resources::with_bind(([127, 0, 0, 1], 0).into());
+            reverse
+                .share(
+                    &b,
+                    vec![],
+                    files.0.join("custody"),
+                    path,
+                    a_peer,
+                    cancel,
+                    true,
+                )
+                .await
+                .unwrap();
+            let mut b_reader = PeerMediaReader::connect(
+                &DeviceIdentity::from_seed(b.seed).unwrap(),
+                RelayPolicy::direct_only(),
+                &b_offer.share,
+            )
+            .await
+            .unwrap();
+            let mut c_reader = PeerMediaReader::connect(
+                &DeviceIdentity::from_seed(c.seed).unwrap(),
+                RelayPolicy::direct_only(),
+                &c_offer.share,
+            )
+            .await
+            .unwrap();
+            assert_eq!(b_reader.read(44, 32).await.unwrap(), bytes[44..76]);
+            assert_eq!(c_reader.read(44, 32).await.unwrap(), bytes[44..76]);
+
+            // Incoming playback and outgoing grants belong to separate operations.
+            source.preview(&a, &reverse.shared()[0].code).unwrap();
+            source
+                .play(&a, vec![], &AtomicBool::new(false))
+                .await
+                .unwrap();
+            let output = source.output().unwrap();
+            let response = client()
+                .get(&output.url)
+                .header("Range", "bytes=44-75")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(&response.bytes().await.unwrap()[..], &bytes[44..76]);
+            source.stop_playback().await.unwrap();
+            assert!(source.output().is_none());
+            assert_eq!(source.shared().len(), 2);
+            assert_eq!(c_reader.read(76, 32).await.unwrap(), bytes[76..108]);
+
+            source.forget(b_peer.endpoint_id).await.unwrap();
+            assert_eq!(source.shared().len(), 1);
+            assert_eq!(source.shared()[0].recipient, c_peer);
+            assert!(b_reader.read(76, 32).await.is_err());
+            assert_eq!(c_reader.read(108, 32).await.unwrap(), bytes[108..140]);
+            source.revoke(&c_share.id).await.unwrap();
+            source.revoke(&c_share.id).await.unwrap();
+            assert!(c_reader.read(140, 32).await.is_err());
+            b_reader.close().await;
+            c_reader.close().await;
+            source.shutdown().await.unwrap();
+            reverse.shutdown().await.unwrap();
+        })
+        .await
+        .expect("bounded independent desktop peer shares");
     }
     #[test]
     fn staged_pcm_checks_sample_format_and_exact_file_boundary() {

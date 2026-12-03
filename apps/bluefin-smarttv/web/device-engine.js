@@ -1,4 +1,4 @@
-// Load only the admitted, locally packaged standalone device engine.
+// Load only the admitted, locally packaged account and standalone device engine.
 // No account, server address, invitation URL or user descriptor selects these bytes.
 (function(){
 'use strict';
@@ -28,7 +28,7 @@ async function binary(url){
 }
 async function load(){
   if(!globalThis.WebAssembly||!globalThis.crypto?.subtle||!globalThis.indexedDB||!globalThis.navigator?.locks?.request)
-    throw Error('This TV runtime cannot run protected standalone Bluefin connections.');
+    throw Error('This TV runtime cannot run protected Bluefin connections.');
   const root=new URL('.',document.baseURI),entry=new URL('./device-engine/bluefin-device-engine.js',root);
   if(root.protocol!==location.protocol||root.host!==location.host||root.href!==new URL('.',location.href).href)
     throw Error('The application resource root changed.');
@@ -44,9 +44,13 @@ async function load(){
   if(typeof api?.default!=='function')throw Error('The TV engine initializer is missing.');
   for(const name of ['webTVDeviceContext','webDeviceLinks','webDeviceLinkCheck','webDeviceLinkImage',
     'webDeviceLinkPageExit','webQrImage','webPeerAudioShare','webPeerAudioClose','webPeerAudioCancelPending',
-    'webTVPeerAudioStream','webPeerAudioRegister','webPeerAudioClear','webPeerAudioRenew'])
+    'webTVPeerAudioStream','webPeerAudioRegister','webPeerAudioClear','webPeerAudioRenew','webTVAccount','webTVAccountStream','webTVAccountCancel'])
     if(typeof api[name]!=='function')throw Error('This package has an incomplete TV device engine.');
-  await api.default({module_or_path:await binary(new URL('./bluefin_universal_bg.wasm',entry).href)});
+  const bytes=await binary(new URL('./bluefin_universal_bg.wasm',entry).href);
+  const unsupported=()=>Error('This TV runtime cannot compile Bluefin’s packaged connection engine. Update the TV software or reinstall the complete Bluefin package.');
+  if(typeof WebAssembly.validate==='function'&&!WebAssembly.validate(bytes))throw unsupported();
+  try {await api.default({module_or_path:bytes});}
+  catch(error){if(error?.name==='CompileError')throw unsupported();throw error;}
   const context=JSON.parse(api.webTVDeviceContext());
   if(context.schema!==1||!['https','tizen','webos'].includes(context.kind)||
      context.kind==='tizen'&&context.appId!=='BluefinTV1.app'||context.kind==='webos'&&context.appId!=='org.bluefin.tv')

@@ -187,7 +187,7 @@ internal class MeshConnectionRecovery(private val scope: CoroutineScope, private
 }
 
 /** Observes only the foreground default route; no background service or connection promise. */
-private class MeshNetworkObserver(context: Context, private val changed: (Boolean) -> Unit) {
+internal class MeshNetworkObserver(context: Context, private val changed: (Boolean) -> Unit) {
     private val connectivity = checkNotNull(context.getSystemService(ConnectivityManager::class.java))
     private val handler = Handler(Looper.getMainLooper())
     private data class Path(val network: Network?, val internet: Boolean, val properties: LinkProperties?)

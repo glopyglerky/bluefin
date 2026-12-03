@@ -58,6 +58,17 @@ impl DeviceIdentity {
         seed.copy_from_slice(self.key.as_seed());
         seed
     }
+    /// Derive the standalone peer key of a multi-protocol Bluefin installation.
+    /// It has its own routed endpoint and cannot collide with the library transport.
+    pub fn standalone_peer_identity(&self) -> Result<Self> {
+        let seed = self.export_seed();
+        let kdf = hkdf::Hkdf::<Sha256>::new(Some(b"bluefin/installation-key/v1"), seed.as_ref());
+        let mut child = Zeroizing::new([0; 32]);
+        kdf.expand(b"standalone-peer", child.as_mut())
+            .map_err(|_| Error::Crypto)?;
+        Self::from_seed(*child)
+    }
+
     pub fn public_key(&self) -> Vec<u8> {
         self.public.as_ref().clone()
     }

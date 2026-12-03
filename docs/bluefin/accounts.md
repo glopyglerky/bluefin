@@ -1,5 +1,13 @@
 # Accounts and Bluefin Connect
 
+> Current primary entry is [built-in-key Connect](../BLUEFIN_IDENTITY_CONNECT.md).
+> Bluefin creates its installation key in the app. Normal Connect requires no
+> WebAuthn RP, associated domain or credential-provider prompt. The passkey
+> distribution and ceremony sections below describe retained legacy compatibility,
+> not prerequisites for primary Connect. New-account creation with identity keys
+> remains unfinished. The platform table records historical adapter boundaries;
+> use the current desktop, browser and TV documents for later source changes.
+
 Open **Connect** in Bluefin, then paste a connection code, open its Bluefin launch
 link, or import a QR image from the NAS. The invitation identifies the pinned NAS
 and its encrypted mesh service. You do not enter a NAS URL.

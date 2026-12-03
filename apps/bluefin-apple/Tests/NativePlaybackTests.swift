@@ -363,6 +363,250 @@ import CryptoKit
         await server.stop()
     }
 
+    func testArtworkRecoversFromTemporaryFailureWithoutSecondCaller() async throws {
+        for status in ["408 Request Timeout", "502 Bad Gateway", "503 Unavailable", "504 Gateway Timeout"] {
+            let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 160, height: 90)).image {
+                UIColor.blue.setFill()
+                $0.fill(CGRect(x: 0, y: 0, width: 160, height: 90))
+            }.pngData())
+            Artwork.clearCache()
+            defer { Artwork.clearCache() }
+            let server = try NativePlaybackHTTP(files: files)
+            // The interceptor is called only on the fixture's serial queue.
+            var attempts = 0
+            server.intercept = { request, respond in
+                guard request.path.hasPrefix("/Items/retry-album/Images/Primary?") else { return false }
+                attempts += 1
+                if attempts == 1 { respond(.init(bytes: Data(), status: status)) }
+                else { respond(.init(bytes: png, type: "image/png")) }
+                return true
+            }
+            var fixtureSession = try XCTUnwrap(session)
+            try await server.start()
+            fixtureSession.server = server.origin
+            let item = MediaItem(Id: "retry-song", Type: "Audio", AlbumId: "retry-album", AlbumPrimaryImageTag: "retry-v1")
+            let image = await Artwork.nativeImage(for: item, session: fixtureSession)
+            XCTAssertNotNil(image, "One production call must recover while the card stays visible")
+            let requests = await server.requests()
+            XCTAssertEqual(requests.count, 2)
+            XCTAssertTrue(requests.allSatisfy { $0.path.hasPrefix("/Items/retry-album/Images/Primary?") })
+            let cached = await Artwork.nativeImage(for: item, session: fixtureSession)
+            XCTAssertNotNil(cached)
+            let afterCache = await server.requests()
+            XCTAssertEqual(afterCache.count, 2)
+            await server.stop()
+        }
+    }
+
+    func testArtworkFailureRetryIsBounded() async throws {
+        Artwork.clearCache()
+        defer { Artwork.clearCache() }
+        let server = try NativePlaybackHTTP(files: files)
+        server.intercept = { request, respond in
+            guard request.path.hasPrefix("/Items/unavailable/Images/Primary?") else { return false }
+            respond(.init(bytes: Data(), status: "503 Unavailable"))
+            return true
+        }
+        var fixtureSession = try XCTUnwrap(session)
+        try await server.start()
+        fixtureSession.server = server.origin
+        let image = await Artwork.nativeImage(for: MediaItem(Id: "unavailable", Type: "Audio", ImageTags: ["Primary": "v1"]), session: fixtureSession)
+        XCTAssertNil(image)
+        let requests = await server.requests()
+        XCTAssertEqual(requests.count, 2, "A confirmed service failure gets at most one retry")
+        await server.stop()
+    }
+
+    func testCancelledArtworkWaitDoesNotRetry() async throws {
+        Artwork.clearCache()
+        defer { Artwork.clearCache() }
+        let server = try NativePlaybackHTTP(files: files)
+        let failed = expectation(description: "Initial image failure")
+        server.intercept = { request, respond in
+            guard request.path.hasPrefix("/Items/cancelled-art/Images/Primary?") else { return false }
+            respond(.init(bytes: Data(), status: "503 Unavailable"))
+            failed.fulfill()
+            return true
+        }
+        var fixtureSession = try XCTUnwrap(session)
+        try await server.start()
+        fixtureSession.server = server.origin
+        let requestSession = fixtureSession
+        let pending = Task { await Artwork.nativeImage(for: MediaItem(Id: "cancelled-art", Type: "Audio", ImageTags: ["Primary": "v1"]), session: requestSession) }
+        await fulfillment(of: [failed], timeout: 5)
+        pending.cancel()
+        let image = await pending.value
+        XCTAssertNil(image)
+        let requests = await server.requests()
+        XCTAssertEqual(requests.count, 1)
+        await server.stop()
+    }
+
+    func testClearedAccountArtworkWaitDoesNotRetry() async throws {
+        Artwork.clearCache()
+        defer { Artwork.clearCache() }
+        let server = try NativePlaybackHTTP(files: files)
+        let failed = expectation(description: "Initial image failure")
+        server.intercept = { request, respond in
+            guard request.path.hasPrefix("/Items/retired-art/Images/Primary?") else { return false }
+            respond(.init(bytes: Data(), status: "503 Unavailable"))
+            failed.fulfill()
+            return true
+        }
+        var fixtureSession = try XCTUnwrap(session)
+        try await server.start()
+        fixtureSession.server = server.origin
+        let requestSession = fixtureSession
+        let pending = Task { await Artwork.nativeImage(for: MediaItem(Id: "retired-art", Type: "Audio", ImageTags: ["Primary": "v1"]), session: requestSession) }
+        await fulfillment(of: [failed], timeout: 5)
+        Artwork.clearCache()
+        let image = await pending.value
+        XCTAssertNil(image)
+        let requests = await server.requests()
+        XCTAssertEqual(requests.count, 1)
+        await server.stop()
+    }
+
+    func testArtworkTerminalResponsesDoNotRetry() async throws {
+        // Include untagged missing art, denial, invalid MIME, decode failure and oversize.
+        let cases: [(String, String, Data)] = [
+            ("401 Unauthorized", "image/png", Data()),
+            ("403 Forbidden", "image/png", Data()),
+            ("404 Not Found", "image/png", Data()),
+            ("410 Gone", "image/png", Data()),
+            ("429 Too Many Requests", "image/png", Data()),
+            ("500 Internal Server Error", "image/png", Data()),
+            ("501 Not Implemented", "image/png", Data()),
+            ("200 OK", "text/html", Data("not an image".utf8)),
+            ("200 OK", "image/png", Data("invalid PNG".utf8)),
+            ("200 OK", "image/png", Data(repeating: 0, count: 8 * 1024 * 1024 + 1))
+        ]
+        for (index, entry) in cases.enumerated() {
+            Artwork.clearCache()
+            let server = try NativePlaybackHTTP(files: files)
+            server.intercept = { _, respond in
+                respond(.init(bytes: entry.2, status: entry.0, type: entry.1)); return true
+            }
+            try await server.start()
+            var fixtureSession = try XCTUnwrap(session)
+            fixtureSession.server = server.origin
+            let image = await Artwork.nativeImage(for: MediaItem(Id: "terminal-\(index)", Type: "Audio"), session: fixtureSession)
+            XCTAssertNil(image, entry.0)
+            let requests = await server.requests()
+            XCTAssertEqual(requests.count, 1, entry.0)
+            await server.stop()
+        }
+        Artwork.clearCache()
+    }
+
+    func testArtworkMissingUsesDistinctFallbackButDenialStops() async throws {
+        let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image {
+            UIColor.blue.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        }.pngData())
+        for status in ["404 Not Found", "403 Forbidden"] {
+            Artwork.clearCache()
+            let server = try NativePlaybackHTTP(files: files)
+            server.intercept = { request, respond in
+                if request.path.hasPrefix("/Items/song/Images/") {
+                    respond(.init(bytes: Data(), status: status))
+                } else { respond(.init(bytes: png, type: "image/png")) }
+                return true
+            }
+            try await server.start()
+            var fixtureSession = try XCTUnwrap(session)
+            fixtureSession.server = server.origin
+            let item = MediaItem(Id: "song", Type: "Audio", ImageTags: ["Primary": "v1"],
+                                 AlbumId: "album", AlbumPrimaryImageTag: "album-v1")
+            let image = await Artwork.nativeImage(for: item, session: fixtureSession)
+            let requests = await server.requests()
+            if status.hasPrefix("404") {
+                XCTAssertNotNil(image)
+                XCTAssertEqual(requests.count, 2)
+                XCTAssertTrue(requests.last?.path.hasPrefix("/Items/album/Images/") == true)
+            } else {
+                XCTAssertNil(image)
+                XCTAssertEqual(requests.count, 1)
+            }
+            await server.stop()
+        }
+        Artwork.clearCache()
+    }
+
+    func testArtworkRetryAfterSkipsRetry() async throws {
+        for value in ["120", "Wed, 09 Dec 2026 00:00:00 GMT", "invalid", "0"] {
+            Artwork.clearCache()
+            let server = try NativePlaybackHTTP(files: files)
+            server.intercept = { _, respond in
+                respond(.init(bytes: Data(), status: "503 Unavailable", extra: "Retry-After: \(value)\r\n")); return true
+            }
+            try await server.start()
+            var fixtureSession = try XCTUnwrap(session)
+            fixtureSession.server = server.origin
+            let image = await Artwork.nativeImage(for: MediaItem(Id: "backoff", Type: "Audio"), session: fixtureSession)
+            XCTAssertNil(image)
+            let requests = await server.requests()
+            XCTAssertEqual(requests.count, 1, value)
+            await server.stop()
+        }
+        Artwork.clearCache()
+    }
+
+    func testArtworkPrefetchDoesNotRetry() async throws {
+        Artwork.clearCache()
+        defer { Artwork.clearCache() }
+        let server = try NativePlaybackHTTP(files: files)
+        server.intercept = { _, respond in
+            respond(.init(bytes: Data(), status: "503 Unavailable")); return true
+        }
+        try await server.start()
+        var fixtureSession = try XCTUnwrap(session)
+        fixtureSession.server = server.origin
+        await Artwork.prefetch(items: [MediaItem(Id: "prefetch", Type: "Audio")], session: fixtureSession)
+        let requests = await server.requests()
+        XCTAssertEqual(requests.count, 1)
+        await server.stop()
+    }
+
+    func testArtworkConcurrentConsumersShareRetryAndSurviveOneCancellation() async throws {
+        for cancelFirst in [false, true] {
+            Artwork.clearCache()
+            defer { Artwork.clearCache() }
+            let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image {
+                UIColor.blue.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+            }.pngData())
+            let server = try NativePlaybackHTTP(files: files)
+            let failed = expectation(description: "Shared initial failure")
+            let queue = server.queue
+            var attempts = 0
+            server.intercept = { _, respond in
+                attempts += 1
+                if attempts == 1 {
+                    // Both callers have time to attach before failure.
+                    queue.asyncAfter(deadline: .now() + 0.1) {
+                        respond(.init(bytes: Data(), status: "503 Unavailable")); failed.fulfill()
+                    }
+                } else { respond(.init(bytes: png, type: "image/png")) }
+                return true
+            }
+            try await server.start()
+            var fixtureSession = try XCTUnwrap(session)
+            fixtureSession.server = server.origin
+            let requestSession = fixtureSession
+            let item = MediaItem(Id: "shared-retry", Type: "Audio", ImageTags: ["Primary": "v1"])
+            let first = Task { await Artwork.nativeImage(for: item, session: requestSession) }
+            let second = Task { await Artwork.nativeImage(for: item, session: requestSession) }
+            await fulfillment(of: [failed], timeout: 5)
+            if cancelFirst { first.cancel() }
+            let cancelled = await first.value
+            let retained = await second.value
+            if cancelFirst { XCTAssertNil(cancelled) } else { XCTAssertNotNil(cancelled) }
+            XCTAssertNotNil(retained)
+            let requests = await server.requests()
+            XCTAssertEqual(requests.count, 2)
+            await server.stop()
+        }
+    }
+
     func testRustCapabilityVideoDecodesAndReleasesAcrossProxyCapacity() async throws {
         // More sequential sessions than the two-proxy bound proves slots can be reused after stop.
         for _ in 0..<3 {

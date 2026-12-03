@@ -4,6 +4,8 @@ Bluefin offers four online samples before a library is connected. The app stores
 
 Each sample can be removed from its detail screen (or by swiping its row on iPhone). Settings > Preloaded Sample Pack removes the entire selection. Restore resets individual removals. These choices are local to the device and never delete a connected library's media.
 
+Apple clients retain local playback position for public on-demand media, including the sample pack and Free libraries. Play becomes Resume when a position is saved. Details offers Start over and Clear progress. Completing playback clears the position. Live channels do not retain positions. Records are local to the device and separated between anonymous use and each connected server/account identity. They contain numeric positions under hashed item keys, without stream URLs or credentials. Connected personal libraries continue to use their own server progress and resume controls.
+
 | Sample | Kind | Source and rights |
 | --- | --- | --- |
 | Big Buck Bunny | Animated short film | [Blender Foundation](https://peach.blender.org/about/), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The film is shown unedited with its original ending credits. The HLS rendition is supplied by Mux's public test-stream service. |

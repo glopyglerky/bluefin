@@ -11,11 +11,17 @@ default = ["images"]
 images = ["dep:image", "dep:qrcode", "dep:rqrr"]
 pqc = ["dep:iroh", "dep:tokio", "dep:rustls", "dep:tokio-rustls", "dep:rustls-provider-rustcrypto-pq", "dep:ml-dsa", "dep:getrandom", "dep:zeroize", "dep:yasna", "dep:time", "dep:x509-parser", "dep:hkdf"]
 native = ["pqc"]
+# Upstream blob proofs and gossip state machines use the mandatory inner PQ
+# channel. No unprotected upstream network handler is registered.
+mesh-protocols = ["native", "dep:base64-022", "dep:futures-util", "dep:iroh-blobs", "dep:iroh-gossip", "dep:rand", "dep:postcard", "tokio/macros"]
+# Native platform adapter only; browser builds do not include DNS-SD sockets.
+lan-discovery = ["mesh-protocols", "dep:mdns-sd", "dep:if-addrs"]
 # Native account journal, pooled PQ control/media, and bounded loopback decoder bridge.
 native-account = ["native", "images", "dep:base64-022", "dep:httparse", "tokio/rt-multi-thread", "tokio/macros"]
 browser = ["pqc", "dep:n0-future"]
 
 [dependencies]
+futures-util = { workspace = true, default-features = true, optional = true }
 base64-022 = { workspace = true, default-features = true, optional = true }
 httparse = { workspace = true, default-features = true, optional = true }
 serde = { workspace = true, default-features = true, features = ["derive"] }
@@ -41,8 +47,14 @@ x509-parser = { workspace = true, default-features = false, optional = true }
 hkdf = { workspace = true, default-features = true, optional = true }
 
 n0-future = { workspace = true, default-features = true, optional = true }
+iroh-blobs = { version = "=0.105.0", default-features = false, optional = true }
+iroh-gossip = { version = "=0.102.0", default-features = false, optional = true }
+rand = { workspace = true, default-features = true, features = ["std_rng"], optional = true }
+postcard = { version = "1.1.3", default-features = false, features = ["alloc", "use-std"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+mdns-sd = { workspace = true, optional = true }
+if-addrs = { workspace = true, optional = true }
 tokio = { workspace = true, default-features = true, features = ["io-util", "time", "net", "rt", "sync"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

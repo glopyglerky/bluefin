@@ -9,6 +9,7 @@ enum MusicDestination: String, CaseIterable, Identifiable {
 
 struct MusicHubView: View {
     @Environment(\.bluefinConnect) private var connect
+    @Environment(\.bluefinCategoryIsActive) private var active
     @EnvironmentObject private var store: LibraryStore
     @State private var destination = MusicDestination.initial
     @State private var query = ""
@@ -21,17 +22,26 @@ struct MusicHubView: View {
     var openSettings: (() -> Void)? = nil
 
     var body: some View {
-        content
+        pageContent
         .modifier(MusicSearchPull(enabled: !searching, reveal: { searching = true }))
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 8) {
-                Picker("Music section", selection: Binding(get: { destination }, set: select)) {
-                    ForEach(MusicDestination.allCases) { destination in
-                        Text(destination.rawValue).tag(destination)
-                    }
+            #if os(tvOS)
+            HStack(spacing: BluefinTVLayout.controlSpacing) {
+                musicSectionPicker
+                Spacer()
+                Button { showingServices = true } label: {
+                    Label("Music services", systemImage: "person.crop.circle")
                 }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("musicSource")
+                .bluefinActionStyle()
+                .accessibilityIdentifier("musicServices")
+            }
+            .padding(.horizontal, BluefinTVLayout.contentInset)
+            .padding(.vertical, 8)
+            .background(BluefinStyle.background)
+            .focusSection()
+            #else
+            VStack(spacing: 8) {
+                musicSectionPicker
                 #if os(iOS)
                 if searching {
                     HStack(spacing: 10) {
@@ -55,9 +65,13 @@ struct MusicHubView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
             .background(BluefinStyle.background)
+            #endif
         }
+        #if !os(tvOS)
         .navigationTitle("Music")
+        #endif
         .modifier(MusicNavigationTitle(large: false))
+        #if !os(tvOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { showingServices = true } label: {
@@ -65,7 +79,6 @@ struct MusicHubView: View {
                 }.accessibilityIdentifier("musicServices")
             }
             if connect != nil || openSearch != nil || openSettings != nil {
-                #if !os(tvOS)
                 ToolbarItem(placement: .automatic) {
                     Menu {
                         if let connect {
@@ -80,18 +93,52 @@ struct MusicHubView: View {
                         }
                     } label: { Label("More music options", systemImage: "ellipsis") }
                 }
-                #endif
             }
         }
+        #endif
         .sheet(isPresented: $showingServices) {
             BluefinNavigation { MusicServicesView() }
         }
+        .onChange(of: active) { if !$0 { showingServices = false } }
         .onChange(of: store.accountContext) { _ in
             query = ""
             select(.initial)
         }
-        #if !os(iOS)
+        #if !os(iOS) && !os(tvOS)
         .searchable(text: $query, prompt: "Search music")
+        #endif
+    }
+
+    @ViewBuilder private var pageContent: some View {
+        #if os(tvOS)
+        if destination == .listen { content }
+        else { content.searchable(text: $query, prompt: "Search music") }
+        #else
+        content
+        #endif
+    }
+
+    @ViewBuilder private var musicSectionPicker: some View {
+        #if os(tvOS)
+        HStack(spacing: 12) {
+            ForEach(MusicDestination.allCases) { option in
+                Button {
+                    select(option)
+                } label: {
+                    Text(option.rawValue).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                }
+                .bluefinTVChoice(selected: destination == option)
+            }
+        }
+        .accessibilityIdentifier("musicSource")
+        #else
+        Picker("Music section", selection: Binding(get: { destination }, set: select)) {
+            ForEach(MusicDestination.allCases) { destination in
+                Text(destination.rawValue).tag(destination)
+            }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("musicSource")
         #endif
     }
 

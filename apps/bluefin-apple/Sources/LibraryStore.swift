@@ -3,6 +3,29 @@ import SwiftUI
 import CryptoKit
 import Combine
 
+struct PublicPlaybackProgress {
+    let scope: String
+    var preferences: UserDefaults = .standard
+
+    private func key(_ item: MediaItem) -> String {
+        let itemHash = SHA256.hash(data: Data(item.Id.utf8)).map { String(format: "%02x", $0) }.joined()
+        return "bluefin.publicProgress.v1.\(scope).\(itemHash)"
+    }
+
+    func read(_ item: MediaItem) -> Int64 {
+        bluefin_public_progress_ticks((preferences.object(forKey: key(item)) as? NSNumber)?.int64Value ?? 0,
+                                      item.RunTimeTicks ?? 0, 0)
+    }
+
+    func observe(_ item: MediaItem, ticks: Int64, event: UInt32 = 0) {
+        let retained = bluefin_public_progress_ticks(ticks, item.RunTimeTicks ?? 0, event)
+        if retained > 0 { preferences.set(retained, forKey: key(item)) }
+        else { clear(item) }
+    }
+
+    func clear(_ item: MediaItem) { preferences.removeObject(forKey: key(item)) }
+}
+
 @MainActor final class LibraryStore: ObservableObject {
     @Published var session: AccountSession? = nil
     @Published private(set) var requiresNativeReconnect = false
@@ -41,6 +64,21 @@ import Combine
     private var freeAudioItems: [String: FreeLibraryItem] = [:]
     private var freeAudioCollection: FreeLibraryItem?
     private static let publicQueueKey = "bluefin.queue.freeLibraries.v1"
+    // Preferences are an Apple storage adapter. Rust owns tick admission. Keys
+    // retain neither catalog URLs nor credentials; accounts never share records.
+    private var publicProgress: PublicPlaybackProgress {
+        PublicPlaybackProgress(scope: session.map(OfflineLibrary.identity) ?? "anonymous")
+    }
+
+    func publicResumeTicks(_ item: MediaItem) -> Int64 {
+        publicProgress.read(item)
+    }
+
+    func clearPublicProgress(_ item: MediaItem) {
+        if playback?.item.Id == item.Id { playback?.onLocalProgress = nil }
+        objectWillChange.send()
+        publicProgress.clear(item)
+    }
     func freeAudioItem(for item: MediaItem) -> FreeLibraryItem? { freeAudioItems[item.Id] }
     weak var roomMusic: NativeRoomSession?
     private var roomMusicProjection: (context: UUID, queue: QueueSnapshot)?
@@ -281,6 +319,18 @@ import Combine
             Task { await MeshRevocationQueue.shared.retry() }
         }
         await refresh()
+    }
+
+    func openMeshPairingLink(_ url: URL) async {
+        guard !signingOut, !preview, meshPairing == nil else { return }
+        let code = url.absoluteString
+        let invite: MeshInvitePreview? = try? await RustBridge.call("meshInviteDecode", fields: ["code": code])
+        guard !signingOut, !preview, meshPairing == nil else { return }
+        if invite?.service == "bluefin/device-link/2" {
+            meshPairing = MeshPairingPresentation(code: code, peerOnly: true)
+        } else {
+            openMeshPairing(code: code)
+        }
     }
 
     func openMeshPairing(code: String? = nil) {
@@ -740,7 +790,19 @@ import Combine
                     throw BluefinError.message("The free-library settings changed before playback could start.")
                 }
                 let selection = freePlan?.0.item.mediaItem ?? publicLive?.item ?? sample?.item ?? item
-                let controller = try PlaybackController(item: selection, url: url, plan: nil, session: nil)
+                let keepsProgress = publicLive == nil && selection.Type != "TvChannel"
+                    && (freePlan != nil || sample != nil)
+                let progressStorage = publicProgress
+                let savedTicks = keepsProgress && !fromBeginning ? publicResumeTicks(selection) : 0
+                let controller = try PlaybackController(item: selection, url: url, plan: nil, session: nil,
+                                                        localStartTicks: savedTicks)
+                if keepsProgress {
+                    if fromBeginning { clearPublicProgress(selection) }
+                    controller.onLocalProgress = { [weak self] ticks, event in
+                        self?.objectWillChange.send()
+                        progressStorage.observe(selection, ticks: ticks, event: event)
+                    }
+                }
                 controller.freeLibraryItem = freePlan?.0.item
                 controller.publicLiveContext = publicLiveContext
                 playback = controller
@@ -846,12 +908,21 @@ import Combine
                 }
             }
         } catch {
-            var cleanupFailed = false
+            let playbackError = error
+            var cleanupWarning: String?
             do { try await preparation?.dispose() }
-            catch { cleanupFailed = true }
+            catch {
+                if error.localizedDescription != playbackError.localizedDescription {
+                    cleanupWarning = "Playback preparation cleanup could not be confirmed."
+                }
+            }
             if accountGeneration == generation, playbackRevision == revision {
-                if cleanupFailed { self.error = "Playback preparation cleanup could not be confirmed." }
-                else if !(error is CancellationError) { self.error = error.localizedDescription }
+                if playbackError is CancellationError {
+                    if let cleanupWarning { self.error = cleanupWarning }
+                } else {
+                    self.error = [playbackError.localizedDescription, cleanupWarning]
+                        .compactMap { $0 }.joined(separator: " ")
+                }
             }
         }
     }

@@ -355,5 +355,5 @@ async fn a_network_notification_burst_recovers_one_surviving_relay_dial() {
 
 // Exercise the exact production watch helper without importing Iroh's unrelated
 // upstream test-only server/ACME dependency graph.
-#[path = "../../../../vendor/iroh-server-1.4.1/src/socket/transports/relay/actor/retry_signal.rs"]
+#[path = "../../../../vendor/iroh-server-1.4.2/src/socket/transports/relay/actor/retry_signal.rs"]
 mod production_retry_signal;

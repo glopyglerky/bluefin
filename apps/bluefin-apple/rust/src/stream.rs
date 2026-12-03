@@ -1,6 +1,7 @@
 //! Capability-only, origin-pinned loopback media server. No caller-supplied upstream URL.
 use super::{err, Result};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex, OnceLock},
     thread,
@@ -13,6 +14,7 @@ use tokio::{
     task::JoinSet,
 };
 use url::Url;
+use uuid::Uuid;
 const PLAYLIST_MAX: usize = 1024 * 1024;
 const ROUTES_MAX: usize = 4096;
 const CONTROL_ROUTES_MAX: usize = 256;
@@ -140,6 +142,46 @@ impl Routes {
 struct Proxy {
     stop: oneshot::Sender<()>,
     join: thread::JoinHandle<Result<()>>,
+    failure: Arc<Mutex<Option<MediaFailure>>>,
+}
+
+#[derive(Clone, Copy, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum MediaStage {
+    #[default]
+    RequestTarget,
+    RequestHeaders,
+    PinnedRoute,
+    UpstreamRequest,
+    UpstreamStatus,
+    PlaylistRange,
+    PlaylistBody,
+    PlaylistRewrite,
+    ResponseHeaders,
+}
+
+/// Only bounded facts about the request that failed before response headers.
+/// URLs, headers, capabilities, and upstream body text stay out of diagnostics.
+#[derive(Clone, Copy, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct MediaFailure {
+    stage: MediaStage,
+    playlist: Option<bool>,
+    range_requested: bool,
+    target_had_query: bool,
+    upstream_status: Option<u16>,
+}
+
+pub(super) fn last_failure(id: &str) -> Result<Option<MediaFailure>> {
+    let registry = proxies().lock().map_err(|_| err("Proxy unavailable"))?;
+    match registry.get(id) {
+        Some(proxy) => proxy
+            .failure
+            .lock()
+            .map(|failure| *failure)
+            .map_err(|_| err("Proxy unavailable")),
+        None => Ok(None),
+    }
 }
 static PROXIES: OnceLock<Mutex<HashMap<String, Proxy>>> = OnceLock::new();
 static STREAMS: OnceLock<Arc<Semaphore>> = OnceLock::new();
@@ -154,6 +196,27 @@ struct Session {
     local: String,
     routes: Mutex<Routes>,
 }
+
+fn scoped_media_suffix<'path>(path: &'path str, prefix: &str) -> Option<&'path str> {
+    if let Some((head, rest)) = path.split_at_checked(prefix.len()) {
+        if head.eq_ignore_ascii_case(prefix) {
+            return Some(rest);
+        }
+    }
+
+    // The item DTO uses a compact GUID; the server's HLS URL uses hyphens.
+    let (parent, expected) = prefix.strip_suffix('/')?.rsplit_once('/')?;
+    let (head, rest) = path.split_at_checked(parent.len())?;
+    if !head.eq_ignore_ascii_case(parent) {
+        return None;
+    }
+    let (actual, suffix) = rest.strip_prefix('/')?.split_once('/')?;
+    if !matches!(expected.len(), 32 | 36) || !matches!(actual.len(), 32 | 36) {
+        return None;
+    }
+    (Uuid::try_parse(actual).ok()? == Uuid::try_parse(expected).ok()?).then_some(suffix)
+}
+
 impl Session {
     fn route(&self, base: &Url, raw: &str) -> Result<String> {
         self.issue_route(base, raw, false).map(|(_, url)| url)
@@ -171,12 +234,20 @@ impl Session {
             || !u.username().is_empty()
             || u.password().is_some()
             || u.fragment().is_some()
-            || !u
-                .path()
-                .to_ascii_lowercase()
-                .starts_with(&self.prefix.to_ascii_lowercase())
         {
             return Err(err("Media route outside session"));
+        }
+        let suffix = scoped_media_suffix(u.path(), &self.prefix)
+            .ok_or_else(|| err("Media route outside session"))?;
+        // Mesh admission requires the canonical Audio/Videos route spelling.
+        // Keep the source URL spelling for ordinary HTTP playback.
+        if self
+            .tunnel
+            .as_ref()
+            .is_some_and(super::iroh_transport::Tunnel::uses_device_account)
+            && !u.path().starts_with(&self.prefix)
+        {
+            u.set_path(&format!("{}{suffix}", self.prefix));
         }
         let pairs: Vec<(String, String)> = u
             .query_pairs()
@@ -386,6 +457,8 @@ pub(super) fn start_with_transport(
         .build()
         .map_err(|_| err("Proxy runtime unavailable"))?;
     let (stop, mut stopped) = oneshot::channel();
+    let failure = Arc::new(Mutex::new(None));
+    let failures = Arc::clone(&failure);
     let join=thread::Builder::new().name("bluefin-playback".into()).spawn(move || {
         runtime.block_on(async move {
             let listener=TcpListener::from_std(listener).map_err(|_|err("Proxy listener unavailable"))?;
@@ -399,7 +472,8 @@ pub(super) fn start_with_transport(
                     let slots=STREAMS.get_or_init(|| Arc::new(Semaphore::new(4))).clone();
                     if let Ok(lease)=slots.try_acquire_owned() {
                         let state=state.clone();let client=client.clone();
-                        jobs.spawn(async move {let _lease=lease; let _=tokio::time::timeout(Duration::from_secs(6*60*60),serve(socket,state,client)).await;});
+                        let failures = Arc::clone(&failures);
+                        jobs.spawn(async move {let _lease=lease; let _=tokio::time::timeout(Duration::from_secs(6*60*60),serve(socket,state,client,&failures)).await;});
                     } else {let _=tokio::time::timeout(Duration::from_millis(100),socket.write_all(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")).await;}
                 }
             }}
@@ -408,7 +482,14 @@ pub(super) fn start_with_transport(
             drain_session(&mut state)
         })
     }).map_err(|_|err("Proxy thread unavailable"))?;
-    map.insert(id.clone(), Proxy { stop, join });
+    map.insert(
+        id.clone(),
+        Proxy {
+            stop,
+            join,
+            failure,
+        },
+    );
     Ok((id, url))
 }
 fn drain_session(state: &mut Arc<Session>) -> Result<()> {
@@ -434,10 +515,17 @@ async fn serve(
     mut socket: TcpStream,
     state: Arc<Session>,
     client: reqwest::Client,
+    failure: &Mutex<Option<MediaFailure>>,
 ) -> std::io::Result<()> {
     let mut started = false;
-    let result = transfer(&mut socket, &state, &client, &mut started).await;
+    let mut trace = None;
+    let result = transfer(&mut socket, &state, &client, &mut started, &mut trace).await;
     if result.is_err() && !started {
+        if let Some(trace) = trace {
+            if let Ok(mut last) = failure.lock() {
+                *last = Some(trace);
+            }
+        }
         let _ = tokio::time::timeout(
             Duration::from_secs(2),
             socket.write_all(
@@ -453,6 +541,7 @@ async fn transfer(
     state: &Session,
     client: &reqwest::Client,
     started: &mut bool,
+    trace: &mut Option<MediaFailure>,
 ) -> Result<()> {
     let mut bytes = Vec::new();
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -478,10 +567,18 @@ async fn transfer(
     }
     let local = Url::parse(&state.local).map_err(|_| err("Invalid local route"))?;
     let prefix = format!("{}/", local.path());
-    let id = parts[1]
+    let route = parts[1]
         .strip_prefix(&prefix)
-        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .ok_or_else(|| err("Bad capability"))?
+        .ok_or_else(|| err("Bad capability"))?;
+    let trace = trace.insert(MediaFailure {
+        target_had_query: route.contains('?'),
+        ..MediaFailure::default()
+    });
+    let id = route
+        .bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then_some(route)
+        .ok_or_else(|| err("Bad route"))?
         .parse::<usize>()
         .map_err(|_| err("Bad route"))?;
     let remote = state
@@ -490,6 +587,9 @@ async fn transfer(
         .map_err(|_| err("Proxy unavailable"))?
         .lookup(id)?
         .ok_or_else(|| err("Unknown route"))?;
+    let playlist_path = remote.path().to_ascii_lowercase().ends_with(".m3u8");
+    trace.playlist = Some(playlist_path);
+    trace.stage = MediaStage::RequestHeaders;
     let expected = format!("127.0.0.1:{}", local.port().unwrap_or(80));
     let mut host = false;
     let mut range = None;
@@ -516,6 +616,7 @@ async fn transfer(
                 host = true;
             }
             "range" => {
+                trace.range_requested = true;
                 let r = v
                     .strip_prefix("bytes=")
                     .ok_or_else(|| err("Invalid range"))?;
@@ -538,6 +639,7 @@ async fn transfer(
         return Err(err("Missing host"));
     }
     let head = parts[0] == "HEAD";
+    trace.stage = MediaStage::PinnedRoute;
     let mut request = client
         .request(
             if head {
@@ -557,25 +659,31 @@ async fn transfer(
     if let Some(r) = range {
         request = request.header("Range", r);
     }
+    trace.stage = MediaStage::UpstreamRequest;
     let mut response = request.send().await.map_err(|_| err("Upstream failed"))?;
     let status = response.status();
+    trace.upstream_status = Some(status.as_u16());
+    trace.stage = MediaStage::UpstreamStatus;
     if !matches!(status.as_u16(), 200 | 206 | 416) {
         return Err(err("Upstream status rejected"));
     }
-    let playlist = remote.path().to_ascii_lowercase().ends_with(".m3u8")
+    let playlist = playlist_path
         || response
             .headers()
             .get("content-type")
             .and_then(|x| x.to_str().ok())
             .is_some_and(|s| s.contains("mpegurl"));
+    trace.playlist = Some(playlist);
     let mut headers = format!(
         "HTTP/1.1 {} OK\r\nConnection: close\r\nCache-Control: no-store\r\n",
         status.as_u16()
     );
     if playlist && status.as_u16() != 200 {
+        trace.stage = MediaStage::PlaylistRange;
         return Err(err("Partial playlist unsupported"));
     }
     if playlist && !head {
+        trace.stage = MediaStage::PlaylistBody;
         let mut data = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| err("Playlist failed"))? {
             if data.len() + chunk.len() > PLAYLIST_MAX {
@@ -583,6 +691,7 @@ async fn transfer(
             }
             data.extend_from_slice(&chunk);
         }
+        trace.stage = MediaStage::PlaylistRewrite;
         let data = state.playlist(&remote, &data)?;
         headers.push_str(&format!(
             "Content-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\n\r\n",
@@ -592,6 +701,7 @@ async fn transfer(
         write(socket, headers.as_bytes()).await?;
         write(socket, &data).await?;
     } else {
+        trace.stage = MediaStage::ResponseHeaders;
         for key in [
             "content-type",
             "content-length",
@@ -606,6 +716,11 @@ async fn transfer(
                 if v.contains(['\r', '\n']) {
                     return Err(err("Invalid response header"));
                 }
+                let v = if key == "content-type" {
+                    native_content_type(v)
+                } else {
+                    Cow::Borrowed(v)
+                };
                 headers.push_str(&format!("{key}: {v}\r\n"));
             }
         }
@@ -622,6 +737,17 @@ async fn transfer(
     }
     Ok(())
 }
+// AVFoundation rejects this legacy M4A label at the opaque capability URL.
+// Use MPEG-4 audio while retaining parameters and every unrelated media type.
+fn native_content_type(value: &str) -> Cow<'_, str> {
+    let end = value.find(';').unwrap_or(value.len());
+    if value[..end].trim().eq_ignore_ascii_case("audio/m4a") {
+        Cow::Owned(format!("audio/mp4{}", &value[end..]))
+    } else {
+        Cow::Borrowed(value)
+    }
+}
+
 async fn write(socket: &mut TcpStream, bytes: &[u8]) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(30), socket.write_all(bytes))
         .await

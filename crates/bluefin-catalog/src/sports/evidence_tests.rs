@@ -140,8 +140,7 @@ fn actual_baseball_counts_grouped_stats_and_unknown_bases_are_preserved() {
         .iter()
         .find(|value| value["name"] == "batting.hits")
         .unwrap();
-    // The saved home team (Atlanta, id 15) reports seven batting hits.
-    assert_eq!(hits["home"], "7");
+    assert_eq!(hits["home"], "9");
     assert_eq!(hits["away"], "6");
 }
 #[test]

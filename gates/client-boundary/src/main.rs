@@ -3,13 +3,13 @@ use std::{env, error::Error, fs, path::Path, process::Command};
 
 const REVIEWED_NOQ_MANIFEST: &str =
     "apps/bluefin-apple/iroh-modern/vendor/noq-proto-1.4.0/Cargo.toml";
-const REVIEWED_IROH_MANIFEST: &str = "vendor/iroh-server-1.4.1/Cargo.toml";
+const REVIEWED_IROH_MANIFEST: &str = "vendor/iroh-server-1.4.2/Cargo.toml";
 const LOCAL_MANIFESTS: &[&str] = &[
     REVIEWED_IROH_MANIFEST,
     "apps/bluefin-apple/rust/Cargo.toml",
     "apps/bluefin-apple/iroh-modern/Cargo.toml",
-    "apps/bluefin-apple/iroh-modern/vendor/netdev-0.46.3/Cargo.toml",
-    "apps/bluefin-apple/iroh-modern/vendor/netwatch-0.19.3/Cargo.toml",
+    "apps/bluefin-apple/iroh-modern/vendor/netdev-0.47.0/Cargo.toml",
+    "apps/bluefin-apple/iroh-modern/vendor/netwatch-0.20.2/Cargo.toml",
     REVIEWED_NOQ_MANIFEST,
     "crates/bluefin-contract/Cargo.toml",
     "crates/bluefin-sync-play/Cargo.toml",

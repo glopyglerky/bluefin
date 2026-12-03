@@ -163,6 +163,12 @@ struct PublicLiveDirectoryPage: Decodable, Sendable {
 }
 
 @MainActor final class PublicLiveDirectoryModel: ObservableObject {
+    typealias PageLoader = @MainActor (PublicLiveDirectoryConfiguration, String, String?) async throws -> PublicLiveDirectoryPage
+    private struct LoadIdentity: Equatable {
+        let configuration: PublicLiveDirectoryConfiguration
+        let query: String
+        let revision: UUID
+    }
     @Published private(set) var items: [PublicLiveChannel] = []
     @Published private(set) var loading = false
     @Published private(set) var failure: String?
@@ -177,15 +183,32 @@ struct PublicLiveDirectoryPage: Decodable, Sendable {
     private var previous: [String?] = []
     private var generation = UUID()
     private var pending: Task<Void, Never>?
+    private let loadPage: PageLoader
+    private var loadIdentity: LoadIdentity?
+    private var hasLoadedPage = false
 
-    func load(configuration: PublicLiveDirectoryConfiguration, query: String) async {
+    init(loadPage: @escaping PageLoader = { configuration, query, cursor in
+        try await PublicLiveDirectoryAPI.page(configuration: configuration, query: query, cursor: cursor)
+    }) {
+        self.loadPage = loadPage
+    }
+
+    func load(configuration: PublicLiveDirectoryConfiguration, query: String, revision: UUID) async {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let requested = LoadIdentity(configuration: configuration, query: term, revision: revision)
+        // Activity changes retire in-flight work, not an already displayed page.
+        guard loadIdentity != requested || !hasLoadedPage else { return }
         cancel()
         let token = generation
-        self.configuration = configuration; self.query = query
-        items = []; total = 0; notice = ""; failure = nil
-        cursor = nil; next = nil; previous = []; hasNext = false; hasPrevious = false
+        if loadIdentity != requested {
+            loadIdentity = requested
+            self.configuration = configuration; self.query = term
+            items = []; total = 0; notice = ""; failure = nil
+            cursor = nil; next = nil; previous = []; hasNext = false; hasPrevious = false
+            hasLoadedPage = false
+        }
         guard configuration.enabled && configuration.freeTVEnabled else { return }
-        if !query.isEmpty {
+        if !term.isEmpty {
             do { try await Task.sleep(nanoseconds: 300_000_000) }
             catch { return }
         }
@@ -211,7 +234,7 @@ struct PublicLiveDirectoryPage: Decodable, Sendable {
         loading = true
         defer { if token == generation { loading = false } }
         do {
-            let page = try await PublicLiveDirectoryAPI.page(configuration: configuration, query: query, cursor: requested)
+            let page = try await loadPage(configuration, query, requested)
             try Task.checkCancellation()
             guard token == generation else { return }
             guard page.nextCursor == nil || (page.nextCursor != requested &&
@@ -223,6 +246,7 @@ struct PublicLiveDirectoryPage: Decodable, Sendable {
             cursor = requested; next = page.nextCursor
             items = page.items; total = page.total; notice = page.notice; failure = nil
             hasNext = next != nil; hasPrevious = !previous.isEmpty
+            hasLoadedPage = true
         } catch {
             if token == generation && !Task.isCancelled { failure = error.localizedDescription }
         }
@@ -230,151 +254,344 @@ struct PublicLiveDirectoryPage: Decodable, Sendable {
 }
 
 private struct PublicLiveDirectorySection: View {
+    @Environment(\.bluefinCategoryIsActive) private var active
     @AppStorage(PublicLiveCatalog.enabledPreference) private var freeTVEnabled = true
     @AppStorage(PublicLiveDirectoryConfiguration.enabledKey) private var enabled = true
     @AppStorage(PublicLiveDirectoryConfiguration.countryKey) private var country = "unselected"
+    @Binding var query: String
+    @Binding var revision: UUID
     @StateObject private var model = PublicLiveDirectoryModel()
-    @State private var query = ""
-    @State private var retry = UUID()
     private var configuration: PublicLiveDirectoryConfiguration {
         .init(enabled: enabled, freeTVEnabled: freeTVEnabled,
               country: PublicCatalogRegion.codes.contains(country) ? country : "unselected")
     }
     private var taskKey: String {
-        String(enabled) + String(freeTVEnabled) + country + query + retry.uuidString
+        String(enabled) + String(freeTVEnabled) + country + query + revision.uuidString + String(active)
     }
     var body: some View {
         Section {
             if freeTVEnabled && enabled {
-                TextField("Search public live channels", text: $query)
-                    .submitLabel(.search).accessibilityIdentifier("freeTVDirectorySearch")
-                Picker("Broadcaster country", selection: $country) {
-                    Text("All countries").tag("unselected")
-                    ForEach(PublicCatalogRegion.codes, id: \.self) {
-                        Text(PublicCatalogRegion.name($0)).tag($0)
-                    }
-                }.accessibilityIdentifier("freeTVDirectoryCountry")
+                PublicCountrySelectionLink(title: "Broadcaster country", unselectedTitle: "All countries", country: $country)
+                    .accessibilityIdentifier("freeTVDirectoryCountry")
                 if model.configuration == configuration {
-                    if model.total > 0 {
-                        Text("\(model.total) public channels").font(.subheadline).foregroundStyle(.secondary)
-                    }
                     ForEach(model.items) { channel in
                         NavigationLink(destination: PublicLiveChannelDetail(channel: channel)) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(channel.name).font(.headline)
-                                if let country = channel.country, !country.isEmpty {
-                                    Text(PublicCatalogRegion.name(country)).font(.caption).foregroundStyle(.secondary)
-                                }
-                                if let categories = channel.categories, !categories.isEmpty {
-                                    Text(categories.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
+                            PublicLiveChannelRow(channel: channel)
                         }.accessibilityIdentifier(channel.id)
                     }
-                    if model.hasPrevious {
-                        Button("Previous channels") { model.previousPage() }
-                            .disabled(model.loading).accessibilityIdentifier("freeTVDirectoryEarlier")
-                    }
-                    if model.hasNext {
-                        Button("Next channels") { model.nextPage() }
-                            .disabled(model.loading).accessibilityIdentifier("freeTVDirectoryNext")
+                    if model.hasPrevious || model.hasNext {
+                        HStack {
+                            Button {
+                                model.previousPage()
+                            } label: { Label("Previous", systemImage: "chevron.left") }
+                                .disabled(model.loading || !model.hasPrevious)
+                                .accessibilityIdentifier("freeTVDirectoryEarlier")
+                            Spacer(minLength: 16)
+                            Button {
+                                model.nextPage()
+                            } label: { Label("Next", systemImage: "chevron.right") }
+                                .disabled(model.loading || !model.hasNext)
+                                .accessibilityIdentifier("freeTVDirectoryNext")
+                        }
+                        #if os(tvOS)
+                        .buttonStyle(.bordered)
+                        .focusSection()
+                        #else
+                        .buttonStyle(.borderless)
+                        #endif
                     }
                 }
-                if model.loading { ProgressView("Loading public channels") }
+                if model.loading { ProgressView("Loading channels") }
                 if let failure = model.failure {
                     Text(failure).foregroundStyle(.secondary)
-                    Button("Retry public channels") { retry = UUID() }
+                    Button("Try again") { revision = UUID() }
                 } else if !model.loading && model.items.isEmpty && model.configuration == configuration {
-                    Text("No channels match this search.").foregroundStyle(.secondary)
-                }
-                if !model.notice.isEmpty {
-                    Text(model.notice).font(.footnote).foregroundStyle(.secondary)
+                    Text("No channels match. Try another search or country.").foregroundStyle(.secondary)
                 }
             } else if freeTVEnabled {
-                Text("The public channel directory is turned off on this device.")
-                Button("Show public channel directory") { enabled = true }
+                Text("The public channel directory is turned off.")
+                Button("Show public channels") { enabled = true }
             }
         } header: {
-            if freeTVEnabled { Text("IPTV.org public channels") }
+            if freeTVEnabled {
+                HStack {
+                    Text("Public channels")
+                    Spacer()
+                    if model.configuration == configuration, model.total > 0 {
+                        Text(model.total.formatted()).monospacedDigit()
+                    }
+                }
+            }
+        } footer: {
+            if freeTVEnabled && enabled && !model.notice.isEmpty {
+                Text(model.notice).font(.footnote)
+            }
         }
-        .task(id: taskKey) { await model.load(configuration: configuration, query: query) }
+        .task(id: taskKey) {
+            guard active else { model.cancel(); return }
+            await model.load(configuration: configuration, query: query, revision: revision)
+        }
         .onDisappear { model.cancel() }
     }
 }
 
+private struct PublicLiveChannelRow: View {
+    let channel: PublicLiveChannel
+    private var detail: String {
+        if channel.isDirectoryChannel {
+            return [channel.country.map(PublicCatalogRegion.name),
+                    channel.categories?.filter { !$0.isEmpty }.prefix(2).joined(separator: ", ")]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        return channel.description
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "dot.radiowaves.left.and.right")
+                .font(.title3).foregroundStyle(BluefinStyle.brand)
+                .frame(width: 30).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(channel.name).font(.headline).lineLimit(2)
+                if !detail.isEmpty {
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 5)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private enum LiveTVSourceFilter: String, CaseIterable, Identifiable {
+    case all = "All", free = "Free", library = "Library", playlists = "Playlists"
+    var id: String { rawValue }
+    var showsFree: Bool { self == .all || self == .free }
+    var showsPlaylists: Bool { self == .all || self == .playlists }
+}
+
 struct PublicLiveTVView<LibraryContent: View>: View {
     @EnvironmentObject private var store: LibraryStore
-    @Environment(\.bluefinConnect) private var connect
+    @Environment(\.bluefinCategoryIsActive) private var active
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @AppStorage(PublicLiveCatalog.enabledPreference) private var enabled = true
+    @AppStorage(ExternalLibraryPreferences.key) private var customSources = "[]"
+    @State private var selectedSource: LiveTVSourceFilter?
+    @State private var query = ""
     @State private var channels: [PublicLiveChannel] = []
     @State private var loading = false
     @State private var failure: String?
     @State private var revision = UUID()
+    @State private var loadGeneration = UUID()
+    @State private var loadedRevision: UUID?
     @ViewBuilder let library: () -> LibraryContent
 
     private struct Load: Hashable { let enabled: Bool; let revision: UUID }
+    private var hasLibrary: Bool { store.session != nil && !store.preview }
+    private var source: LiveTVSourceFilter {
+        if let selectedSource { return selectedSource }
+        #if os(tvOS)
+        return hasLibrary ? .library : .all
+        #else
+        return .all
+        #endif
+    }
+    private var hasSavedPlaylists: Bool {
+        ExternalLibraryPreferences.decode(customSources).contains { $0.descriptor.kind == "m3u" }
+    }
+    private var horizontalPadding: CGFloat {
+        #if os(tvOS)
+        BluefinTVLayout.contentInset
+        #else
+        16
+        #endif
+    }
+    private var matchingChannels: [PublicLiveChannel] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return channels.filter {
+            term.isEmpty || ($0.name + " " + $0.description).localizedCaseInsensitiveContains(term)
+        }
+    }
+
     var body: some View {
-        List {
-            Section {
-                if enabled {
-                    Text("Watch free public channels without connecting a library.")
-                    if loading { ProgressView("Loading free channels") }
-                    ForEach(channels) { channel in
-                        NavigationLink {
-                            PublicLiveChannelDetail(channel: channel)
-                        } label: {
-                            Label {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(channel.name).font(.headline)
-                                    Text(channel.description).font(.subheadline).foregroundStyle(.secondary)
-                                }
-                            } icon: { Image(systemName: "dot.radiowaves.left.and.right") }
-                        }
-                        .accessibilityIdentifier(channel.id)
-                    }
-                    if let failure {
-                        Text(failure).foregroundStyle(.secondary)
-                        Button("Try free channels again") { revision = UUID() }
-                    }
+        VStack(spacing: 0) {
+            controls
+            if source == .library {
+                if hasLibrary {
+                    library()
                 } else {
-                    Text("Free TV is turned off on this device.")
-                    Button("Show free channels") { enabled = true }
+                    LibraryConnectionPrompt(title: "Your live TV",
+                        message: "Connect a library to watch its channels and browse the programme guide.")
                 }
-            } header: { Text("Free TV") }
-            PublicLiveDirectorySection()
-            Section("Your channels") {
-                SavedLiveLibrarySources()
-                if store.session != nil {
-                    NavigationLink(destination: library()) {
-                        Label("Library channels and guide", systemImage: "tv")
-                    }
-                } else if let connect {
-                    Button(action: connect) { Label("Connect a library", systemImage: "qrcode") }
-                    Text("Add your own channels and programme guide through a connected library.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            Section {
-                Text("Streams come directly from the broadcaster. Programmes and audio languages depend on its current schedule.")
-                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                channelList
             }
         }
+        #if !os(tvOS)
         .navigationTitle("Live TV")
+        #endif
         .bluefinScreenSurface()
-        .task(id: Load(enabled: enabled, revision: revision)) {
-            channels = []
+        .bluefinRefresh { revision = UUID() }
+        .task(id: Load(enabled: enabled && active && source.showsFree, revision: revision)) {
+            let generation = UUID()
+            loadGeneration = generation
+            loading = false
+            guard enabled else {
+                channels = []; failure = nil; loadedRevision = nil
+                return
+            }
+            guard active, source.showsFree, loadedRevision != revision else { return }
+            let requestedRevision = revision
             failure = nil
-            guard enabled else { loading = false; return }
             loading = true
-            defer { if !Task.isCancelled { loading = false } }
+            defer { if loadGeneration == generation { loading = false } }
             do {
                 let result = try await PublicLiveCatalog.channels()
                 try Task.checkCancellation()
+                guard loadGeneration == generation else { return }
                 channels = result
+                loadedRevision = requestedRevision
             } catch {
-                if !Task.isCancelled { failure = "Free channels could not load. Try again." }
+                if loadGeneration == generation && !Task.isCancelled {
+                    failure = "Free channels could not load."
+                }
             }
         }
+    }
+
+    private var guideAction: some View {
+        MediaNavigationLink(destination: .guide) {
+            Label("Guide", systemImage: "rectangle.grid.1x2")
+        }
+        .bluefinActionStyle(primary: true)
+        .accessibilityIdentifier("liveTVGuide")
+        .accessibilityHint("Browse the programme schedule from your connected library.")
+    }
+
+    private var sourcesAction: some View {
+        NavigationLink(destination: LibrarySourcePicker().bluefinBackNavigation()) {
+            Label("Sources", systemImage: "slider.horizontal.3")
+        }
+        .bluefinActionStyle()
+        .accessibilityIdentifier("liveTVManageSources")
+    }
+
+    private var sourcePicker: some View {
+        Picker("Source", selection: Binding(get: { source }, set: { selectedSource = $0 })) {
+            ForEach(LiveTVSourceFilter.allCases) { source in
+                Text(source.rawValue).tag(source)
+            }
+        }
+        .accessibilityIdentifier("liveTVSourceFilter")
+    }
+
+    private var standardSourceControls: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                guideAction
+                Spacer(minLength: 8)
+                sourcesAction
+            }
+            sourcePicker.pickerStyle(.segmented)
+        }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 12) {
+            #if os(tvOS)
+            HStack(spacing: BluefinTVLayout.controlSpacing) {
+                if source == .library && hasLibrary {
+                    Text("Guide")
+                        .font(.title.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Spacer(minLength: 16)
+                HStack(spacing: 10) {
+                    ForEach(LiveTVSourceFilter.allCases) { option in
+                        Button(option.rawValue) { selectedSource = option }
+                            .bluefinTVChoice(selected: source == option)
+                    }
+                }
+                .accessibilityIdentifier("liveTVSourceFilter")
+                if source != .library { guideAction }
+                sourcesAction
+            }
+            #else
+            if dynamicType.isAccessibilitySize {
+                HStack { guideAction; Spacer(minLength: 0) }
+                HStack { sourcesAction; Spacer(minLength: 0); sourcePicker.pickerStyle(.menu) }
+            } else {
+                standardSourceControls
+            }
+            #endif
+            if source.showsFree && enabled {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                    TextField("Search free channels", text: $query)
+                        .submitLabel(.search).accessibilityIdentifier("freeTVDirectorySearch")
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            #if os(tvOS)
+                            .bluefinActionStyle()
+                            #else
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            #endif
+                            .accessibilityLabel("Clear channel search")
+                    }
+                }
+                #if !os(tvOS)
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(BluefinStyle.text.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                #endif
+            }
+        }
+        .padding(.horizontal, horizontalPadding).padding(.top, 8).padding(.bottom, 12)
+        .background(BluefinStyle.background)
+        #if os(tvOS)
+        .focusSection()
+        #endif
+    }
+
+    private var channelList: some View {
+        List {
+            if source == .all && hasLibrary {
+                Section("Your library") {
+                    Button { selectedSource = .library } label: {
+                        Label("Browse library channels", systemImage: "tv")
+                    }.accessibilityIdentifier("liveTVLibraryChannels")
+                }
+            }
+            if source == .playlists || (source.showsPlaylists && hasSavedPlaylists) {
+                Section("Your playlists") { SavedLiveLibrarySources() }
+            }
+            if source.showsFree {
+                if enabled {
+                    if !matchingChannels.isEmpty || loading || failure != nil {
+                        Section("Featured broadcasters") {
+                            if loading { ProgressView("Loading free channels") }
+                            ForEach(matchingChannels) { channel in
+                                NavigationLink(destination: PublicLiveChannelDetail(channel: channel)) {
+                                    PublicLiveChannelRow(channel: channel)
+                                }.accessibilityIdentifier(channel.id)
+                            }
+                            if let failure {
+                                Text(failure).foregroundStyle(.secondary)
+                                Button("Try again") { revision = UUID() }
+                            }
+                        }
+                    }
+                    PublicLiveDirectorySection(query: $query, revision: $revision)
+                } else {
+                    Section {
+                        Text("Free TV is turned off on this device.")
+                        Button("Show free channels") { enabled = true }
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .bluefinScreenSurface()
     }
 }
 

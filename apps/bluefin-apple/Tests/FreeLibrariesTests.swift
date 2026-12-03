@@ -6,6 +6,38 @@ import XCTest
 #endif
 
 @MainActor final class FreeLibrariesTests: XCTestCase {
+    func testPublicProgressReloadIdentityClearAndSeekBackwards() throws {
+        let (name, defaults) = try preferences()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let item = MediaItem(Id: "free-library:blender:sample-bunny", Name: "Big Buck Bunny",
+                             Type: "Movie", RunTimeTicks: 6_345_840_000)
+        let first = PublicPlaybackProgress(scope: "anonymous", preferences: defaults)
+        XCTAssertEqual(first.read(item), 0)
+        first.observe(item, ticks: 510_000_000)
+        let reopened = PublicPlaybackProgress(scope: "anonymous", preferences: try XCTUnwrap(UserDefaults(suiteName: name)))
+        XCTAssertEqual(reopened.read(item), 510_000_000)
+        let account = PublicPlaybackProgress(scope: "distinct-account", preferences: defaults)
+        XCTAssertEqual(account.read(item), 0)
+        account.observe(item, ticks: 810_000_000)
+        reopened.observe(item, ticks: 410_000_000)
+        XCTAssertEqual(first.read(item), 410_000_000)
+        reopened.clear(item)
+        XCTAssertEqual(first.read(item), 0)
+        XCTAssertEqual(account.read(item), 810_000_000)
+        first.observe(item, ticks: 6_345_839_999)
+        XCTAssertEqual(first.read(item), 6_345_839_999)
+        first.observe(item, ticks: 6_345_840_000, event: 1)
+        XCTAssertEqual(first.read(item), 0)
+        first.observe(item, ticks: 510_000_000)
+        first.observe(item, ticks: 0, event: 2)
+        XCTAssertEqual(first.read(item), 0)
+        let other = MediaItem(Id: "free-library:another-provider:sample-bunny", Name: "Other", Type: "Movie")
+        XCTAssertEqual(account.read(other), 0)
+        let stored = defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("bluefin.publicProgress.v1.") }
+        XCTAssertTrue(stored.keys.allSatisfy { !$0.contains(item.Id) })
+        XCTAssertTrue(stored.values.allSatisfy { $0 is NSNumber })
+    }
+
     private func preferences() throws -> (String, UserDefaults) {
         let name = "bluefin.freeLibrary.tests." + UUID().uuidString
         return (name, try XCTUnwrap(UserDefaults(suiteName: name)))

@@ -86,8 +86,9 @@ configurations fail with an in-app explanation.
 ### Approving another device in the app
 
 An already signed-in account can approve another Bluefin installation without
-an operating-system passkey ceremony. The receiving app creates a five-minute
-Bluefin device request from its protected installation key and device name.
+an operating-system passkey ceremony. The receiving app creates a Bluefin
+device request from its protected installation key and device name. The
+default window is 30 minutes and the maximum is two hours.
 Its request QR/code contains no NAS address, relay, account token or invitation
 secret. Importing it only previews the requesting device. The signed-in owner
 must explicitly approve access before Bluefin issues a one-use invitation bound
@@ -97,8 +98,8 @@ The NAS account settings page and the universal app's Connections sheet accept
 the same request code or PNG/JPEG image. The shared Rust parser bounds the input,
 validates its checksum and deadline, and rejects screenshots containing different
 codes. A request may be issued up to 30 seconds ahead of the importing device's
-clock; its encoded lifetime is still at most five minutes. The NAS grant always
-expires within five minutes of the NAS's own clock and no later than the request.
+clock. The NAS grant is timed by the NAS, limited to two hours for device
+approval, and expires no later than the request.
 Neither interface asks a user to copy an internal fingerprint or enter a
 server URL. The request's display name is untrusted; approve a request only for
 a device you recognize. A first connection still requires an existing account

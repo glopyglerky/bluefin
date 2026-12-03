@@ -2,8 +2,6 @@
 //! Run only inside the admitted Apple build job, after BuildCore.rs.
 #[path = "LegalResources.rs"]
 mod legal_resources;
-#[path = "PasskeyConfiguration.rs"]
-mod passkey_configuration;
 use std::{
     env,
     error::Error,
@@ -238,7 +236,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             "BLUEFIN_XCODE_JOBS must be the positive job count admitted by the build owner".into(),
         );
     }
-    let passkey_rp = passkey_configuration::from_env(testflight)?;
     let legal_tool = legal_resources::prepare(repo, &derived)?;
     for (name, scheme, triple, platform, products) in targets {
         if selection.is_some_and(|s| s != name) {
@@ -287,9 +284,6 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "BLUEFIN_LEGAL_FILELIST_DIR={}",
                 legal_tool.lists.display()
             ));
-        if let Some(rp_id) = &passkey_rp {
-            command.arg(format!("BLUEFIN_PASSKEY_RP_ID={rp_id}"));
-        }
         if let Some(settings) = &release {
             command
                 .arg("CODE_SIGNING_ALLOWED=YES")

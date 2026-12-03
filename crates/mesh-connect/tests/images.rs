@@ -574,3 +574,188 @@ fn normalized_fin_imports_cannot_hide_another_or_unsupported_invitation() {
         Err(Error::UnsupportedVersion)
     ));
 }
+
+#[test]
+fn native_vector_plan_preserves_payload_geometry_and_scans() {
+    use mesh_connect::QrRenderer;
+    use std::collections::BTreeMap;
+
+    let invitation = format!("bluefin://connect/{}", invite().to_code().unwrap());
+    for text in ["bluefin://connect/vector-presentation", invitation.as_str()] {
+        let qr = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::H).unwrap();
+        for base in [QrTheme::bluefin_light(), QrTheme::bluefin_dark()] {
+            for scale in [3, 6] {
+                let theme = QrTheme {
+                    module_pixels: scale,
+                    ..base.clone()
+                };
+                let renderer = QrRenderer::new(text).unwrap();
+                let plan = renderer.vector(&theme).unwrap();
+                assert_eq!(plan.version, 1);
+                assert_eq!(plan.view_box, [200.0, 210.0, 610.0, 610.0]);
+                assert_eq!(plan.background, theme.background);
+                assert_eq!(plan.paper, [204, 208, 211]);
+                assert_eq!(plan.ink, theme.foreground);
+                assert_eq!(plan.accent, theme.accent);
+                let original = image::load_from_memory(&renderer.png(&theme).unwrap())
+                    .unwrap()
+                    .to_rgb8();
+                let factor = f64::from(original.width()) / plan.view_box[2];
+                assert!((plan.step * factor - f64::from(scale)).abs() < 1e-9);
+                let origin = [
+                    ((plan.origin[0] - plan.view_box[0]) * factor).round() as u32,
+                    ((plan.origin[1] - plan.view_box[1]) * factor).round() as u32,
+                ];
+
+                let mut modules = BTreeMap::new();
+                for (rounded, cells) in
+                    [(false, &plan.square_modules), (true, &plan.rounded_modules)]
+                {
+                    for &[x, y] in cells {
+                        assert!(x >= 0 && y >= 0 && x < qr.width() as i32 && y < qr.width() as i32);
+                        assert!(
+                            modules.insert((x, y), rounded).is_none(),
+                            "a module was duplicated"
+                        );
+                        let px = origin[0] + x as u32 * scale;
+                        let py = origin[1] + y as u32 * scale;
+                        assert_eq!(
+                            original.get_pixel(px + scale / 2, py + scale / 2).0,
+                            plan.ink
+                        );
+                        if scale >= 6 {
+                            assert_eq!(
+                                original.get_pixel(px, py).0,
+                                if rounded { plan.paper } else { plan.ink },
+                                "native module classification differs from the existing image at {x},{y}",
+                            );
+                        }
+                    }
+                }
+                for y in 0..qr.width() {
+                    for x in 0..qr.width() {
+                        assert_eq!(
+                            modules.contains_key(&(x as i32, y as i32)),
+                            qr[(x, y)] == qrcode::Color::Dark,
+                            "native vector changed the payload bit at {x},{y}",
+                        );
+                    }
+                }
+
+                // Draw the emitted symbol using only its published module coordinates
+                // and rounded-corner contract, then use the independent QR decoder.
+                // Four paper modules surround this isolated symbol; the full branded
+                // composition and locator exclusions are checked by the image suite.
+                let mut rendered = RgbImage::from_pixel(
+                    (qr.width() as u32 + 8) * 6,
+                    (qr.width() as u32 + 8) * 6,
+                    Rgb(plan.paper),
+                );
+                for ((x, y), rounded) in modules {
+                    for py in 0..6 {
+                        for px in 0..6 {
+                            let dx = (0.32_f64 - (f64::from(px) + 0.5) / 6.0)
+                                .max((f64::from(px) + 0.5) / 6.0 - 0.68)
+                                .max(0.0);
+                            let dy = (0.32_f64 - (f64::from(py) + 0.5) / 6.0)
+                                .max((f64::from(py) + 0.5) / 6.0 - 0.68)
+                                .max(0.0);
+                            if !rounded || dx * dx + dy * dy <= 0.32 * 0.32 {
+                                rendered.put_pixel(
+                                    24 + x as u32 * 6 + px,
+                                    24 + y as u32 * 6 + py,
+                                    Rgb(plan.ink),
+                                );
+                            }
+                        }
+                    }
+                }
+                assert_eq!(decoded_text(&png(rendered)), text);
+            }
+        }
+    }
+}
+
+#[test]
+fn native_vector_plan_preserves_svg_decoration_and_serialized_contract() {
+    use mesh_connect::QrRenderer;
+    use std::collections::BTreeSet;
+
+    let text = "bluefin://connect/vector-presentation";
+    let renderer = QrRenderer::new(text).unwrap();
+    for theme in [QrTheme::bluefin_light(), QrTheme::bluefin_dark()] {
+        let plan = renderer.vector(&theme).unwrap();
+        let svg = renderer.svg(&theme).unwrap();
+        let decoration = svg
+            .split_once("<g clip-path=\"url(#fin)\">")
+            .unwrap()
+            .1
+            .split_once("</g></g>")
+            .unwrap()
+            .0;
+        let mut svg_cells = BTreeSet::new();
+        for row in decoration.split("<g transform=\"translate(0 ").skip(1) {
+            let (y, content) = row.split_once(")\">").unwrap();
+            let y: i32 = y.parse().unwrap();
+            for cell in content.split("<use href=\"#dot\" x=\"").skip(1) {
+                let x: i32 = cell.split_once("\"/>").unwrap().0.parse().unwrap();
+                assert!(svg_cells.insert([x, y]));
+            }
+        }
+        let cells: BTreeSet<_> = plan.decorations.iter().copied().collect();
+        assert!(!cells.is_empty());
+        assert_eq!(cells.len(), plan.decorations.len());
+        assert_eq!(
+            cells, svg_cells,
+            "vector decoration differs from the existing fin-clipped SVG"
+        );
+
+        let value = serde_json::to_value(&plan).unwrap();
+        let fields: BTreeSet<_> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            fields,
+            BTreeSet::from([
+                "version",
+                "viewBox",
+                "origin",
+                "step",
+                "decorations",
+                "squareModules",
+                "roundedModules",
+                "background",
+                "paper",
+                "ink",
+                "accent",
+            ])
+        );
+        assert_eq!(value["version"], 1);
+        assert_eq!(
+            value["viewBox"],
+            serde_json::json!([200.0, 210.0, 610.0, 610.0])
+        );
+        assert!(!value.to_string().contains(text));
+    }
+
+    let general = QrTheme {
+        bluefin_branding: false,
+        quiet_zone_modules: 4,
+        ..QrTheme::bluefin_light()
+    };
+    assert!(matches!(
+        renderer.vector(&general),
+        Err(Error::InvalidTheme)
+    ));
+    let invalid = QrTheme {
+        quiet_zone_modules: 0,
+        ..QrTheme::bluefin_light()
+    };
+    assert!(matches!(
+        renderer.vector(&invalid),
+        Err(Error::InvalidTheme)
+    ));
+}

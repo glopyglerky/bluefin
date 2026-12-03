@@ -9,7 +9,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 fn failed() -> String {
     err("The nearby server advertisement is invalid.")
 }
-fn darwin_address(bytes: &[u8]) -> Option<SocketAddr> {
+pub(super) fn darwin_address(bytes: &[u8]) -> Option<SocketAddr> {
     // Apple's sockaddr_in / sockaddr_in6 layouts. Parse bounded bytes without
     // dereferencing foreign pointers or relying on host alignment.
     if bytes.first().copied()? as usize != bytes.len() {
@@ -27,6 +27,39 @@ fn darwin_address(bytes: &[u8]) -> Option<SocketAddr> {
         }
         _ => None,
     }
+}
+
+pub(super) fn device_advertisement(v: &Value, darwin: bool) -> Result<Advertisement> {
+    let txt: Vec<(String, Vec<u8>)> =
+        serde_json::from_value(v["txt"].clone()).map_err(|_| failed())?;
+    let mut addresses = if darwin {
+        let raw: Vec<Vec<u8>> =
+            serde_json::from_value(v["addresses"].clone()).map_err(|_| failed())?;
+        if raw.len() > 32 || raw.iter().any(|address| address.len() > 128) {
+            return Err(failed());
+        }
+        raw.iter()
+            .filter_map(|bytes| darwin_address(bytes))
+            .filter(usable_address)
+            .collect::<Vec<_>>()
+    } else {
+        let raw: Vec<SocketAddr> =
+            serde_json::from_value(v["addresses"].clone()).map_err(|_| failed())?;
+        if raw.len() > 4 {
+            return Err(failed());
+        }
+        raw
+    };
+    addresses.sort();
+    addresses.dedup();
+    addresses.truncate(4);
+    Advertisement::from_txt(
+        BLUEFIN_SERVICE_TYPE,
+        bluefin_mesh_connect::discovery::BLUEFIN_DEVICE_ALPN,
+        &txt,
+        &addresses,
+    )
+    .map_err(|_| failed())
 }
 pub(super) fn call(v: &Value, operation: &str) -> Result<Value> {
     let txt: Vec<(String, Vec<u8>)> =
@@ -76,5 +109,55 @@ mod tests {
         let mut foreign = bytes;
         foreign[1] = 30;
         assert!(darwin_address(&foreign).is_none());
+    }
+
+    #[test]
+    fn device_sightings_use_the_standalone_alpn_and_keep_native_address_bounds() {
+        let address = bluefin_mesh_connect::ServerAddress {
+            endpoint_id: [1; 32],
+            server_certificate_sha256: [2; 32],
+            service: bluefin_mesh_connect::discovery::BLUEFIN_DEVICE_ALPN.to_owned(),
+            relay_urls: vec![],
+            direct_addresses: vec!["192.0.2.5:4097".parse().unwrap()],
+        };
+        let advertisement = Advertisement::new("Bluefin device", &address).unwrap();
+        let sockaddr = vec![16, 2, 0x10, 0x01, 192, 0, 2, 5, 0, 0, 0, 0, 0, 0, 0, 0];
+        let numeric = json!({"txt":advertisement.to_txt(),"addresses":address.direct_addresses});
+        let darwin = json!({"txt":advertisement.to_txt(),"addresses":[sockaddr]});
+        assert_eq!(
+            device_advertisement(&numeric, false)
+                .unwrap()
+                .direct_addresses(),
+            address.direct_addresses
+        );
+        assert_eq!(
+            device_advertisement(&darwin, true)
+                .unwrap()
+                .direct_addresses(),
+            address.direct_addresses
+        );
+        assert!(device_advertisement(
+            &json!({"txt":advertisement.to_txt(),"addresses":vec![vec![0; 16]; 33]}),
+            true
+        )
+        .is_err());
+        assert!(device_advertisement(
+            &json!({"txt":advertisement.to_txt(),"addresses":["127.0.0.1:4097"]}),
+            false
+        )
+        .is_err());
+        let account = Advertisement::new(
+            "Library",
+            &bluefin_mesh_connect::ServerAddress {
+                service: BLUEFIN_ALPN.to_owned(),
+                ..address
+            },
+        )
+        .unwrap();
+        assert!(device_advertisement(
+            &json!({"txt":account.to_txt(),"addresses":["192.0.2.5:4097"]}),
+            false
+        )
+        .is_err());
     }
 }

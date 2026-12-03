@@ -2,6 +2,8 @@ package org.bluefin.android
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.InetAddress
+import java.net.URI
 
 internal const val deviceLinkMaximumPeers = 64
 internal fun deviceLinkHex(value: String) = value.matches(Regex("[0-9a-f]{64}"))
@@ -38,6 +40,50 @@ internal data class DeviceLinkPeer(val endpointId: String, val certificateSha256
             deviceLinkFields(value, setOf("endpoint_id", "certificate_sha256"))
             return DeviceLinkPeer(deviceLinkBytes(value.getJSONArray("endpoint_id")),
                 deviceLinkBytes(value.getJSONArray("certificate_sha256")))
+        }
+    }
+}
+
+/** Routes become durable only alongside the exact confirmed peer receipt. */
+internal data class DevicePeerRoute(val peer: DeviceLinkPeer, val relayUrls: List<String> = emptyList(),
+    val directAddresses: List<String> = emptyList()) {
+    init {
+        require(relayUrls.size <= 2 && relayUrls == relayUrls.distinct().sorted())
+        relayUrls.forEach { value ->
+            val uri = URI(value)
+            require(value.length <= 512 && uri.scheme == "https" && uri.host != null &&
+                uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+                uri.path in listOf("", "/") && uri.port in -1..65535)
+        }
+        require(directAddresses.size <= 4 && directAddresses.distinct().size == directAddresses.size)
+        directAddresses.forEach { value ->
+            val parts = Regex("(?:([0-9]+(?:\\.[0-9]+){3})|\\[([0-9A-Fa-f:.]+)\\]):([0-9]{1,5})").matchEntire(value)
+            require(parts != null && parts.groupValues[3].toInt() in 1..65535)
+            val ipv4 = parts.groupValues[1]
+            if (ipv4.isNotEmpty()) require(ipv4.split('.').all { it.toIntOrNull() in 0..255 })
+            val host = ipv4.ifEmpty { parts.groupValues[2].also { require(':' in it) } }
+            // The syntax above admits numeric literals only, so this cannot do DNS.
+            val address = InetAddress.getByName(host)
+            require(!address.isAnyLocalAddress && !address.isMulticastAddress)
+        }
+    }
+    fun json() = JSONObject().put("peer", peer.json()).put("relay_urls", JSONArray(relayUrls))
+        .put("direct_addresses", JSONArray(directAddresses))
+    companion object {
+        fun parse(value: JSONObject): DevicePeerRoute {
+            deviceLinkFields(value, setOf("peer", "relay_urls", "direct_addresses"))
+            fun strings(key: String, maximum: Int): List<String> {
+                val array = value.getJSONArray(key); require(array.length() <= maximum)
+                return (0 until array.length()).map(array::getString)
+            }
+            return DevicePeerRoute(DeviceLinkPeer.parse(value.getJSONObject("peer")), strings("relay_urls", 2), strings("direct_addresses", 4))
+        }
+        fun confirmedAddress(value: JSONObject): DevicePeerRoute {
+            deviceLinkFields(value, setOf("endpoint_id", "server_certificate_sha256", "service", "relay_urls", "direct_addresses"))
+            require(value.getString("service") == "bluefin/device-link/2")
+            return parse(JSONObject().put("peer", JSONObject().put("endpoint_id", value.getJSONArray("endpoint_id"))
+                .put("certificate_sha256", value.getJSONArray("server_certificate_sha256")))
+                .put("relay_urls", value.getJSONArray("relay_urls")).put("direct_addresses", value.getJSONArray("direct_addresses")))
         }
     }
 }
@@ -95,32 +141,51 @@ internal data class DeviceLinkIncoming(val requestId: String, val code: String,
     }
 }
 internal data class DeviceLinkProfile(val seed: String, val peers: List<DeviceLinkPeer> = emptyList(),
-    val outgoing: DeviceLinkOutgoing? = null, val incoming: DeviceLinkIncoming? = null) {
+    val outgoing: DeviceLinkOutgoing? = null, val incoming: DeviceLinkIncoming? = null,
+    val meshGroups: List<DeviceMeshGroup> = emptyList(), val meshEnabled: Boolean = true,
+    val peerRoutes: List<DevicePeerRoute> = emptyList()) {
     init {
         require(deviceLinkHex(seed))
         require(peers.size <= deviceLinkMaximumPeers && peers.map { it.endpointId }.distinct().size == peers.size)
+        require(peerRoutes.size <= deviceLinkMaximumPeers && peerRoutes.map { it.peer.endpointId }.distinct().size == peerRoutes.size &&
+            peerRoutes.all { it.peer in peers })
+        require(meshGroups.size <= meshMaximumGroups && meshGroups.map { it.topic }.distinct().size == meshGroups.size)
+        require(meshGroups.all { group -> group.peerEndpoints.all { endpoint -> peers.any { it.endpointId == endpoint } } })
         listOfNotNull(outgoing?.peer, incoming?.takeIf { it.phase == "acknowledging" }?.peer).forEach { candidate ->
             require(peers.any { it == candidate }) { "The peer receipt must be stored before acknowledgement." }
         }
     }
-    fun remember(peer: DeviceLinkPeer): DeviceLinkProfile {
+    fun remember(peer: DeviceLinkPeer, route: DevicePeerRoute? = null): DeviceLinkProfile {
         val existing = peers.firstOrNull { it.endpointId == peer.endpointId }
         require(existing == null || existing == peer) { "This device has a different saved identity. Keep the existing link and verify the devices." }
-        if (existing != null) return this
-        require(peers.size < deviceLinkMaximumPeers) { "Remove an old device link before adding another." }
-        return copy(peers = peers + peer)
+        require(route == null || route.peer == peer) { "The confirmed route belongs to a different device." }
+        if (existing == null) require(peers.size < deviceLinkMaximumPeers) { "Remove an old device link before adding another." }
+        return copy(peers = if (existing == null) peers + peer else peers,
+            peerRoutes = if (route == null) peerRoutes else peerRoutes.filterNot { it.peer.endpointId == peer.endpointId } + route)
     }
     fun json() = JSONObject().put("schema", 1).put("seed", seed)
         .put("peers", JSONArray(peers.map(DeviceLinkPeer::json)))
         .put("outgoing", outgoing?.json() ?: JSONObject.NULL).put("incoming", incoming?.json() ?: JSONObject.NULL)
+        .put("meshGroups", JSONArray(meshGroups.map(DeviceMeshGroup::json))).put("meshEnabled", meshEnabled)
+        .put("peerRoutes", JSONArray(peerRoutes.map(DevicePeerRoute::json)))
     companion object {
         fun parse(value: JSONObject): DeviceLinkProfile {
-            deviceLinkFields(value, setOf("schema", "seed", "peers", "outgoing", "incoming"))
+            val required = setOf("schema", "seed", "peers", "outgoing", "incoming")
+            val keys = value.keys().asSequence().toSet()
+            require(keys.containsAll(required) && keys.all { it in required || it in setOf("meshGroups", "meshEnabled", "peerRoutes") })
             require(value.get("schema") == 1)
             val peers = value.getJSONArray("peers"); require(peers.length() <= deviceLinkMaximumPeers)
+            val groups = if (value.has("meshGroups")) value.getJSONArray("meshGroups") else JSONArray()
+            require(groups.length() <= meshMaximumGroups)
+            if (value.has("meshEnabled")) require(value.get("meshEnabled") is Boolean)
+            val routes = if (value.has("peerRoutes")) value.getJSONArray("peerRoutes") else JSONArray()
+            require(routes.length() <= deviceLinkMaximumPeers)
             return DeviceLinkProfile(value.getString("seed"), (0 until peers.length()).map { DeviceLinkPeer.parse(peers.getJSONObject(it)) },
                 deviceLinkOptional(value, "outgoing")?.let(DeviceLinkOutgoing::parse),
-                deviceLinkOptional(value, "incoming")?.let(DeviceLinkIncoming::parse))
+                deviceLinkOptional(value, "incoming")?.let(DeviceLinkIncoming::parse),
+                (0 until groups.length()).map { DeviceMeshGroup.parse(groups.getJSONObject(it)) },
+                if (value.has("meshEnabled")) value.getBoolean("meshEnabled") else true,
+                (0 until routes.length()).map { DevicePeerRoute.parse(routes.getJSONObject(it)) })
         }
     }
 }

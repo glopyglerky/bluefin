@@ -148,6 +148,7 @@ pub mod bluefin;
 pub(crate) mod bluefin_accounts;
 pub mod bluefin_apple_music;
 pub mod bluefin_catalog;
+pub mod bluefin_device_links;
 pub mod bluefin_discovery;
 pub(crate) mod bluefin_home;
 pub mod bluefin_karaoke;

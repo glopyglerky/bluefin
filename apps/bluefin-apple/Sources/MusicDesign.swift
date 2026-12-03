@@ -133,19 +133,38 @@ struct MusicPlayActions: View {
         }.disabled(disabled)
     }
 
-    private var playButton: some View {
-        Button { play(false) } label: {
+    @ViewBuilder private var playButton: some View {
+        let button = Button { play(false) } label: {
             Label(pageOnly ? "Play \(songLabel)" : "Play", systemImage: "play.fill")
                 .frame(maxWidth: .infinity, minHeight: 44)
-        }.buttonStyle(.borderedProminent).tint(BluefinStyle.primaryFill)
+        }
+        #if os(visionOS)
+        button.buttonStyle(.borderedProminent).tint(BluefinStyle.primaryFill)
+        #else
+        if #available(iOS 26, tvOS 26, macCatalyst 26, macOS 26, watchOS 26, *) {
+            button.buttonStyle(.glassProminent).tint(BluefinStyle.primaryFill)
+        } else {
+            button.buttonStyle(.borderedProminent).tint(BluefinStyle.primaryFill)
+        }
+        #endif
     }
 
-    private var shuffleButton: some View {
-        Button { play(true) } label: {
+    @ViewBuilder private var shuffleButton: some View {
+        let button = Button { play(true) } label: {
             Label("Shuffle", systemImage: "shuffle")
                 .frame(minHeight: 44)
-        }.buttonStyle(.bordered).tint(BluefinStyle.accent)
-            .accessibilityHint(pageOnly ? "Shuffles the \(songLabel) currently loaded" : "")
+        }
+        Group {
+            #if os(visionOS)
+            button.buttonStyle(.bordered).tint(BluefinStyle.accent)
+            #else
+            if #available(iOS 26, tvOS 26, macCatalyst 26, macOS 26, watchOS 26, *) {
+                button.buttonStyle(.glass).tint(BluefinStyle.accent)
+            } else {
+                button.buttonStyle(.bordered).tint(BluefinStyle.accent)
+            }
+            #endif
+        }.accessibilityHint(pageOnly ? "Shuffles the \(songLabel) currently loaded" : "")
     }
 }
 
@@ -308,9 +327,23 @@ private struct NowPlayingCollapsePan: UIViewRepresentable {
 
 #endif
 
+/// Only a displayed cover may supply atmosphere. No image loading or sampling occurs here.
+struct DisplayedMusicArtwork {
+    let identity: String
+    let image: Image
+}
+
+struct DisplayedMusicArtworkKey: PreferenceKey {
+    static var defaultValue: DisplayedMusicArtwork? { nil }
+    static func reduce(value: inout DisplayedMusicArtwork?, nextValue: () -> DisplayedMusicArtwork?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
 /// Keep the artwork itself in full color while the player uses the Bluefin palette.
 struct NowPlayingAtmosphere: View {
     let playing: Bool
+    var artwork: Image? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.scenePhase) private var scenePhase
@@ -329,6 +362,19 @@ struct NowPlayingAtmosphere: View {
                         RadialGradient(colors: [BluefinStyle.brand.opacity(0.15), .clear],
                                        center: UnitPoint(x: 0.74 + 0.19 * cos(turn), y: 0.67 + 0.17 * sin(turn)),
                                        startRadius: 10, endRadius: 440)
+                        if playing, !reduceMotion, scenePhase == .active, let artwork {
+                            GeometryReader { geometry in
+                                artwork.resizable().scaledToFill()
+                                    .frame(width: 160, height: 160).clipped()
+                                    .blur(radius: 24)
+                                    .scaleEffect(max(geometry.size.width, geometry.size.height) / 130)
+                                    .position(x: geometry.size.width * (0.5 + 0.06 * sin(turn)),
+                                              y: geometry.size.height * (0.42 + 0.06 * cos(turn)))
+                                    .opacity(0.12)
+                            }.clipped()
+                            LinearGradient(colors: [.clear, BluefinStyle.background.opacity(0.65)],
+                                           startPoint: .top, endPoint: .bottom)
+                        }
                     }
                 }
             }

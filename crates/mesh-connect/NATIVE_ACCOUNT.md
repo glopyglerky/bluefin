@@ -13,28 +13,34 @@ are bounded at 8 MiB. The caller must protect device seeds and session state,
 serialize account mutations, fence stale worker completions and commit every
 returned journal against its observed storage revision before another effect.
 
-The operation field selects the established interface:
+The operation field selects the shared interface:
 
-| Operation | Input | Result and required next step |
+| Operation | Input | Result and next step |
 | --- | --- | --- |
-| meshNativeCreate | Code, optional signup accountName and deviceLabel | Commit the new journal before Begin |
-| meshNativeInspect | Loaded journal | Present its current recovery state |
-| meshNativeStep | Loaded journal; action resume, proceed or discard | Commit the returned journal before following again |
-| meshNativePasskeyOptions | Loaded journal; optional ephemeral password | Commit options, then invoke the OS provider |
-| meshNativeCredential | Loaded journal and credential JSON | Commit the exact signed Finish before sending it |
-| meshNativeSession | Completed protected session | Validate it before installing it as the current account |
+| meshNativeCreate | Current Connect code, saved deviceSeed, deviceLabel | Commit exact device enrollment before Step |
+| meshNativeRequestAccess | Saved deviceSeed, deviceLabel | Commit BR2 request/nonce before displaying QR |
+| meshNativeInspect | Loaded journal | Present recovery state without a credential provider |
+| meshNativeApprovalStatus | Loaded journal | Commit returned approval before Step acknowledges persistence |
+| meshNativeStep | Loaded journal; resume, proceed or discard | Commit each transition before following again |
+| meshDeviceEnrollResolve | Exact saved enrollment | Reconcile or cancel without minting a session |
+| meshDeviceEnrollRejectionValidate | Original enrollment and typed rejection | Verify bindings locally before clearing |
+| meshNativeSession | Protected completed session | Validate before activation |
 
-The app validates the configured distribution RP and origin before showing a
-credential provider. The shared core validates registration user IDs and assertion
-user handles against the pinned NAS identity and account binding. Passwords stay
-outside journals and request receipts. Cancellation retains uncertain Finish
-ownership. Only a verified, exact server no-grant receipt can authorize a fresh
-ceremony. Existing journals without deviceLabel retain their original Android
-label, so Begin retries keep their previous request digest.
+Callers save installation identity separately before a new attempt. Account
+cancellation and sign-out cannot delete that identity. Create accepts only
+explicit DeviceConnect/DeviceApproval authority and creates fresh request IDs.
+It does not reinterpret Login/Signup authority.
 
-The platform provider is separate. This feature neither opens a browser nor
-provides an HTTP account fallback. Legacy continuation validators validate data
-only and do not grant account authority.
+Legacy options, credential and callback interfaces remain for compatibility.
+Production entry preserves an already prepared Finish and asks for a fresh
+code when a legacy attempt needs a new credential ceremony. Normal Connect
+needs no OS provider, RP, password or browser redirect.
+
+Generic Used, expiry and transport failure are not no-grant proof. Resolution
+is serialized with minting and returns the original live receipt or a typed
+exact rejection. Commit that rejection before fallible cleanup. Listener
+expiry cannot erase a saved enrollment.
+See [Bluefin identity and Connect](../../docs/BLUEFIN_IDENTITY_CONNECT.md).
 
 ## API and lifecycle
 
@@ -116,5 +122,6 @@ The moved tests keep their original behavioral assertions:
   through the shared proxy and FFI lifecycle admission while ordinary calls are
   busy.
 
-OS credential UI, distro portal availability, packaging entitlements, real-device
-media playback and connection recovery still require their platform qualification.
+Built-in-key custody, packaging entitlements, real-device media playback and
+connection recovery still require their platform qualification. OS credential UI
+and distro portal checks apply only to the optional legacy providers.

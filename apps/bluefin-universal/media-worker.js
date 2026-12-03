@@ -4,7 +4,9 @@ const sessions = new Map();
 const operations = new Map(), pending = new Map();
 const idleMs = 10000, manifestLimit = 1024 * 1024, resourceLimit = 2048;
 const credential = key => /^(api_?key|token|access_token|authorization|x-emby-token|x-emby-authorization)$/i.test(key);
-self.addEventListener('install', () => self.skipWaiting());
+// Live grants exist only in this worker's memory. An update must wait until
+// its controlled pages close, so it cannot replace their active media owner.
+// Claim still lets the first installation serve the page that registered it.
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 function pinned(session, raw, base) {
   if (typeof raw !== 'string' || raw.length > 16384 || /[\x00-\x1f\x7f\\]/.test(raw)) throw Error('Invalid media URI');

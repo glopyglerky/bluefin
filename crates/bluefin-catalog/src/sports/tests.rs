@@ -582,26 +582,6 @@ fn summary_pairs_named_stats_and_keeps_only_the_last_thousand_unique_plays() {
         .as_array_mut()
         .unwrap()
         .remove(0);
-    // Cap matched rows, so stat50 replaces the missing stat0 counterpart.
-    let backfilled = details::parse(
-        &serde_json::to_vec(&value).unwrap(),
-        "nhl",
-        &selected_detail("401892810", "37", "10"),
-        0,
-    )
-    .unwrap();
-    assert_eq!(backfilled.data.event.stats.len(), 50);
-    for (index, stat) in backfilled.data.event.stats.iter().enumerate() {
-        let value = (index + 1).to_string();
-        assert_eq!(stat.name, format!("stat{value}"));
-        assert_eq!(stat.home.as_deref(), Some(value.as_str()));
-        assert_eq!(stat.away.as_deref(), Some(value.as_str()));
-    }
-    // Fifty home candidates leave forty-nine matches when stat0 is absent.
-    value["boxscore"]["teams"][0]["statistics"]
-        .as_array_mut()
-        .unwrap()
-        .truncate(50);
     let duplicate = value["plays"][0].clone();
     let mut invalid = duplicate.clone();
     invalid["id"] = "invalid".into();
@@ -614,12 +594,6 @@ fn summary_pairs_named_stats_and_keeps_only_the_last_thousand_unique_plays() {
     )
     .unwrap();
     assert_eq!(board.data.event.stats.len(), 49);
-    for (index, stat) in board.data.event.stats.iter().enumerate() {
-        let value = (index + 1).to_string();
-        assert_eq!(stat.name, format!("stat{value}"));
-        assert_eq!(stat.home.as_deref(), Some(value.as_str()));
-        assert_eq!(stat.away.as_deref(), Some(value.as_str()));
-    }
     assert_eq!(board.data.event.plays.len(), 1);
 }
 

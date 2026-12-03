@@ -120,7 +120,7 @@ class CleanupOwnershipTest {
         val store = Store(CleanupState(a, resources = listOf(media)))
         val core = legacyProtocolFixture(store) { op, fields, owner ->
             assertEquals(a, owner)
-            if (op == "releasePlayback") return@CoreClient decodeNativeReply(op,
+            if (op == "releasePlayback") return@legacyProtocolFixture decodeNativeReply(op,
                 JSONObject().put("ok", false).put("error", "Synthetic partial release")
                     .put("cleanupResources", resourceJson(listOf(progress))))
             assertEquals("androidSignOut", op)

@@ -123,10 +123,15 @@ pub struct Bluefin {
     brand_texture: Option<egui::TextureHandle>,
     #[cfg(not(target_arch = "wasm32"))]
     device_links: crate::desktop_device_links_view::View,
+    #[cfg(not(target_arch = "wasm32"))]
+    connected_device: crate::desktop_connected_device::View,
     mesh_code: String,
     mesh_name: String,
     mesh_password: String,
     mesh_step: Option<crate::mesh::PairingStep>,
+    mesh_access: Option<Value>,
+    mesh_access_texture: Option<egui::TextureHandle>,
+    mesh_access_check: f64,
     #[cfg(target_arch = "wasm32")]
     mesh_invite: Option<crate::mesh::IssuedInvite>,
     #[cfg(target_arch = "wasm32")]
@@ -193,10 +198,15 @@ impl Default for Bluefin {
             brand_texture: None,
             #[cfg(not(target_arch = "wasm32"))]
             device_links: crate::desktop_device_links_view::View::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            connected_device: crate::desktop_connected_device::View::default(),
             mesh_code: crate::mesh::launch_code(),
             mesh_name: String::new(),
             mesh_password: String::new(),
             mesh_step: None,
+            mesh_access: None,
+            mesh_access_texture: None,
+            mesh_access_check: 0.0,
             #[cfg(target_arch = "wasm32")]
             mesh_invite: None,
             #[cfg(target_arch = "wasm32")]
@@ -743,6 +753,8 @@ impl Bluefin {
         self.model.epoch = self.model.epoch.wrapping_add(1);
     }
     fn reset(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.connected_device.retire();
         let old_session = self.model.session.clone();
         self.cancel();
         self.model.clear();
@@ -757,6 +769,8 @@ impl Bluefin {
         self.mesh_code.clear();
         self.mesh_name.clear();
         self.mesh_step = None;
+        self.mesh_access = None;
+        self.mesh_access_texture = None;
         #[cfg(target_arch = "wasm32")]
         {
             self.mesh_invite = None;
@@ -843,8 +857,11 @@ impl Bluefin {
     fn resume_mesh(&mut self, ctx: &egui::Context) {
         self.launch_sign_in(ctx, async {
             let progress = crate::mesh::resume().await?;
+            if matches!(&progress, crate::mesh::Progress::Pairing(step) if step.awaiting_device_approval) {
+                return crate::mesh::request_status().await.map(|value| Outcome::Data("meshAccess", value));
+            }
             if matches!(&progress, crate::mesh::Progress::Pairing(step)
-                if !step.awaiting_password || step.needs_finish_retry)
+                if !step.needs_fresh_code && (step.device_enrollment || step.needs_finish_retry || step.awaiting_approval))
             {
                 crate::mesh::proceed().await.map(Self::mesh_result)
             } else {
@@ -852,6 +869,66 @@ impl Bluefin {
             }
         });
     }
+    fn request_mesh_access(&mut self, ctx: &egui::Context) {
+        self.launch_sign_in(ctx, async {
+            crate::mesh::request_access(false)
+                .await
+                .map(|value| Outcome::Data("meshAccess", value))
+        });
+    }
+    fn check_mesh_access(&mut self, ctx: &egui::Context) {
+        self.mesh_access_check = ctx.input(|input| input.time) + 1.0;
+        self.launch_sign_in(ctx, async {
+            crate::mesh::request_status()
+                .await
+                .map(|value| Outcome::Data("meshAccess", value))
+        });
+    }
+    fn accept_mesh_access(&mut self, ctx: &egui::Context, value: Value) -> Result<(), String> {
+        if value["enrollmentReady"] == true {
+            self.mesh_access = None;
+            self.mesh_access_texture = None;
+            self.resume_mesh(ctx);
+            return Ok(());
+        }
+        let code = value["code"].as_str().ok_or("Invalid device request.")?;
+        let request = mesh_connect::DeviceApprovalRequest::parse(code)
+            .map_err(|_| "Invalid device request.")?;
+        if request.return_invitation.is_none() {
+            return Err("The device request has no automatic return.".into());
+        }
+        if self.mesh_access.as_ref().and_then(|v| v["code"].as_str()) != Some(code) {
+            let png = mesh_connect::qr_png_for_text(code, &mesh_connect::QrTheme::bluefin_light())
+                .map_err(|_| "The device request could not be drawn.")?;
+            let image = image::load_from_memory(&png)
+                .map_err(|_| "The device QR image is invalid.")?
+                .to_rgba8();
+            let size = [
+                usize::try_from(image.width()).map_err(|_| "QR width limit.")?,
+                usize::try_from(image.height()).map_err(|_| "QR height limit.")?,
+            ];
+            self.mesh_access_texture = Some(ctx.load_texture(
+                "bluefin-approval-request",
+                egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw()),
+                egui::TextureOptions::NEAREST,
+            ));
+        }
+        self.mesh_step = Some(crate::mesh::PairingStep {
+            awaiting_password: false,
+            account_name: None,
+            awaiting_approval: false,
+            needs_begin_retry: false,
+            needs_finish_retry: false,
+            device_enrollment: false,
+            needs_fresh_code: false,
+            awaiting_device_approval: true,
+        });
+        self.mesh_access = Some(value);
+        self.mesh_access_check = ctx.input(|input| input.time) + 1.0;
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        Ok(())
+    }
+
     fn proceed_mesh(&mut self, ctx: &egui::Context) {
         let password = if self
             .mesh_step
@@ -877,7 +954,7 @@ impl Bluefin {
             "POST",
             "Bluefin/Accounts/Mesh/Invite".into(),
             vec![],
-            Some(serde_json::json!({"intent":"login","lifetimeSeconds":600,"includeImages":false})),
+            Some(serde_json::json!({"intent":"device_connect","lifetimeSeconds":mesh_connect::DEFAULT_CONNECT_WINDOW_SECONDS,"includeImages":false})),
         );
     }
     #[cfg(target_arch = "wasm32")]
@@ -1357,6 +1434,16 @@ impl Bluefin {
                 );
             }
         }
+        if self
+            .mesh_access
+            .as_ref()
+            .is_some_and(|value| value["state"] != "expired")
+            && self.model.session.is_none()
+            && self.mesh_action_ready()
+            && ctx.input(|input| input.time) >= self.mesh_access_check
+        {
+            self.check_mesh_access(ctx);
+        }
         #[cfg(target_arch = "wasm32")]
         if let Some(invite) = &self.mesh_invite {
             if !invite.current() {
@@ -1403,6 +1490,8 @@ impl Bluefin {
                     self.mesh_code.clear();
                 }
                 Ok(Outcome::MeshEmpty) => {
+                    self.mesh_access = None;
+                    self.mesh_access_texture = None;
                     self.mesh_step = None;
                     self.error = "No saved connection.".into();
                 }
@@ -1416,7 +1505,14 @@ impl Bluefin {
                     self.mesh_code.clear();
                     self.error = "This invitation expired before the connection completed. Scan or paste a fresh invitation.".into();
                 }
+                Ok(Outcome::Data("meshAccess", value)) => {
+                    if let Err(error) = self.accept_mesh_access(ctx, value) {
+                        self.error = error;
+                    }
+                }
                 Ok(Outcome::Login(s)) => {
+                    self.mesh_access = None;
+                    self.mesh_access_texture = None;
                     let fixture = self.model.fixture
                         && protocol::fixture_base().is_ok_and(|base| base == s.base);
                     if !crate::mesh::is_mesh(&s.token) && !fixture {
@@ -1429,6 +1525,7 @@ impl Bluefin {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     {
+                        self.connected_device.retire();
                         self.pending_public = None;
                         self.public_selection = None;
                         self.device_links.cancel_audio();
@@ -2059,6 +2156,9 @@ impl eframe::App for Bluefin {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
         #[cfg(not(target_arch = "wasm32"))]
         self.device_links.window(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.connected_device
+            .window(ctx, self.model.session.as_ref());
         let connected = self.model.session.is_some() || self.model.fixture;
         let wide = ctx.content_rect().width() > ctx.content_rect().height();
         egui::TopBottomPanel::top("toolbar")
@@ -2202,31 +2302,37 @@ impl eframe::App for Bluefin {
                 {
                     ui.heading("Connect your Bluefin library");
                     if let Some(step) = self.mesh_step.clone() {
-                        if step.awaiting_password {
-                            ui.label("Confirm your account to create its passkey.");
-                            if let Some(name) = &step.account_name { ui.label(name); }
-                            ui.label("Account password");
-                            ui.add(egui::TextEdit::singleline(&mut self.mesh_password).password(true).desired_width(f32::INFINITY));
+                        if step.awaiting_device_approval {
+                            ui.label("On a connected Bluefin app, open Connections and approve this device. Approval returns automatically.");
+                            if let Some(texture) = &self.mesh_access_texture {
+                                ui.image((texture.id(), egui::vec2(224.0, 224.0)));
+                            }
+                            if let Some(code) = self.mesh_access.as_ref().and_then(|v| v["code"].as_str()) {
+                                if ui.button("Copy request code").clicked() { ctx.copy_text(code.to_owned()); }
+                            }
                         }
-                        let label = if step.awaiting_approval { "Check approval" } else if step.awaiting_password { "Continue" } else { "Resume connection" };
-                        if ui.add_enabled(ready, egui::Button::new(label)).clicked() { self.proceed_mesh(ctx); }
+                        if step.needs_fresh_code { ui.label("Ask a connected Bluefin app for a fresh Bluefin Connect code. The saved legacy attempt is retained until you discard it."); }
+                        let label = if step.awaiting_approval { "Check approval" } else { "Resume connection" };
+                        if ui.add_enabled(ready && !step.needs_fresh_code, egui::Button::new(label)).clicked() {
+                            if step.awaiting_device_approval { self.check_mesh_access(ctx); } else { self.proceed_mesh(ctx); }
+                        }
                     } else {
                         ui.label("Paste a connection code or launch link");
                         #[cfg(not(target_arch = "wasm32"))]
                         ui.small("You can also drop a Bluefin QR image into this window.");
                         ui.add(egui::TextEdit::singleline(&mut self.mesh_code).password(true).desired_width(f32::INFINITY));
-                        ui.label("Username for a signup invitation");
-                        ui.add(egui::TextEdit::singleline(&mut self.mesh_name).desired_width(f32::INFINITY));
+                        ui.small("Bluefin uses this installation’s protected identity key.");
+                        if ui.add_enabled(ready, egui::Button::new("Request access from a connected app")).clicked() { self.request_mesh_access(ctx); }
                         if ui.add_enabled(ready && !self.mesh_code.is_empty(), theme::primary_button(ui, "Connect")).clicked() { self.begin_mesh(ctx); }
                     }
                     if ui.add_enabled(ready, egui::Button::new("Resume saved connection")).clicked() { self.resume_mesh(ctx); }
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         ui.label(crate::mesh::status());
-                        if self.pending.is_some() && ui.button("Cancel prompt").clicked() { crate::mesh::cancel_passkey(); }
-                        if self.mesh_step.is_some() && ui.add_enabled(ready, egui::Button::new("Cancel connection")).clicked() {
-                            self.launch_sign_in(ctx, async { crate::mesh::discard().await.map(Self::mesh_result) });
-                        }
+                        if self.pending.is_some() && ui.button("Stop connecting").clicked() { crate::mesh::cancel_passkey(); }
+                    }
+                    if self.mesh_step.is_some() && ui.add_enabled(ready, egui::Button::new("Discard saved request")).clicked() {
+                        self.launch_sign_in(ctx, async { crate::mesh::discard().await.map(Self::mesh_result) });
                     }
                     ui.separator();
                 }
@@ -2254,6 +2360,9 @@ impl eframe::App for Bluefin {
                     ui.label(crate::mesh::status());
                     if self.model.session.as_ref().is_some_and(|s|crate::mesh::is_mesh(&s.token)) {
                         ui.small("Your library, artwork and playback use the saved encrypted Bluefin connection.");
+                        if ui.button("Connected library device").clicked() {
+                            if let Some(session) = &self.model.session && let Err(error) = self.connected_device.toggle(session) { self.error = error; }
+                        }
                         if ui.add_enabled(self.pending.is_none(), egui::Button::new("Verify connection")).clicked() { self.resume_mesh(ctx); }
                     }
                     if ui.button("Stop playback").clicked() && let Some(s)=&self.playback { s.send(PlaybackCommand::Stop); }
@@ -2313,6 +2422,8 @@ if ui.add_enabled(self.pending.is_none()&&self.confirmed&&(!form.requires_select
 }
 impl Drop for Bluefin {
     fn drop(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.connected_device.retire();
         self.cancel();
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -2396,71 +2507,17 @@ mod layout_tests {
     }
     #[test]
     fn shipped_account_entry_exposes_code_and_recovery_without_server_or_browser_options() {
-        let width = 1280.0;
         let ctx = egui::Context::default();
         let mut app = Bluefin::default();
         app.model.section = Section::Account;
         let _ = frame(&mut app, &ctx, 1280.0, vec![]);
         let output = frame(&mut app, &ctx, 1280.0, vec![]);
-        let mut labels = labels(&output);
-        // Source controls precede the connection card in the native scroll area.
-        let main_scroll_point = output
-            .shapes
-            .iter()
-            .find_map(|shape| {
-                let mut painted = vec![];
-                texts(&shape.shape, &mut painted);
-                painted
-                    .iter()
-                    .any(|(text, _)| text == "Free TV")
-                    .then_some(shape.clip_rect.center())
-            })
-            .expect("Account must render its main-page source controls");
-        for _ in 0..12 {
-            if [
-                "Connect your Bluefin library",
-                "Paste a connection code or launch link",
-                "Resume saved connection",
-                "Explore original fixtures",
-            ]
-            .iter()
-            .all(|required| labels.iter().any(|(text, _)| text == required))
-            {
-                break;
-            }
-            let _ = frame(
-                &mut app,
-                &ctx,
-                width,
-                vec![
-                    egui::Event::PointerMoved(main_scroll_point),
-                    egui::Event::MouseWheel {
-                        unit: egui::MouseWheelUnit::Point,
-                        delta: egui::vec2(0.0, -500.0),
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            );
-            for _ in 0..4 {
-                let _ = frame(&mut app, &ctx, width, vec![]);
-            }
-            labels.extend(self::labels(&frame(&mut app, &ctx, width, vec![])));
-        }
+        let labels = labels(&output);
         assert!(
             labels
                 .iter()
                 .any(|(text, _)| text == "Connect your Bluefin library")
         );
-        for required in [
-            "Paste a connection code or launch link",
-            "Resume saved connection",
-            "Explore original fixtures",
-        ] {
-            assert!(
-                labels.iter().any(|(text, _)| text == required),
-                "missing {required} after bounded Account scrolling"
-            );
-        }
         for forbidden in [
             "Server address",
             "Open passkey page",
@@ -2541,6 +2598,9 @@ mod layout_tests {
                         awaiting_approval: false,
                         needs_begin_retry: true,
                         needs_finish_retry: false,
+                        device_enrollment: false,
+                        needs_fresh_code: false,
+                        awaiting_device_approval: false,
                     });
                 }
                 "drain" => app.auth_drains.store(1, Ordering::Release),

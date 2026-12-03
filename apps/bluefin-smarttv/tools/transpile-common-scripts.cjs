@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { createRequire } = require('node:module');
+const { REQUIRED: ENGINE_REQUIRED } = require('./bundle-device-engine.cjs');
 
 const PLATFORMS = Object.freeze(['tizen', 'webos', 'vizio', 'browser']);
 const POLICY = Object.freeze({
@@ -39,6 +40,7 @@ const MAX_MANIFEST = 1024 * 1024;
 const MAX_TOTAL = 256 * 1024 * 1024;
 const MAX_SCRIPTS = 64;
 const HASH = /^[0-9a-f]{64}$/;
+const HLS_INTEGRITY = 'sha512-3GlxGdPvT2YHvQYOt+yOzT/DEior/qJVNIylHA77kgeoBTdQQqi70GwefNEUmHQeNGyjC8U62+bruqW/Tpm+tg==';
 const ROW_KEYS = ['path', 'inputKind', 'sourcePath', 'sourceBytes', 'sourceSha256',
   'outputPath', 'bytes', 'sha256'];
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -171,24 +173,60 @@ function extractWeb(babel, stageSource) {
     throw Error('The stage WEB inventory must contain only literal strings.');
   return validateWeb(elements.map(node => node.value));
 }
-function engineInput(engine) {
+function engineInput(engine, repo, sourceInput = regular) {
   const body = regular(engine, 'device-engine.json', MAX_MANIFEST);
   const manifest = canonicalJson(body, 'The original engine manifest');
   exactKeys(manifest, ['schema', 'kind', 'feature', 'wasmBindgen', 'tools', 'format',
-    'requiredExports', 'inputs', 'transformed', 'explicitWasmLocatorReplacements', 'files'],
+    'packageLockSha256', 'dependencies', 'requiredExports', 'inputs', 'sourceInputs', 'transformed', 'explicitWasmLocatorReplacements', 'files'],
   'The original engine manifest');
   if (manifest.schema !== 1 || manifest.kind !== 'bluefin-tv-device-engine' ||
       manifest.feature !== 'tv-web-host' || manifest.wasmBindgen !== '0.2.126' ||
       manifest.format !== 'classic' || manifest.explicitWasmLocatorReplacements !== 1)
     throw Error('Use the qualified classic TV engine.');
-  same(manifest.tools, { metro: '0.83.8', babel: TOOLS.babel }, 'Engine tools');
+  same(manifest.tools, { metro: '0.83.8', babel: TOOLS.babel, hls: '1.7.4' }, 'Engine tools');
+  if (manifest.packageLockSha256 !== TOOLS.packageLockSha256)
+    throw Error('The engine npm lock does not match its binding.');
+  if (!Array.isArray(manifest.dependencies) || manifest.dependencies.length !== 1)
+    throw Error('The engine HLS dependency inventory is invalid.');
+  const dependency = manifest.dependencies[0];
+  exactKeys(dependency, ['name', 'version', 'integrity', 'entry', 'entrySha256', 'licenseSha256'], 'The engine HLS dependency');
+  if (dependency.name !== 'hls.js' || dependency.version !== '1.7.4' ||
+      dependency.integrity !== HLS_INTEGRITY || dependency.entry !== 'dist/hls.light.js' ||
+      !HASH.test(dependency.entrySha256) || !HASH.test(dependency.licenseSha256))
+    throw Error('The engine HLS dependency does not match its binding.');
   if (!Array.isArray(manifest.requiredExports) || !manifest.requiredExports.length ||
       manifest.requiredExports.some(name => typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(name)) ||
       new Set(manifest.requiredExports).size !== manifest.requiredExports.length ||
+      ENGINE_REQUIRED.some(name => !manifest.requiredExports.includes(name)) ||
       !Array.isArray(manifest.inputs) || !manifest.inputs.length || manifest.inputs.length > 256 ||
       !Array.isArray(manifest.transformed) || !manifest.transformed.length ||
       manifest.transformed.length > 256 || !Array.isArray(manifest.files) || manifest.files.length !== 2)
     throw Error('Incomplete qualified engine inventory.');
+  if (!Array.isArray(manifest.sourceInputs) || manifest.sourceInputs.length !== 2)
+    throw Error('The engine repository companion inventory is invalid.');
+  let snippetFolder;
+  for (const [index, row] of manifest.sourceInputs.entries()) {
+    exactKeys(row, ['path', 'target', 'bytes', 'sha256'], 'An engine repository companion');
+    const name = index === 0 ? 'tv-account-platform.js' : 'mesh-platform.js';
+    if (row.path !== 'apps/bluefin-universal/' + name || !HASH.test(row.sha256))
+      throw Error('The engine repository companion path or hash is invalid.');
+    if (index === 0) {
+      if (typeof row.target !== 'string' || !/^snippets\/bluefin-universal-[a-f0-9]+\/tv-account-platform\.js$/.test(row.target))
+        throw Error('The engine repository companion anchor is invalid.');
+      snippetFolder = path.posix.dirname(row.target);
+    }
+    if (row.target !== snippetFolder + '/' + name)
+      throw Error('The engine repository companion target changed.');
+    boundedSize(row.bytes, MAX_MANIFEST, 'Repository companion bytes');
+    const source = sourceInput(repo, row.path, MAX_MANIFEST);
+    if (source.length !== row.bytes || sha(source) !== row.sha256)
+      throw Error('The engine repository companion source changed.');
+    const generated = manifest.inputs.filter(input => input?.path === row.target);
+    if (generated.length > 1 || (index === 0 && generated.length !== 1) ||
+        generated.some(input => input.sha256 !== row.sha256 || input.bytes !== row.bytes) ||
+        manifest.transformed.filter(input => input?.path === row.target && HASH.test(input.sha256)).length !== 1)
+      throw Error('The engine repository companion is not bound to its generated snippet.');
+  }
   const names = ['bluefin-device-engine.js', 'bluefin_universal_bg.wasm'];
   const files = manifest.files.map((row, index) => {
     exactKeys(row, ['path', 'bytes', 'sha256'], 'An original engine file');
@@ -264,7 +302,7 @@ function verifyPackageScripts(repo, engine, platform, qualifiedScripts, web) {
   if (!HASH.test(manifest.stageSourceSha256) ||
       sha(input(repo, STAGE, MAX_MANIFEST)) !== manifest.stageSourceSha256)
     throw Error('The package stager changed.');
-  const original = engineInput(engine);
+  const original = engineInput(engine, repo, input);
   if (manifest.originalEngineManifestSha256 !== original.sha256)
     throw Error('The transformed scripts belong to another engine.');
   if (!input(engine, 'device-engine.json', MAX_MANIFEST).equals(original.body))
@@ -397,7 +435,7 @@ function transpile(repo, engine, nodeRoot, out) {
   const tools = loadTools(repo, nodeRoot);
   const stageSource = regular(repo, STAGE, MAX_MANIFEST);
   const web = extractWeb(tools.babel, stageSource);
-  const original = engineInput(engine);
+  const original = engineInput(engine, repo);
   const manifest = {
     schema: 1, kind: 'bluefin-common-tv-qualified-scripts', policy: POLICY, tools: TOOLS,
     stageSourceSha256: sha(stageSource), originalEngineManifestSha256: original.sha256,

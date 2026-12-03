@@ -50,7 +50,7 @@ function setup({legacyFixture=false,storage,animations,unifiedMusic=false,meshFa
   else if(u.pathname==='/Bluefin/Home/Recommendations')return new Response('{}',{status:404});
   else if(u.pathname==='/Movies/Recommendations')body=[];
   else if(u.pathname==='/Bluefin/Capabilities')body={protocolVersion:1,viewer:{userId:user},librarySearch:{version:1,explicitSort:true,sortBy:['SortName','DateCreated','PremiereDate'],sortOrder:['Ascending','Descending']}};
-  else if(u.pathname==='/Bluefin/Accounts/Mesh/Invite'){const appearance=JSON.parse(options.body).appearance||'light';body={singleUse:true,intent:'login',code:'MC1-INVITATION',webLink:'https://bluefin.test/web/bluefin/#bluefin-connect=MC1-INVITATION',appearance,pngBase64:appearance==='dark'?'iVBORw0KGgpE':'iVBORw0KGgo=',alternatePngBase64:appearance==='dark'?'iVBORw0KGgo=':'iVBORw0KGgpE',handle:'a'.repeat(64),expiresAtUnixMs:clock.now()+600000};}
+  else if(u.pathname==='/Bluefin/Accounts/Mesh/Invite'){const appearance=JSON.parse(options.body).appearance||'light';body={singleUse:true,intent:'device_connect',code:'MC1-INVITATION',webLink:'https://bluefin.test/web/bluefin/#bluefin-connect=MC1-INVITATION',appearance,pngBase64:appearance==='dark'?'iVBORw0KGgpE':'iVBORw0KGgo=',alternatePngBase64:appearance==='dark'?'iVBORw0KGgo=':'iVBORw0KGgpE',handle:'a'.repeat(64),expiresAtUnixMs:clock.now()+300000};}
   else if(u.pathname==='/Bluefin/Web/v1')body={version:cookieMalformed?99:1,cookieMediaLease:true,expiresInSeconds:300,maxSessionSeconds:7200,idleSeconds:90};
   else if(u.pathname==='/Bluefin/Web/v1/leases')body={version:1,mediaUrl:leaseOrigin+'/Bluefin/Web/v1/media/'+'a'.repeat(64)+'/0',
    releaseUrl:'/Bluefin/Web/v1/leases/'+'a'.repeat(64),renewUrl:'/Bluefin/Web/v1/leases/'+'a'.repeat(64),
@@ -123,7 +123,7 @@ function setup({legacyFixture=false,storage,animations,unifiedMusic=false,meshFa
  vm.runInContext(source('public-youtube.js'),context);
  vm.runInContext(source('sports-discovery.js'),context);
  if(unifiedMusic)vm.runInContext(source('music-library.js'),context);
- const script=source('native-view.js').replace(/\}\)\(\);\s*$/,(legacyFixture?source('tests/fixtures/legacy-account-view.js'):'')+'globalThis.contract={followDiscoveryParticipant,discoveryVisual,openSportsDiscovery,accept,startQuick,finishDevice,openYouTubeInput,playPeerAudio,stopPeerAudio,deviceLinks,openBluefinConnect,freeLibraries,openFreeSources,openFreeSource,openFreeItem,freeMediaItem,playFree,freeBack,playPublicLive,publicDirectory,publicLiveRecord,publicLiveTarget,setFreeTVEnabled,catalogRequest,providerRegistry,openPublicBrowse,searchPublicCatalog,openAppleMusicPage,openAccountConnection,youtubeVideoDestination,openYouTubePlayer,closeYouTubePlayer,offerRow,enterWatchRoom,leaveWatchRoom,perform,lookupSearchFacet,artworkSource,artKey,validateSingManifest,singPcm,singLyrics,prepareSing,activateSing,retireSing,runSing,seekLyric,sportsLogo,followSportsTeam,openSportsEvent,loadLyrics,pumpArtwork,clearImages,state,connect,signIn,navigate,openItem,beginMesh,resumeMesh,continueMesh,closeSheet,play,signOut,stopPlayback,render,nativeLeasePath,tvLeasePath,leaseRequest,issueInvite,openLocalMusic,addLocalFiles,localItems,localOwner,loadRoute,reportProgress,playbackTimeline,seekPlayback,toggleShuffle,playShuffled,startSearch,openSearch,searchCall,loadMoreSearch,loadSearchFacets,recordHomeSearch,clearHomeSearchHistory,importInvitationImage:readInvitationImage};})();');
+ const script=source('native-view.js').replace(/\}\)\(\);\s*$/,(legacyFixture?source('tests/fixtures/legacy-account-view.js'):'')+'globalThis.contract={followDiscoveryParticipant,discoveryVisual,openSportsDiscovery,accept,startQuick,finishDevice,openYouTubeInput,playPeerAudio,stopPeerAudio,deviceLinks,openBluefinConnect,openConnectedDevice,getConnectedDevice:()=>connectedDeviceLinks,freeLibraries,openFreeSources,openFreeSource,openFreeItem,freeMediaItem,playFree,freeBack,playPublicLive,publicDirectory,publicLiveRecord,publicLiveTarget,setFreeTVEnabled,catalogRequest,providerRegistry,openPublicBrowse,searchPublicCatalog,openAppleMusicPage,openAccountConnection,youtubeVideoDestination,openYouTubePlayer,closeYouTubePlayer,offerRow,enterWatchRoom,leaveWatchRoom,perform,lookupSearchFacet,artworkSource,artKey,validateSingManifest,singPcm,singLyrics,prepareSing,activateSing,retireSing,runSing,seekLyric,sportsLogo,followSportsTeam,openSportsEvent,loadLyrics,pumpArtwork,clearImages,state,connect,signIn,navigate,openItem,beginMesh,resumeMesh,continueMesh,requestAccess,discardMesh,reviewDeviceApproval,resumeApprovalDelivery,deliverInvitation,closeSheet,play,signOut,stopPlayback,render,nativeLeasePath,tvLeasePath,leaseRequest,issueInvite,openLocalMusic,addLocalFiles,localItems,localOwner,loadRoute,reportProgress,playbackTimeline,seekPlayback,toggleShuffle,playShuffled,startSearch,openSearch,searchCall,loadMoreSearch,loadSearchFacets,recordHomeSearch,clearHomeSearchHistory,importInvitationImage:readInvitationImage};})();');
  vm.runInContext(script,context);
  if(legacyFixture)Object.assign(context.contract,context.legacyAccountFixture);
  return {context,ui:context.contract,root,video,requests,reply,events,documentEvents,windowListeners,item,pending};
@@ -205,6 +205,31 @@ test('shipped strict acceptance installs a mesh owner and loads its library only
  assert(calls.some(call=>call.path==='Bluefin/Capabilities'));
  assert(calls.every(call=>call.owner===handle));assert.equal(t.requests.length,0);
  await t.ui.signOut();
+});
+
+test('personal Home opens while feature discovery is pending and ignores its reply after sign-out',async()=>{
+ let release,opened=false;
+ const t=setup({apiResponse:async url=>{
+  if(url.pathname==='/Bluefin/Capabilities'){
+   await new Promise(resolve=>{release=resolve;});
+   return jsonReply({karaokePreparation:{enabled:true}});
+  }
+ }});
+ const {session}=meshAccountFixture(t);
+ const signing=t.ui.perform(()=>t.ui.accept(session,'mesh')).then(()=>{opened=true;});
+ try{
+  await until(()=>release&&opened);
+  assert.equal(t.ui.state.busy,false);
+  assert.equal(t.ui.state.capabilities,null);
+  assert.match(t.root.textContent,/Original test tone/);
+  await t.ui.signOut();
+ }finally{
+  release?.();
+  await signing;
+  await new Promise(setImmediate);
+ }
+ assert.equal(t.ui.state.session,null);
+ assert.equal(t.ui.state.capabilities,null);
 });
 
 test('blocked PQ capability never redeems a QR over HTTPS or signs in implicitly',async()=>{
@@ -454,13 +479,13 @@ test('blocked mesh media preserves its session and warns that claimed temporary 
  assert(!dialog.textContent.includes('has not sent your invitation'));
  assert.equal(t.requests.length,0);
 });
-test('account invitation creation supplies its explicit Login intent and renders the returned QR',async()=>{
+test('account invitation creation supplies its explicit built-in device intent and renders the returned QR',async()=>{
  const t=setupLegacy();await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
  try {
   t.ui.state.sheet='connections';await t.ui.issueInvite();t.ui.render();
   const request=t.requests.find(r=>new URL(r.url).pathname==='/Bluefin/Accounts/Mesh/Invite');
   assert(request);assert.equal(request.options.method,'POST');
-  assert.deepEqual(JSON.parse(request.options.body),{intent:'login',lifetimeSeconds:600,appearance:'light',includeAlternatePng:true});
+  assert.deepEqual(JSON.parse(request.options.body),{intent:'device_connect',lifetimeSeconds:300,appearance:'light',includeAlternatePng:true});
   assert.equal(t.ui.state.invitation.code,'MC1-INVITATION');
   assert(findElement(t.root,e=>e.tagName==='IMG'&&e.alt==='One-use Bluefin device invitation'));
   assert(!t.root.textContent.includes('synthetic-private-bearer'));
@@ -472,7 +497,7 @@ function journalContext() {
   document:{addEventListener(){}},addEventListener(){},dispatchEvent(){},CustomEvent:class{},
   setTimeout,clearTimeout});
  vm.runInContext(source('mesh-platform.js').replace(/\bexport /g,'')+
-  '\nglobalThis.journal={loadMeshVault,selectMeshStorage,meshRemembered};',context);
+  '\nglobalThis.journal={loadMeshVault,saveMeshVault,selectMeshStorage,meshRemembered,loadOrCreateMeshInstallation,loadMeshApprovalOutbox,saveMeshApprovalOutbox};',context);
  return context;
 }
 
@@ -701,18 +726,19 @@ function invitationUpload(t,file){
 function emptyMeshLibraryReply(path){
  return JSON.stringify(path==='Bluefin/Capabilities'?{}:path.endsWith('/Latest')||path==='Movies/Recommendations'?[]:{Items:[]});
 }
-test('a QR image upload automatically starts one owned native Connect flow',async()=>{
+test('a DeviceConnect QR image starts one owned built-in identity enrollment',async()=>{
  let releaseImage,releaseProceed,reads=0,parsed=0,opens=0;const begins=[],checks=[],requests=[];
  const handle='bluefin-mesh-v1:'+'a'.repeat(64),user='11111111111141118111111111111111';
  const engine={
   webMeshImage:bytes=>{parsed++;assert.equal(bytes.byteLength,20);return 'MC1-IMAGE';},
   webMeshCheckInvitation:code=>checks.push(code),
-  webMeshBegin:async(code,name,remember)=>{begins.push({code,name,remember});return JSON.stringify({kind:'pairing',needsBeginRetry:false});},
+  webMeshBegin:async(code,name,remember)=>{begins.push({code,name,remember});return JSON.stringify({kind:'pairing',deviceEnrollment:true,needsFinishRetry:true,needsBeginRetry:false});},
   webMeshProceed:()=>new Promise(resolve=>releaseProceed=resolve),
   webMeshRequest:async(owner,_method,path)=>{requests.push(owner);return emptyMeshLibraryReply(path);},
   webMeshLogout:async()=>{},webMeshStop:async()=>{}
  };
  const t=setup({engine:async()=>engine});t.context.open=()=>{opens++;};
+ t.context.navigator.credentials={get(){assert.fail('DeviceConnect must not request a browser credential');},create(){assert.fail('DeviceConnect must not create a browser credential');}};
  await t.ui.openAccountConnection();t.ui.state.remember=true;t.ui.render();
  const form=findElement(t.root,e=>e.tagName==='FORM'&&findElement(e,input=>input.id==='bf-mesh-code'));
  const upload=invitationUpload(t,{size:20,arrayBuffer:()=>{reads++;return new Promise(resolve=>releaseImage=resolve);}});
@@ -727,46 +753,39 @@ test('a QR image upload automatically starts one owned native Connect flow',asyn
  assert(requests.length>0&&requests.every(owner=>owner===handle));assert.equal(t.requests.length,0);assert.equal(opens,0);
  await t.ui.signOut();
 });
-test('a QR image upload prompts for account verification and then resumes the native credential flow',async()=>{
- let begins=0,resumes=0;const passwords=[];
- const handle='bluefin-mesh-v1:'+'b'.repeat(64),user='11111111111141118111111111111111';
- const pairing={kind:'pairing',awaitingPassword:true,accountName:'Listener',needsBeginRetry:false};
+test('a fresh legacy login QR is rejected before storage or a credential prompt',async()=>{
+ const calls={checks:[],begins:0,proceeds:0,credentials:0};
  const t=setup({engine:async()=>({
   webMeshImage:()=> 'MC1-ACCOUNT',
-  webMeshBegin:async()=>{begins++;return JSON.stringify(pairing);},
-  webMeshResume:async()=>{resumes++;return JSON.stringify(pairing);},
-  webMeshProceed:async password=>{passwords.push(password);return JSON.stringify({kind:'connected',handle,user,origin:'https://bluefin.test/'});},
-  webMeshRequest:async(_owner,_method,path)=>emptyMeshLibraryReply(path),webMeshLogout:async()=>{},webMeshStop:async()=>{}
+  webMeshCheckInvitation:code=>{calls.checks.push(code);throw Error('Ask a connected Bluefin app for a fresh Bluefin Connect code. Legacy sign-in and signup codes cannot start a new device connection.');},
+  webMeshBegin:async()=>{calls.begins++;assert.fail('legacy login must not create a new journal');},
+  webMeshProceed:async()=>{calls.proceeds++;assert.fail('legacy login must not start a credential ceremony');},
  })});
+ t.context.navigator.credentials={get(){calls.credentials++;},create(){calls.credentials++;}};
  await t.ui.openAccountConnection();await invitationUpload(t,{size:20,arrayBuffer:async()=>new ArrayBuffer(20)}).pending;
- assert.equal(begins,1);assert.equal(passwords.length,0);assert.equal(t.ui.state.code,'');
- const form=findElement(t.root,e=>e.tagName==='FORM'&&findElement(e,input=>input.id==='bf-mesh-account-password'));
- assert(form,'the imported invitation opens the existing account password step');
- const input=findElement(form,e=>e.id==='bf-mesh-account-password');input.value='fixture-account-password';
- await form.onsubmit({preventDefault(){}});
- assert.equal(input.value,'');assert.deepEqual(passwords,['fixture-account-password']);
- assert.equal(begins,1);assert.equal(resumes,1);assert.equal(t.ui.state.session.handle,handle);assert.equal(t.requests.length,0);
- await t.ui.signOut();
+ assert.deepEqual(calls.checks,['MC1-ACCOUNT']);assert.equal(calls.begins,0);assert.equal(calls.proceeds,0);assert.equal(calls.credentials,0);
+ assert.equal(t.ui.state.pairing,null);assert.equal(t.ui.state.session,null);
+ assert(!findElement(t.root,e=>e.id==='bf-mesh-account-password'));
+ assert.match(t.root.textContent,/fresh Bluefin Connect code/);assert.equal(t.requests.length,0);
 });
-test('a signup QR image enters native setup and retains its claim while awaiting approval',async()=>{
- let begins=0,proceeds=0,resumes=0;
- const handle='bluefin-mesh-v1:'+'c'.repeat(64),user='11111111111141118111111111111111';
+
+test('a fresh legacy signup QR cannot be reinterpreted as a built-in identity grant',async()=>{
+ const calls={checks:[],begins:0,resumes:0,proceeds:0,credentials:0};
  const t=setup({engine:async()=>({
   webMeshImage:()=> 'MC1-SIGNUP',
-  webMeshBegin:async(_code,name)=>{begins++;assert.equal(name,'');return JSON.stringify({kind:'pairing',needsBeginRetry:false});},
-  webMeshResume:async()=>{resumes++;return JSON.stringify({kind:'pairing',awaitingApproval:true});},
-  webMeshProceed:async()=>JSON.stringify(++proceeds===1?{kind:'pairing',awaitingApproval:true}:
-   {kind:'connected',handle,user,origin:'https://bluefin.test/'}),
-  webMeshRequest:async(_owner,_method,path)=>emptyMeshLibraryReply(path),webMeshLogout:async()=>{},webMeshStop:async()=>{}
+  webMeshCheckInvitation:code=>{calls.checks.push(code);throw Error('Ask a connected Bluefin app for a fresh Bluefin Connect code. Legacy sign-in and signup codes cannot start a new device connection.');},
+  webMeshBegin:async()=>{calls.begins++;assert.fail('legacy signup must not create an enrollment journal');},
+  webMeshResume:async()=>{calls.resumes++;assert.fail('fresh signup cannot resume an invented grant');},
+  webMeshProceed:async()=>{calls.proceeds++;assert.fail('fresh signup cannot request a platform credential');},
  })});
- await t.ui.openAccountConnection();const upload=invitationUpload(t,{size:20,arrayBuffer:async()=>new ArrayBuffer(20)});await upload.pending;
- assert.equal(begins,1);assert.equal(proceeds,1);assert.equal(t.ui.state.pairing.awaitingApproval,true);
- assert.match(t.root.textContent,/waiting for administrator approval/);assert.equal(t.ui.state.code,'');
- await upload.input.onchange();assert.equal(begins,1);assert.equal(proceeds,1);
- await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent==='Check approval').listeners.click();
- assert.equal(begins,1);assert.equal(proceeds,2);assert.equal(resumes,1);assert.equal(t.ui.state.session.handle,handle);
- assert.equal(t.requests.length,0);await t.ui.signOut();
+ t.context.navigator.credentials={get(){calls.credentials++;},create(){calls.credentials++;}};
+ await t.ui.openAccountConnection();await invitationUpload(t,{size:20,arrayBuffer:async()=>new ArrayBuffer(20)}).pending;
+ assert.deepEqual(calls.checks,['MC1-SIGNUP']);assert.equal(calls.begins,0);assert.equal(calls.resumes,0);assert.equal(calls.proceeds,0);assert.equal(calls.credentials,0);
+ assert.equal(t.ui.state.pairing,null);assert.equal(t.ui.state.session,null);
+ assert(!findElement(t.root,e=>e.textContent==='Check approval'||e.id==='bf-mesh-account-password'));
+ assert.match(t.root.textContent,/fresh Bluefin Connect code/);assert.equal(t.requests.length,0);
 });
+
 test('invalid QR image uploads never begin a device claim',async()=>{
  for(const size of [0,8*1024*1024+1,20]){
   let parsed=0,begins=0,proceeds=0;
@@ -981,32 +1000,25 @@ test('the passkey adapter rejects wrong-origin requests and unsupported kind ali
 });
 
 
-// This fixture runs the shipped Connect/Resume handlers. The core stand-in
-// retains one claim, exposes its durable phase, and calls the real platform adapter.
-function meshConnectFixture({needsPassword=false,finishFailure=false,onPasskey,externalUrl}={}){
- const calls={open:[],begin:[],resume:[],proceed:[],requests:[],cancel:0};
- const saved={kind:'pairing',needsBeginRetry:false,needsFinishRetry:false,awaitingApproval:false,awaitingPassword:false};
+// Shipped account entry uses only the saved built-in key. Legacy platform
+// credential serialization stays covered above as a compatibility boundary.
+function meshConnectFixture({finishFailure=false,onProceed,legacy=false,preparedFinish=false,externalUrl,timers}={}){
+ const calls={open:[],begin:[],resume:[],proceed:[],requests:[],cancel:0,credentials:0,discard:0};
+ const saved={kind:'pairing',needsBeginRetry:false,needsFinishRetry:!legacy||preparedFinish,
+  awaitingApproval:false,awaitingPassword:false,deviceEnrollment:!legacy,
+  needsFreshCode:legacy&&!preparedFinish,awaitingDeviceApproval:false};
  if(externalUrl)saved.externalUrl=externalUrl;
  const connected={kind:'connected',handle:'bluefin-mesh-v1:'+'c'.repeat(64),user:'11111111111141118111111111111111',origin:'https://bluefin.test'};
- let complete=false,failFinish=finishFailure,accountVerified=!needsPassword;
+ let complete=false,failFinish=finishFailure;
  const engine={
   webMeshBegin:async(...args)=>{calls.begin.push(args);return JSON.stringify(saved);},
   webMeshResume:async remember=>{calls.resume.push(remember);return JSON.stringify(complete?connected:saved);},
   webMeshProceed:async password=>{
-   calls.proceed.push(password);
-   if(!saved.needsFinishRetry){
-    if(!accountVerified){
-     saved.awaitingPassword=true;saved.accountName='Listener';
-     if(password===undefined)return JSON.stringify(saved);
-     if(password!=='current-account-password')throw Error('The account could not be verified.');
-     accountVerified=true;saved.awaitingPassword=false;
-    }
-    await onPasskey?.();
-   }
-   saved.needsFinishRetry=true;
-   if(failFinish){failFinish=false;throw Error('Finish response was lost. Resume the saved request.');}
+   calls.proceed.push(password);await onProceed?.();
+   if(failFinish){failFinish=false;throw Error('The enrollment reply was lost. Resume the saved request.');}
    complete=true;return JSON.stringify(connected);
   },
+  webMeshDiscard:async()=>{calls.discard++;complete=false;return JSON.stringify({kind:'empty'});},
   webMeshCancelPasskey(){calls.cancel++;},
   webMeshRequest:async(_handle,_method,path)=>{
    calls.requests.push(path);
@@ -1014,9 +1026,10 @@ function meshConnectFixture({needsPassword=false,finishFailure=false,onPasskey,e
   },
   webMeshLogout:async()=>{},webMeshStop:async()=>{},webMeshSuspend:async()=>{},webMeshPageExit(){},
  };
- const t=setup({launchCode:'MC1-CONNECT',engine:async()=>engine});
+ const t=setup({launchCode:'MC1-CONNECT',engine:async()=>engine,timers});
  t.context.BluefinRuntime.ready=()=>engine;
- t.context.open=(...args)=>{calls.open.push(args);throw Error('A Bluefin passkey must not open a browser window');};
+ t.context.navigator.credentials={get(){calls.credentials++;throw Error('Unexpected WebAuthn');},create(){calls.credentials++;throw Error('Unexpected WebAuthn');}};
+ t.context.open=(...args)=>{calls.open.push(args);throw Error('Unexpected browser handoff');};
  return {...t,calls,saved,connected,engine};
 }
 function nativeOptions(kind='assertion',origin='https://bluefin.test'){
@@ -1024,95 +1037,46 @@ function nativeOptions(kind='assertion',origin='https://bluefin.test'){
  return {kind,rpId,origin,accountBindingId:'1'.repeat(32),publicKey:{challenge:'AQIDBA',timeout:60000,
   rpId,rp:{id:rpId,name:'Bluefin'},user:{id:nativeExpectedHandle,name:'Listener',displayName:'Listener'}}};
 }
-test('Connect automatically invokes assertion and registration inside the current Bluefin app',async()=>{
- for(const kind of ['assertion','registration']){
-  const passkeys=passkeyContext(),t=meshConnectFixture({onPasskey:()=>passkeys.context.passkeyAdapter(JSON.stringify(nativeOptions(kind)),nativeExpectedHandle)});
-  await t.ui.beginMesh('MC1-CONNECT','',true);
-  assert.equal(t.calls.begin.length,1);assert.equal(t.calls.proceed.length,1);
-  assert.equal(passkeys.calls.length,1);assert.equal(passkeys.calls[0].method,kind==='assertion'?'get':'create');
-  assert.equal(t.calls.open.length,0);assert.equal(t.ui.state.session.handle,t.connected.handle);
-  assert.equal(t.calls.requests.some(path=>path.includes('/Passkey/')),false);
-  await t.ui.signOut();
- }
-});
-test('first passkey confirmation stays in the Connect form and continues directly to native creation',async()=>{
- const passkeys=passkeyContext(),t=meshConnectFixture({needsPassword:true,
-  onPasskey:()=>passkeys.context.passkeyAdapter(JSON.stringify(nativeOptions('registration')),nativeExpectedHandle)});
- await t.ui.beginMesh('MC1-CONNECT','',false);t.ui.render();
- assert.equal(passkeys.calls.length,0);assert.equal(t.ui.state.pairing.awaitingPassword,true);
- const input=findElement(t.root,e=>e.id==='bf-mesh-account-password');
- assert(input);assert.equal(input.autocomplete,'current-password');
- input.value='current-account-password';
- const form=findElement(t.root,e=>e.tagName==='FORM'&&e.children.some(child=>child.children?.includes(input)));
- assert(form);const submission=form.onsubmit({preventDefault(){}});
- assert.equal(input.value,'');
- await submission;
- assert.equal(t.calls.begin.length,1);assert.equal(passkeys.calls.length,1);
- assert.equal(passkeys.calls[0].method,'create');assert.equal(t.calls.open.length,0);
- assert.equal(JSON.stringify(t.ui.state).includes('current-account-password'),false);
+test('Connect enrolls the built-in identity without WebAuthn or a browser handoff',async()=>{
+ const t=meshConnectFixture();await t.ui.beginMesh('MC1-CONNECT','',true);
+ assert.equal(t.calls.begin.length,1);assert.equal(t.calls.proceed.length,1);
+ assert.equal(t.calls.proceed[0],undefined);assert.equal(t.calls.credentials,0);assert.equal(t.calls.open.length,0);
+ assert.equal(t.ui.state.session.handle,t.connected.handle);
+ assert.equal(t.calls.requests.some(path=>path.includes('/Passkey/')),false);
  await t.ui.signOut();
 });
-test('incorrect account proof keeps the same claim and never asks for a new credential',async()=>{
- const passkeys=passkeyContext(),t=meshConnectFixture({needsPassword:true,
-  onPasskey:()=>passkeys.context.passkeyAdapter(JSON.stringify(nativeOptions('registration')),nativeExpectedHandle)});
- await t.ui.beginMesh('MC1-CONNECT','',false);
- await assert.rejects(t.ui.continueMesh('incorrect-password'),/could not be verified/);
- assert.equal(t.calls.begin.length,1);assert.equal(passkeys.calls.length,0);
- assert.equal(t.ui.state.pairing.awaitingPassword,true);assert.equal(t.calls.open.length,0);
- await t.ui.continueMesh('current-account-password');
- assert.equal(t.calls.begin.length,1);assert.equal(passkeys.calls.length,1);
- await t.ui.signOut();
-});
-test('canceling a native prompt retains the claim without reopening until explicit Resume',async()=>{
- const passkeys=passkeyContext();let prompts=0;
- passkeys.context.navigator.credentials.get=async()=>{
-  prompts++;if(prompts===1)throw Error('Platform prompt canceled');
-  return {toJSON:()=>passkeys.credential};
- };
- const t=meshConnectFixture({onPasskey:()=>passkeys.context.passkeyAdapter(JSON.stringify(nativeOptions()),nativeExpectedHandle)});
- await assert.rejects(t.ui.beginMesh('MC1-CONNECT','',false),/canceled/);
- assert.equal(prompts,1);assert.equal(t.saved.needsFinishRetry,false);assert(t.ui.state.pairing);
- t.ui.render();await Promise.resolve();assert.equal(prompts,1);
+test('a lost enrollment reply resumes the same saved operation without another Begin',async()=>{
+ const t=meshConnectFixture({finishFailure:true});
+ await assert.rejects(t.ui.beginMesh('MC1-CONNECT','',false),/reply was lost/);
+ assert.equal(t.saved.needsFinishRetry,true);assert(t.ui.state.pairing);
  await t.ui.continueMesh();
- assert.equal(prompts,2);assert.equal(t.calls.begin.length,1);assert.equal(t.calls.open.length,0);
- await t.ui.signOut();
-});
-test('an uncertain Finish replays saved bytes before another Options or passkey prompt',async()=>{
- let prompts=0;
- const t=meshConnectFixture({finishFailure:true,onPasskey:async()=>{prompts++;}});
- await assert.rejects(t.ui.beginMesh('MC1-CONNECT','',false),/Finish response was lost/);
- assert.equal(t.saved.needsFinishRetry,true);assert.equal(t.ui.state.pairing.needsFinishRetry,false);
- await t.ui.continueMesh();
- assert.equal(prompts,1);assert.equal(t.calls.begin.length,1);assert.deepEqual(t.calls.resume,[false]);
- assert.equal(t.calls.proceed.length,2);assert.equal(t.calls.open.length,0);
+ assert.equal(t.calls.begin.length,1);assert.deepEqual(t.calls.resume,[false]);
+ assert.equal(t.calls.proceed.length,2);assert.equal(t.calls.credentials,0);assert.equal(t.calls.open.length,0);
  assert.equal(t.ui.state.session.handle,t.connected.handle);await t.ui.signOut();
 });
-test('a receipted account change returns to inline verification without claiming another invitation',async()=>{
- let prompts=0,stage=0;
- const t=meshConnectFixture({onPasskey:async()=>{prompts++;}});
- t.engine.webMeshProceed=async password=>{
-  t.calls.proceed.push(password);
-  if(stage===0){
-   // The Rust boundary has saved a verified no-grant transition and fresh ID
-   // before exposing the new account-verification phase to the shipped view.
-   stage=1;prompts++;
-   Object.assign(t.saved,{needsFinishRetry:false,awaitingPassword:true,accountName:'Listener'});
-   return JSON.stringify(t.saved);
-  }
-  assert.equal(password,'new-account-password');prompts++;
-  return JSON.stringify(t.connected);
- };
- await t.ui.beginMesh('MC1-CONNECT','',false);t.ui.render();
- assert.equal(t.calls.begin.length,1);assert.equal(t.ui.state.pairing.awaitingPassword,true);
- assert.equal(prompts,1);assert.equal(t.ui.state.session,null);
- const input=findElement(t.root,e=>e.id==='bf-mesh-account-password');assert(input);
- input.value='new-account-password';
- const form=findElement(t.root,e=>e.tagName==='FORM'&&e.children.some(child=>child.children?.includes(input)));
- assert(form);const submitted=form.onsubmit({preventDefault(){}});assert.equal(input.value,'');
- await submitted;assert.equal(t.calls.begin.length,1);assert.equal(prompts,2);
- assert.equal(t.ui.state.session.handle,t.connected.handle);assert.equal(t.calls.open.length,0);
- assert.equal(JSON.stringify(t.ui.state).includes('new-account-password'),false);
- await t.ui.signOut();
+test('credential-less legacy recovery stays saved and asks for a fresh Bluefin code',async()=>{
+ const t=meshConnectFixture({legacy:true});
+ await t.ui.beginMesh('MC1-LEGACY','',false);t.ui.render();
+ assert.equal(t.calls.proceed.length,0);assert.equal(t.calls.credentials,0);
+ assert(t.ui.state.pairing);assert.match(t.ui.state.notice,/fresh Bluefin Connect code/);
+ assert(!findElement(t.root,e=>e.id==='bf-mesh-account-password'));
+ await t.ui.continueMesh();assert.equal(t.calls.proceed.length,0);
+ await t.ui.discardMesh();assert.equal(t.calls.discard,1);assert.equal(t.ui.state.pairing,null);
+});
+test('an already prepared legacy Finish replays without Options or another credential',async()=>{
+ const t=meshConnectFixture({legacy:true,preparedFinish:true,finishFailure:true});
+ await assert.rejects(t.ui.beginMesh('MC1-LEGACY','',false),/reply was lost/);
+ await t.ui.continueMesh();
+ assert.equal(t.calls.begin.length,1);assert.equal(t.calls.proceed.length,2);
+ assert.equal(t.calls.credentials,0);assert.equal(t.calls.open.length,0);
+ assert.equal(t.ui.state.session.handle,t.connected.handle);await t.ui.signOut();
+});
+test('a nonterminal account change cannot restart a legacy credential ceremony',async()=>{
+ const t=meshConnectFixture({legacy:true,preparedFinish:true});
+ t.engine.webMeshProceed=async()=>{t.calls.proceed.push(undefined);Object.assign(t.saved,{needsFinishRetry:false,needsFreshCode:true});return JSON.stringify(t.saved);};
+ await t.ui.beginMesh('MC1-LEGACY','',false);await t.ui.continueMesh();
+ assert.equal(t.calls.begin.length,1);assert.equal(t.calls.proceed.length,1);assert(t.ui.state.pairing);
+ assert.equal(t.calls.credentials,0);assert.match(t.ui.state.notice,/fresh Bluefin Connect code/);
 });
 test('only a recognized terminal account result clears the connection presentation',async()=>{
  const t=meshConnectFixture();
@@ -1125,8 +1089,8 @@ test('only a recognized terminal account result clears the connection presentati
  await assert.rejects(malformed.ui.beginMesh('MC1-CONNECT','',false),/response is invalid/);
  assert(malformed.ui.state.pairing);assert.equal(malformed.calls.begin.length,1);
 });
-test('a proven expired claim frees Connect for a fresh invitation without a browser or another prompt',async()=>{
- const t=meshConnectFixture();t.saved.needsFinishRetry=true;
+test('a proven expired claim frees Connect for a fresh invitation without a prompt',async()=>{
+ const t=meshConnectFixture();
  t.engine.webMeshProceed=async()=>JSON.stringify({kind:'empty',reason:'claim_expired'});
  await t.ui.beginMesh('MC1-EXPIRED','',false);
  assert.equal(t.ui.state.pairing,null);assert.equal(t.ui.state.session,null);
@@ -1134,60 +1098,45 @@ test('a proven expired claim frees Connect for a fresh invitation without a brow
  t.engine.webMeshProceed=async()=>JSON.stringify(t.connected);
  await t.ui.beginMesh('MC1-FRESH','',false);
  assert.equal(t.calls.begin.length,2);assert.equal(t.ui.state.session.handle,t.connected.handle);
- assert.equal(t.calls.open.length,0);await t.ui.signOut();
+ assert.equal(t.calls.credentials,0);await t.ui.signOut();
 });
-test('an unconfirmed or unbound rejection preserves recovery until the exact core outcome is known',async()=>{
+test('unconfirmed replies and failed discard retain the saved operation',async()=>{
  const t=meshConnectFixture();let attempts=0;
- t.engine.webMeshProceed=async()=>{
-  attempts++;t.saved.needsFinishRetry=true;
-  throw Error(attempts===1?'Finish response was lost.':'The saved connection outcome could not be verified.');
- };
- await assert.rejects(t.ui.beginMesh('MC1-CONNECT','',false),/response was lost/);
+ t.engine.webMeshProceed=async()=>{attempts++;throw Error(attempts===1?'Enrollment reply was lost.':'The saved connection outcome could not be verified.');};
+ await assert.rejects(t.ui.beginMesh('MC1-CONNECT','',false),/reply was lost/);
  await assert.rejects(t.ui.continueMesh(),/could not be verified/);
- assert.equal(t.calls.begin.length,1);assert.equal(t.saved.needsFinishRetry,true);
- assert.equal(t.ui.state.pairing.needsFinishRetry,true);assert.equal(t.ui.state.session,null);
- assert.equal(t.calls.open.length,0);
+ t.engine.webMeshDiscard=async()=>{throw Error('Resolution unavailable');};
+ await assert.rejects(t.ui.discardMesh(),/Resolution unavailable/);
+ assert.equal(t.calls.begin.length,1);assert.equal(t.ui.state.pairing.needsFinishRetry,true);
+ assert.equal(t.ui.state.session,null);assert.equal(t.calls.credentials,0);
 });
-test('closing Connect aborts its platform prompt and a late credential cannot reach Finish',async()=>{
- const passkeys=passkeyContext();let resolveCredential,signal;
- passkeys.context.navigator.credentials.get=options=>{
-  signal=options.signal;return new Promise(resolve=>resolveCredential=resolve);
- };
- const t=meshConnectFixture({onPasskey:()=>passkeys.context.passkeyAdapter(JSON.stringify(nativeOptions()),nativeExpectedHandle)});
- t.engine.webMeshCancelPasskey=()=>{t.calls.cancel++;passkeys.context.cancelPasskeyAdapter();};
- const pending=t.ui.beginMesh('MC1-CONNECT','',false),closed=assert.rejects(pending,/closed/);
- await until(()=>resolveCredential);
- t.ui.closeSheet();assert.equal(signal.aborted,true);
- resolveCredential({toJSON:()=>passkeys.credential});await closed;
- assert.equal(t.saved.needsFinishRetry,false);assert.equal(t.ui.state.session,null);
- assert.equal(t.calls.cancel,1);assert.equal(t.calls.open.length,0);
+test('closing Connect fences a late enrollment response from replacing the account view',async()=>{
+ let complete;const t=meshConnectFixture({onProceed:()=>new Promise(resolve=>complete=resolve)});
+ t.ui.state.sheet='invite';
+ const pending=t.ui.beginMesh('MC1-CONNECT','',false);
+ await until(()=>complete);t.ui.closeSheet();complete();await pending;
+ assert.equal(t.ui.state.session,null);assert.equal(t.calls.cancel,1);
+ assert.equal(t.calls.credentials,0);assert.match(t.ui.state.notice,/saved in this tab/);
 });
-test('wrong distribution origins fail inside Connect without navigating or invoking WebAuthn',async()=>{
- const passkeys=passkeyContext(),t=meshConnectFixture({
-  onPasskey:()=>passkeys.context.passkeyAdapter(JSON.stringify(nativeOptions('assertion','https://other.test')),nativeExpectedHandle)});
- await assert.rejects(t.ui.beginMesh('MC1-CONNECT','',false),/not configured/);
- assert.equal(passkeys.calls.length,0);assert.equal(t.calls.open.length,0);
- assert.equal(t.saved.needsFinishRetry,false);assert.equal(t.calls.begin.length,1);
+test('legacy passkey compatibility still refuses another origin before invoking WebAuthn',async()=>{
+ const passkeys=passkeyContext();
+ await assert.rejects(passkeys.context.passkeyAdapter(JSON.stringify(nativeOptions('assertion','https://other.test')),nativeExpectedHandle),/not configured/);
+ assert.equal(passkeys.calls.length,0);
 });
-
-test('same-RP registration from another NAS is rejected before opening the native sheet',async()=>{
+test('legacy same-RP registration keeps the original NAS account binding',async()=>{
  const passkeys=passkeyContext(),options=nativeOptions('registration');
- options.publicKey.user.id='AQEBAQEBAQEBAQEBAQEBAQ';
- const t=meshConnectFixture({onPasskey:()=>passkeys.context.passkeyAdapter(JSON.stringify(options),nativeExpectedHandle)});
- await assert.rejects(t.ui.beginMesh('MC1-CONNECT','',false),/different NAS account/);
- assert.equal(passkeys.calls.length,0);assert.equal(t.saved.needsFinishRetry,false);
- assert.equal(t.ui.state.session,null);assert.equal(t.calls.open.length,0);assert.equal(t.calls.begin.length,1);
+ options.publicKey.user.id='AQEBAQEBAQEBAQEBAQ';
+ await assert.rejects(passkeys.context.passkeyAdapter(JSON.stringify(options),nativeExpectedHandle),/different NAS account/);
+ assert.equal(passkeys.calls.length,0);
 });
-test('a same-RP assertion from another NAS never prepares or sends Finish',async()=>{
+test('legacy assertion serialization never accepts another NAS user handle',async()=>{
  for(const userHandle of ['AQEBAQEBAQEBAQEBAQEBAQ',null,undefined]){
-  const passkeys=passkeyContext();
-  passkeys.credential.response.userHandle=userHandle;
-  const t=meshConnectFixture({onPasskey:()=>passkeys.context.passkeyAdapter(JSON.stringify(nativeOptions()),nativeExpectedHandle)});
-  await assert.rejects(t.ui.beginMesh('MC1-CONNECT','',false),/different NAS account/);
-  assert.equal(passkeys.calls.length,1);assert.equal(t.saved.needsFinishRetry,false);
-  assert.equal(t.ui.state.session,null);assert.equal(t.calls.open.length,0);assert.equal(t.calls.begin.length,1);
+  const passkeys=passkeyContext();passkeys.credential.response.userHandle=userHandle;
+  await assert.rejects(passkeys.context.passkeyAdapter(JSON.stringify(nativeOptions()),nativeExpectedHandle),/different NAS account/);
+  assert.equal(passkeys.calls.length,1);
  }
 });
+
 test('the fallback assertion serializer enforces the same pinned NAS user handle',async()=>{
  const passkeys=passkeyContext(),bytes=Uint8Array.from([1,2,3,4]).buffer;
  passkeys.context.navigator.credentials.get=async()=>({id:'synthetic',rawId:bytes,type:'public-key',
@@ -1197,8 +1146,9 @@ test('the fallback assertion serializer enforces the same pinned NAS user handle
 });
 
 test('an obsolete browser continuation is rejected instead of reopening the failing handoff',async()=>{
- const t=meshConnectFixture({externalUrl:'https://account.test/Bluefin/Accounts/Mesh/Passkey#capability'});
- await assert.rejects(t.ui.beginMesh('MC1-CONNECT','',false),/Update Bluefin/);
+ const t=meshConnectFixture({legacy:true,externalUrl:'https://account.test/Bluefin/Accounts/Mesh/Passkey#capability'});
+ await t.ui.beginMesh('MC1-CONNECT','',false);
+ assert.match(t.ui.state.notice,/fresh Bluefin Connect code/);
  assert.equal(t.calls.open.length,0);assert.equal(t.calls.proceed.length,0);
  assert.equal(t.calls.begin.length,1);assert(t.ui.state.pairing);
 });
@@ -2376,13 +2326,15 @@ test('an empty Home still finishes sign-in without waiting for an impossible fir
  await t.ui.signOut();
 });
 test('a saved library that returns 404 keeps the public Home usable and can recover',async()=>{
- let unavailable=false;
+ let unavailable=false,delayRecommendations=false,release;
  const title={Id:'66666666666646668666666666666666',Type:'Movie',Name:'Recovered library title'};
  const t=setupLegacy({apiResponse:u=>{
   if(u.pathname.endsWith('/Latest'))return unavailable?new Response(null,{status:404}):jsonReply([title]);
   if(u.pathname.endsWith('/Resume')||u.pathname==='/Shows/NextUp'||
      ['/Bluefin/Home/Recommendations','/Movies/Recommendations'].includes(u.pathname)){
-   if(unavailable)return new Response(null,{status:404});
+    if(unavailable)return new Response(null,{status:404});
+    if(delayRecommendations&&u.pathname==='/Bluefin/Home/Recommendations')
+     return new Promise(resolve=>{release=()=>resolve(jsonReply({recommendations:[]}));});
    return jsonReply(u.pathname==='/Bluefin/Home/Recommendations'?{recommendations:[]}:{Items:[]});
   }
  }});
@@ -2396,7 +2348,12 @@ test('a saved library that returns 404 keeps the public Home usable and can reco
  assert.doesNotMatch(t.root.textContent,/HTTP 404/);
  const retry=findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Retry library');
  assert(retry);
- unavailable=false;await retry.listeners.click();
+ unavailable=false;delayRecommendations=true;
+ const retrying=retry.listeners.click();
+ try{
+  await until(()=>release&&t.root.textContent.includes('Recovered library title'));
+  assert.doesNotMatch(t.root.textContent,/Your library is unavailable/);
+ }finally{release?.();await retrying;}
  assert.equal(t.ui.state.session,saved);
  assert.match(t.root.textContent,/Recovered library title/);
  assert.doesNotMatch(t.root.textContent,/Your library is unavailable/);
@@ -2770,6 +2727,140 @@ test('an older server cannot silently claim explicit search sorting',async()=>{
  assert.match(t.root.textContent,/Other sort options need an updated server/);
 });
 
+// Model the browser's focus refusal for disabled controls and focus loss when
+// their DOM nodes are replaced. A permissive focus() mock misses both failures.
+function keyboardDocument(t){
+ const document=t.context.document,create=document.createElement;
+ const elements=()=>{const all=[];const visit=e=>{if(!e?.children)return;all.push(e);for(const child of e.children)visit(child);};visit(t.root);return all;};
+ document.createElement=tag=>{
+  const element=create(tag);
+  element.focus=()=>{if(!element.disabled&&!element.inert&&elements().includes(element))document.activeElement=element;};
+  return element;
+ };
+ document.querySelectorAll=selector=>selector==='[data-focus-key]'?elements().filter(e=>e.dataset.focusKey):[];
+ document.querySelector=selector=>selector.startsWith('#')?elements().find(e=>e.id===selector.slice(1)):null;
+ t.context.CSS={escape:value=>value};
+ const replace=t.root.replaceChildren.bind(t.root);
+ t.root.replaceChildren=(...children)=>{replace(...children);if(!elements().includes(document.activeElement))document.activeElement=document.body;};
+ t.ui.render();return document;
+}
+
+test('pending actions retain keyboard focus and reject duplicate activation',async()=>{
+ const t=setup(),document=keyboardDocument(t);
+ const connect=findElement(t.root,e=>e.dataset.focusKey==='qr|Connect');connect.focus();
+ let finish,calls=0;
+ const pending=t.ui.perform(()=>{calls++;return new Promise(resolve=>finish=resolve);});
+ assert.equal(document.activeElement?.dataset.focusKey,'qr|Connect');
+ assert.equal(document.activeElement?.disabled,false);
+ assert.equal(document.activeElement?.getAttribute('aria-disabled'),'true');
+ await document.activeElement.listeners.click();assert.equal(calls,1);assert.equal(t.ui.state.sheet,null);
+ finish();await pending;
+ assert.equal(document.activeElement?.dataset.focusKey,'qr|Connect');
+ assert.notEqual(document.activeElement?.getAttribute('aria-disabled'),'true');
+});
+
+test('failed actions restore their enabled keyboard control without losing the error',async()=>{
+ const t=setup(),document=keyboardDocument(t);
+ findElement(t.root,e=>e.dataset.focusKey==='qr|Connect').focus();
+ await t.ui.perform(()=>{throw Error('Try again from this control.');});
+ assert.equal(document.activeElement?.dataset.focusKey,'qr|Connect');
+ assert.notEqual(document.activeElement?.getAttribute('aria-disabled'),'true');
+ assert.match(t.root.textContent,/Try again from this control/);
+});
+
+test('Explore navigation moves lost focus to the new main region and starts at the top',async()=>{
+ const t=setup(),document=keyboardDocument(t),scrolls=[];
+ t.context.scrollTo=(_x,y)=>scrolls.push(y);
+ await t.ui.openSearch();
+ const movies=findElement(t.root,e=>e.className==='public-category-card'&&e.getAttribute('aria-label')==='Movies');
+ assert(movies);movies.focus();await movies.listeners.click();
+ assert.equal(t.ui.state.route.title,'Movies');
+ assert.equal(document.activeElement?.id,'content');
+ assert.equal(document.activeElement?.tabIndex,-1);
+ assert.equal(scrolls.at(-1),0);
+ t.ui.render();assert.equal(document.activeElement?.id,'content');
+});
+
+test('Back restores a collection scroll position and item focus while Home starts fresh',async()=>{
+ const movie={Id:'66666666666646668666666666666666',Type:'Movie',Name:'A movie'};
+ const t=setupLegacy({apiResponse:u=>u.pathname.endsWith('/Items')?jsonReply({Items:[movie],TotalRecordCount:1}):undefined});
+ const document=keyboardDocument(t),scrolls=[];t.context.scrollY=0;
+ t.context.scrollTo=(_x,y)=>{t.context.scrollY=y;scrolls.push(y);};
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ t.ui.state.route={kind:'collection',title:'Movies',type:'Movie',start:0};
+ await t.ui.loadRoute();t.ui.render();
+ const key='poster|'+movie.Id;findElement(t.root,e=>e.dataset.focusKey===key).focus();t.context.scrollY=640;
+ await t.ui.perform(()=>t.ui.openItem(movie));
+ assert.equal(t.context.scrollY,0);
+ await findElement(t.root,e=>e.dataset.focusKey==='back|Back').listeners.click();
+ assert.equal(t.ui.state.route.kind,'collection');
+ assert.equal(scrolls.at(-1),640);
+ assert.equal(document.activeElement?.dataset.focusKey,key);
+ await t.ui.perform(()=>t.ui.navigate('Home'));
+ assert.equal(t.ui.state.route.kind,'home');assert.equal(t.context.scrollY,0);
+});
+
+for(const selection of [
+ {name:'its loaded page',index:100,scroll:14304},
+ {name:'a later page',index:121,scroll:17840},
+ {name:'a later page after the user moves focus',index:121,scroll:17840,moved:true},
+])test('Back restores a deep virtual poster from '+selection.name+' without disrupting modal return',async()=>{
+ const movies=Array.from({length:240},(_,index)=>({Id:(index+1).toString(16).padStart(32,'0'),Type:'Movie',Name:'Movie '+index}));
+ const scheduled=new Map();let serial=0,laterReads=0,releaseLater;
+ const t=setup({timers:{setTimeout(fn,delay){const id=++serial;scheduled.set(id,{fn,delay});return id;},clearTimeout(id){scheduled.delete(id);}},
+  apiResponse:async url=>{
+   if(url.pathname.endsWith('/Items')){const start=Number(url.searchParams.get('StartIndex')||0),size=Number(url.searchParams.get('Limit')||60);
+    if(start===120&&++laterReads===2)await new Promise(resolve=>{releaseLater=resolve;});
+    return jsonReply({Items:movies.slice(start,start+size),TotalRecordCount:movies.length});}
+   const item=movies.find(movie=>url.pathname.endsWith('/Items/'+movie.Id));if(item)return jsonReply(item);
+  }});
+ const document=keyboardDocument(t),create=document.createElement,viewport=600,offset=160;
+ t.context.innerHeight=viewport;t.context.scrollY=0;
+ t.context.scrollTo=(_x,y)=>{t.context.scrollY=y;t.events.scroll?.();};
+ document.createElement=tag=>{
+  const element=create(tag);element.clientWidth=640;
+  Object.defineProperty(element,'isConnected',{get:()=>!!findElement(t.root,item=>item===element)});
+  element.getBoundingClientRect=()=>{
+   const canvas=element.children.find(child=>child.className==='virtual-canvas');
+   const height=parseFloat(canvas?.style.height)||viewport,top=offset-t.context.scrollY;
+   return {top,bottom:top+height,height,width:640};
+  };
+  return element;
+ };
+ async function flushViews(){
+  for(let turn=0;turn<12;turn++){
+   await new Promise(setImmediate);
+   const frames=[...scheduled].filter(([,value])=>value.delay===16);if(!frames.length)return;
+   for(const [id,value]of frames){scheduled.delete(id);value.fn();}
+  }
+  throw Error('The virtual viewport did not settle.');
+ }
+ const {session}=meshAccountFixture(t);await t.ui.accept(session,'mesh');
+ t.ui.state.route={kind:'collection',title:'Movies',type:'Movie',start:0};await t.ui.loadRoute();t.ui.render();await flushViews();
+ const movie=movies[selection.index],key='poster|'+movie.Id;
+ assert.equal(findElement(t.root,element=>element.dataset.focusKey===key),null,'the selected poster is outside the initial DOM window');
+ t.context.scrollTo(0,selection.scroll);await flushViews();
+ const card=findElement(t.root,element=>element.dataset.focusKey===key);assert(card,'scrolling mounts the later result window');
+ assert(t.meshRequests.some(request=>new URL(request.url).searchParams.get('StartIndex')==='60'),'the later server page was actually loaded');
+ card.focus();const saved=t.context.scrollY;
+ await t.ui.perform(()=>t.ui.openItem(movie));assert.equal(t.ui.state.route.kind,'detail');assert.equal(t.context.scrollY,0);
+ assert.equal(t.ui.state.back.at(-1).savedFocus.key,key);assert(t.ui.state.back.at(-1).resumeStart>=60);
+ await findElement(t.root,element=>element.dataset.focusKey==='back|Back').listeners.click();
+ await flushViews();
+ assert.equal(t.ui.state.route.kind,'collection');assert.equal(t.context.scrollY,saved);
+ let returnedKey=key;
+ if(selection.index===121){
+  assert(releaseLater,'Back is waiting for the later server page');
+  assert.equal(findElement(t.root,element=>element.dataset.focusKey===key),null);
+  if(selection.moved){const chosen=findElement(t.root,element=>element.dataset.focusKey==='search|');chosen.focus();returnedKey=chosen.dataset.focusKey;}
+  releaseLater();await flushViews();
+ }
+ assert(findElement(t.root,element=>element.dataset.focusKey===key),'Back remounts the later poster');
+ assert.equal(document.activeElement?.dataset.focusKey,returnedKey,'Back restores focus after mounting, unless the user has chosen another control');
+ t.ui.state.sheet='account';t.ui.render();assert.equal(document.activeElement?.id,'bluefin-dialog');
+ t.ui.state.sheet=null;t.ui.render();assert.equal(document.activeElement?.dataset.focusKey,returnedKey);assert.equal(t.context.scrollY,saved);
+});
+
 test('connected virtual cards restore keyboard focus after redraw and closing a dialog',async()=>{
  const movies=[{Id:'66666666666646668666666666666666',Type:'Movie',Name:'First movie'},{Id:'77777777777747778777777777777777',Type:'Movie',Name:'Second movie'}];
  const t=setupLegacy({apiResponse:u=>u.pathname.endsWith('/Items')?jsonReply({Items:movies,TotalRecordCount:movies.length}):undefined}),document=t.context.document,create=document.createElement;
@@ -3101,6 +3192,39 @@ test('specialist movie detail offers Bluefin playback for an exact TMDB library 
  assert.match(t.video.src,/\/Bluefin\/Web\/v1\/media\//);
 });
 
+
+for(const status of [200,404])test('guest Home title opens details and returns Home with catalog status '+status,async()=>{
+ let release;
+ const pending=new Promise(resolve=>{release=resolve;});
+ const t=setup({apiResponse:async url=>{
+  if(!url.pathname.startsWith('/Bluefin/Catalog/'))return;
+  await pending;
+  if(status===404)return new Response('{}',{status:404});
+  if(url.pathname==='/Bluefin/Catalog/Details/movie/603')return jsonReply({
+   id:{kind:'tmdbMovie',value:603},title:'The Matrix',year:1999,imdbId:'tt0133093',
+   summary:'Catalog synopsis fixture'});
+  return new Response('{}',{status:404});
+ }});
+ t.ui.openPublicBrowse('Home');
+ const card=findElement(t.root,e=>e.dataset.focusKey==='home-title|movie|tmdbMovie:603');assert(card);
+ const opening=card.listeners.click();
+ try{
+  assert.equal(t.ui.state.route.kind,'public-detail');
+  assert(findElement(t.root,e=>e.tagName==='H1'&&e.textContent==='The Matrix'));
+  assert.match(t.root.textContent,/Loading details/);
+  assert(!findElement(t.root,e=>e.dataset.focusKey==='home-title|movie|tmdbMovie:603'));
+ }finally{release();await opening;}
+ assert.equal(t.ui.state.session,null);
+ assert.equal(t.ui.state.route.kind,'public-detail');
+ assert(findElement(t.root,e=>e.tagName==='H1'&&e.textContent==='The Matrix'));
+ assert.match(t.root.textContent,status===404?/Additional catalog details are temporarily unavailable/:/Catalog synopsis fixture/);
+ assert(!t.requests.some(row=>new URL(row.url).pathname.startsWith('/Users/')));
+ assert(!t.requests.some(row=>row.options.headers?.Authorization||row.options.headers?.['X-Emby-Authorization']));
+ const back=findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Back');assert(back);
+ await back.listeners.click();
+ assert.equal(t.ui.state.route.kind,'public_home');
+ assert(findElement(t.root,e=>e.dataset.focusKey==='home-title|movie|tmdbMovie:603'));
+});
 
 test('public title details find an authorized library movie outside the loaded search page',async()=>{
  const movie={id:{kind:'tmdbMovie',value:597},title:'Off-page movie fixture',imdbId:'tt0120338'};
@@ -3525,11 +3649,12 @@ test('the prominent Connect action links devices while library account choices r
  await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Connect').listeners.click();
  assert.equal(t.ui.state.phase,'browse');assert.equal(t.ui.state.sheet,'devices');
  assert.equal(t.ui.state.route,home);assert.equal(t.ui.state.session,null);assert.equal(t.requests.length,0);
- const issue=findElement(t.root,e=>e.getAttribute('aria-label')==='Create one-use device link');
+ const issue=findElement(t.root,e=>e.id==='bluefin-device-fin');
+ assert.equal(issue?.getAttribute('aria-label'),'Show my code');
  const logo=issue&&findElement(issue,e=>e.tagName==='PICTURE'&&e.className==='connect-logo');
  assert(logo,'standalone Connect shows the official tappable fin without a library account');
- assert.match(findElement(logo,e=>e.tagName==='SOURCE').srcset,/bluefin-connect-dark\.png$/);
- assert.match(findElement(logo,e=>e.tagName==='IMG').src,/bluefin-connect-light\.png$/);
+ assert.match(findElement(logo,e=>e.tagName==='SOURCE').srcset,/bluefin-connect-dark\.svg$/);
+ assert.match(findElement(logo,e=>e.tagName==='IMG').src,/bluefin-connect-light\.svg$/);
  assert(!findElement(t.root,e=>e.getAttribute('aria-label')==='Create one-use invitation'));
  const accountChoice=()=>findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent==='Connect a library account');
  await until(()=>accountChoice()?.disabled===false);await accountChoice().onclick();
@@ -3541,7 +3666,7 @@ test('the prominent Connect action links devices while library account choices r
  assert.equal(t.ui.state.route,home);assert.equal(t.ui.state.phase,'browse');
  await t.ui.navigate('Collections');t.ui.render();
  assert.equal(t.ui.state.phase,'connect');assert.equal(t.ui.state.session,null);assert.equal(t.requests.length,0);
- assert.match(t.root.textContent,/Connect with QR and passkey/);assert(!/Server address|Quick Connect|Open passkey page/.test(t.root.textContent));
+ assert.match(t.root.textContent,/Connect with Bluefin/);assert(!/Server address|Quick Connect|Open passkey page/.test(t.root.textContent));
  assert(!findElement(t.root,e=>e.tagName==='INPUT'&&e.type==='url'));
  assert(findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Open local music'));
  await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Back to Home').listeners.click();
@@ -3736,6 +3861,7 @@ test('live guide clock updates visible elapsed time without replacing focused pr
  const grid=findElement(t.root,e=>e.className.includes('guide-scroll')),marker=findElement(grid,e=>e.className==='guide-current-time');
  const first=findElement(grid,e=>e.dataset.focusKey==='guide-program|'+programmes[0].Id),second=findElement(grid,e=>e.dataset.focusKey==='guide-program|'+programmes[1].Id);
  assert(first&&second&&marker);assert.match(marker.textContent,/Now /);
+ assert(!findElement(grid,e=>e.className==='guide-now-marker'));
  assert.equal(grid.style.getPropertyValue('--guide-now-offset'),'60px');
  assert.equal(first.style.getPropertyValue('--guide-elapsed-percent'),'50%');
  assert.equal(second.style.getPropertyValue('--guide-elapsed-percent'),'0%');
@@ -3778,7 +3904,7 @@ test('invitation QR switches both PNG fallback appearances without Wasm or issui
   assert.equal(t.ui.state.invitation,invite);assert.equal(invite.cache.size,2);
   assert(findElement(t.root,e=>e.download==='bluefin-invitation.svg').hidden);
   const requests=t.requests.filter(row=>new URL(row.url).pathname==='/Bluefin/Accounts/Mesh/Invite');
-  assert.equal(requests.length,1);assert.deepEqual(JSON.parse(requests[0].options.body),{intent:'login',lifetimeSeconds:600,appearance:'dark',includeAlternatePng:true});
+  assert.equal(requests.length,1);assert.deepEqual(JSON.parse(requests[0].options.body),{intent:'device_connect',lifetimeSeconds:300,appearance:'dark',includeAlternatePng:true});
  }finally{await t.ui.signOut();assert.equal(appearance.listeners.size,0);}
 });
 test('local vector QR previews and original SVG PNG exports reuse the exact invitation across theme changes',async()=>{
@@ -3813,7 +3939,7 @@ test('late local QR rendering cannot retain an image or appearance listener afte
 });
 test('browser refuses malformed alternate QR images before adopting an invitation',async()=>{
  for(const override of [{alternatePngBase64:undefined},{alternatePngBase64:'not base64'},{appearance:'dark'}]){
-  const t=setupLegacy({apiResponse:url=>url.pathname==='/Bluefin/Accounts/Mesh/Invite'?jsonReply({singleUse:true,intent:'login',code:'MC1-INVITATION',webLink:'https://bluefin.test/web/bluefin/#bluefin-connect=MC1-INVITATION',appearance:'light',pngBase64:'iVBORw0KGgo=',alternatePngBase64:'iVBORw0KGgpE',handle:'a'.repeat(64),...override}):undefined});
+  const t=setupLegacy({apiResponse:url=>url.pathname==='/Bluefin/Accounts/Mesh/Invite'?jsonReply({singleUse:true,intent:'device_connect',code:'MC1-INVITATION',webLink:'https://bluefin.test/web/bluefin/#bluefin-connect=MC1-INVITATION',appearance:'light',pngBase64:'iVBORw0KGgo=',alternatePngBase64:'iVBORw0KGgpE',handle:'a'.repeat(64),...override}):undefined});
   await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
   t.ui.state.sheet='connections';await assert.rejects(t.ui.issueInvite(),/invalid invitation|Invalid QR image/);assert.equal(t.ui.state.invitation,null);await t.ui.signOut();
  }
@@ -3836,7 +3962,7 @@ test('native QR sharing sends the original PNG bytes for the displayed invitatio
 
 test('mesh invitation transfers only its bounded descriptor into local vector rendering',async()=>{
  const calls=[],png='data:image/png;base64,iVBORw0KGgo=',svg='data:image/svg+xml;base64,PHN2Zy8+';
- const engine={webMeshRequest(_handle,method,path,_query,body){calls.push({method,path,body:JSON.parse(body)});return JSON.stringify({singleUse:true,intent:'login',code:'MC1-INVITATION',handle:'a'.repeat(64),pngBase64:'A'.repeat(100000),svg:'ignored server vector'});},
+ const engine={webMeshRequest(_handle,method,path,_query,body){calls.push({method,path,body:JSON.parse(body)});return JSON.stringify({singleUse:true,intent:'device_connect',code:'MC1-INVITATION',handle:'a'.repeat(64),pngBase64:'A'.repeat(100000),svg:'ignored server vector'});},
   webMeshInvitation(serialized,appearance){const value=JSON.parse(serialized);assert.deepEqual(Object.keys(value).sort(),['code','handle','intent','singleUse']);assert.equal(appearance,'dark');assert(serialized.length<1024);return JSON.stringify({code:value.code,handle:value.handle,webLink:'https://bluefin.test/web/bluefin/#bluefin-connect='+value.code,image:svg,expiresAtUnixMs:Date.now()+600000});},
   webQrImage(text,appearance,format){assert.equal(text,'https://bluefin.test/web/bluefin/#bluefin-connect=MC1-INVITATION');assert.equal(appearance,'dark');assert.equal(format,'png');return png;}};
  const t=setup({engine:async()=>engine}),appearance=qrAppearanceFixture(t,true),downloads=[],create=t.context.document.createElement;
@@ -3846,7 +3972,7 @@ test('mesh invitation transfers only its bounded descriptor into local vector re
  await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent==='Save PNG image').listeners.click();
  assert.deepEqual(downloads,[{href:png,download:'bluefin-invitation.png'}]);
  assert.equal(calls.length,1);assert.equal(calls[0].method,'POST');assert.equal(calls[0].path,'Bluefin/Accounts/Mesh/Invite');
- assert.deepEqual(calls[0].body,{intent:'login',lifetimeSeconds:600,appearance:'dark',includeAlternatePng:false,includeImages:false});
+ assert.deepEqual(calls[0].body,{intent:'device_connect',lifetimeSeconds:300,appearance:'dark',includeAlternatePng:false,includeImages:false});
  t.events.pagehide();assert.equal(appearance.listeners.size,0);
 });
 
@@ -3996,13 +4122,13 @@ test('explicit library account controls restore their fin QR after a one-use acc
  const t=setupLegacy({clock:clock.Clock,timers:clock,apiResponse:(url,options)=>{
   if(url.pathname===issuePath){
    assert.equal(options.method,'POST');
-   const {intent,appearance}=JSON.parse(options.body);
-   assert.equal(intent,'login');
+   const {intent,appearance,lifetimeSeconds}=JSON.parse(options.body);
+   assert.equal(intent,'device_connect');assert.equal(lifetimeSeconds,300);
    const id=invitations.size+1,handle=id.toString(16).padStart(64,'0'),code='MC1-FIXTURE-'+id;
    const pngBase64=Buffer.from('synthetic QR '+id).toString('base64');
    invitations.set(handle,{code,pngBase64,state:'issued'});
    return jsonReply({singleUse:true,intent,code,handle,appearance,pngBase64,alternatePngBase64:pngBase64,
-    webLink:'https://bluefin.test/web/bluefin/#bluefin-connect='+code,expiresAtUnixMs:clock.Clock.now()+600000});
+    webLink:'https://bluefin.test/web/bluefin/#bluefin-connect='+code,expiresAtUnixMs:clock.Clock.now()+300000});
   }
   if(url.pathname.startsWith(statusPrefix))return jsonReply({state:invitations.get(url.pathname.slice(statusPrefix.length)).state});
  }});
@@ -4056,7 +4182,7 @@ test('issuer expiry hides the QR even while a status request is unanswered and n
  t.ui.state.sheet='connections';await t.ui.issueInvite();t.ui.render();
  assert(findElement(t.root,e=>e.tagName==='IMG'&&e.alt==='One-use Bluefin device invitation'));
  const polling=clock.take(3000)();await until(()=>releaseStatus);
- clock.advance(600001);clock.take(600000)();
+ clock.advance(300001);clock.take(300000)();
  assert.equal(t.ui.state.invitation,null);assert.match(t.root.textContent,/This invitation expired/);
  assert(!findElement(t.root,e=>e.tagName==='IMG'&&e.alt==='One-use Bluefin device invitation'));
  releaseStatus();await polling;
@@ -4068,15 +4194,47 @@ test('returning to a suspended page removes the expired invitation without a bac
  const clock=invitationClock(),t=setupLegacy({clock:clock.Clock,timers:clock});
  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
  t.ui.state.sheet='connections';await t.ui.issueInvite();t.ui.render();
- clock.advance(600001);t.documentEvents.visibilitychange();
+ clock.advance(300001);t.documentEvents.visibilitychange();
  assert.equal(t.ui.state.invitation,null);
  assert(!findElement(t.root,e=>e.tagName==='IMG'&&e.alt==='One-use Bluefin device invitation'));
  assert.equal(t.requests.filter(r=>new URL(r.url).pathname==='/Bluefin/Accounts/Mesh/Invite').length,1);
  await t.ui.signOut();
 });
+test('a native-only issuer exposes only the exact Bluefin app link when web launch is absent',async()=>{
+ const code='MC1-NATIVE-ONLY',nativeLink='bluefin://connect/'+code,rendered=[];
+ const response={singleUse:true,intent:'device_connect',code,nativeLink,link:nativeLink,
+  apiOrigin:'https://'+'a'.repeat(32)+'.'+'b'.repeat(32)+'.mesh.bluefin.invalid',
+  appearance:'light',pngBase64:'iVBORw0KGgo=',alternatePngBase64:'iVBORw0KGgpE',handle:'a'.repeat(64),expiresAtUnixMs:Date.now()+300000};
+ const t=setupLegacy({engine:async()=>({webQrImage:link=>{rendered.push(link);return 'data:image/svg+xml;base64,PHN2Zy8+';}}),
+  apiResponse:url=>url.pathname==='/Bluefin/Accounts/Mesh/Invite'?jsonReply(response):undefined});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ t.ui.state.sheet='connections';await t.ui.issueInvite();t.ui.render();await until(()=>rendered.length>0);
+ assert.equal(Object.hasOwn(response,'webLink'),false);
+ assert.equal(t.ui.state.invitation.code,code);assert.equal(t.ui.state.invitation.webLink,nativeLink);
+ assert(rendered.every(link=>link===nativeLink));assert(!t.root.textContent.includes('mesh.bluefin.invalid'));
+ assert.equal(t.requests.filter(call=>new URL(call.url).pathname==='/Bluefin/Accounts/Mesh/Invite').length,1);
+ await t.ui.signOut();
+});
+test('native-only invitation fallback refuses missing, substituted or logical-origin launch links',async()=>{
+ const code='MC1-NATIVE-ONLY',nativeLink='bluefin://connect/'+code;
+ for(const changed of [
+  {nativeLink:undefined},{nativeLink:'bluefin://connect/MC1-OTHER'},
+  {link:'bluefin://connect/MC1-OTHER'},
+  {nativeLink:'https://nas.mesh.bluefin.invalid/#bluefin-connect='+code,link:'https://nas.mesh.bluefin.invalid/#bluefin-connect='+code},
+  {webLink:'https://foreign.test/#bluefin-connect='+code},
+ ]){
+  const response={singleUse:true,intent:'device_connect',code,nativeLink,link:nativeLink,
+   appearance:'light',pngBase64:'iVBORw0KGgo=',alternatePngBase64:'iVBORw0KGgpE',handle:'a'.repeat(64),expiresAtUnixMs:Date.now()+300000,...changed};
+  const t=setupLegacy({apiResponse:url=>url.pathname==='/Bluefin/Accounts/Mesh/Invite'?jsonReply(response):undefined});
+  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+  t.ui.state.sheet='connections';await assert.rejects(t.ui.issueInvite());
+  assert.equal(t.ui.state.invitation,null);assert.equal(t.ui.state.inviteTimer,null);assert.equal(t.ui.state.inviteExpiryTimer,null);
+  await t.ui.signOut();
+ }
+});
 test('an invitation without a valid expiry is never displayed',async()=>{
  const t=setupLegacy({apiResponse:u=>u.pathname==='/Bluefin/Accounts/Mesh/Invite'?jsonReply({
-  singleUse:true,intent:'login',code:'MC1-INVITATION',webLink:'https://bluefin.test/web/bluefin/#bluefin-connect=MC1-INVITATION',
+  singleUse:true,intent:'device_connect',code:'MC1-INVITATION',webLink:'https://bluefin.test/web/bluefin/#bluefin-connect=MC1-INVITATION',
   appearance:'light',pngBase64:'iVBORw0KGgo=',alternatePngBase64:'iVBORw0KGgpE',handle:'a'.repeat(64),
  }):undefined});
  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
@@ -4087,7 +4245,7 @@ test('an invitation without a valid expiry is never displayed',async()=>{
 
 test('an expiry outside the browser date range is rejected before rendering or scheduling',async()=>{
  const t=setupLegacy({apiResponse:u=>u.pathname==='/Bluefin/Accounts/Mesh/Invite'?jsonReply({
-  singleUse:true,intent:'login',code:'MC1-INVITATION',webLink:'https://bluefin.test/web/bluefin/#bluefin-connect=MC1-INVITATION',
+  singleUse:true,intent:'device_connect',code:'MC1-INVITATION',webLink:'https://bluefin.test/web/bluefin/#bluefin-connect=MC1-INVITATION',
   appearance:'light',pngBase64:'iVBORw0KGgo=',alternatePngBase64:'iVBORw0KGgpE',handle:'a'.repeat(64),expiresAtUnixMs:Number.MAX_SAFE_INTEGER,
  }):undefined});
  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
@@ -4134,8 +4292,8 @@ test('expiry retires every QR representation, appearance listener and timer',asy
  const invite=t.ui.state.invitation;
  assert.equal(appearance.listeners.size,1);assert.equal(invite.cache.size,2);
  const deadline=findElement(t.root,e=>e.tagName==='TIME');
- assert.equal(deadline.dateTime,new Date(clock.Clock.now()+600000).toISOString());
- clock.advance(600001);t.documentEvents.visibilitychange();
+ assert.equal(deadline.dateTime,new Date(clock.Clock.now()+300000).toISOString());
+ clock.advance(300001);t.documentEvents.visibilitychange();
  assert.equal(t.ui.state.invitation,null);assert.equal(appearance.listeners.size,0);
  assert.equal(invite.cache.size,0);assert.equal(invite.image,'');assert.equal(invite.code,'');assert.equal(invite.webLink,'');assert.equal(invite.handle,'');
  assert.equal(t.ui.state.inviteTimer,null);assert.equal(t.ui.state.inviteExpiryTimer,null);
@@ -4147,7 +4305,7 @@ test('local QR rendering that finishes after expiry cannot restore retired invit
  const t=setupLegacy({clock:clock.Clock,timers:clock,engine:()=>new Promise(done=>resolve=done)}),appearance=qrAppearanceFixture(t);
  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
  t.ui.state.sheet='connections';await t.ui.issueInvite();await until(()=>resolve);const invite=t.ui.state.invitation;
- clock.advance(600001);clock.take(600000)();
+ clock.advance(300001);clock.take(300000)();
  resolve({webQrImage(){rendered++;return 'data:image/svg+xml;base64,PHN2Zy8+';}});
  await new Promise(setImmediate);await new Promise(setImmediate);
  assert.equal(rendered,0);assert.equal(t.ui.state.invitation,null);
@@ -4329,23 +4487,30 @@ test('regional retry wakes after its deadline and ignores retired route or accou
 });
 
 
-test('definitively expired saved pairing recovery reopens a fresh invitation without changing storage',async()=>{
- const begins=[];
+test('expired legacy recovery retains its owner until explicit discard before a fresh invitation',async()=>{
+ const begins=[];let proceeds=0,discards=0;
+ const legacy={kind:'pairing',needsBeginRetry:true};
  const t=setup({launchCode:'MC1-OLD',engine:async()=>({
-  webMeshBegin:async(code,_name,remember)=>{begins.push({code,remember});return JSON.stringify({kind:'pairing',needsBeginRetry:true});},
-  webMeshResume:async()=>JSON.stringify({kind:'pairing',needsBeginRetry:true}),
-  webMeshProceed:async()=>JSON.stringify({kind:'empty'}),
+  webMeshBegin:async(code,_name,remember)=>{begins.push({code,remember});return JSON.stringify(code==='MC1-OLD'?legacy:{kind:'pairing',deviceEnrollment:true,needsBeginRetry:true});},
+  webMeshResume:async()=>JSON.stringify(legacy),
+  webMeshProceed:async()=>{proceeds++;assert.fail('Resume cannot retire a credential-less legacy journal');},
+  webMeshDiscard:async()=>{discards++;return JSON.stringify({kind:'empty'});},
  })});
  await t.ui.beginMesh('MC1-OLD','',true);t.ui.render();
+ const owner=t.ui.state.pairing;
  assert(!findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Install Bluefin'));
  await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent==='Resume connection').listeners.click();
- assert.equal(t.ui.state.pairing,null);assert.equal(t.ui.state.remember,true);
+ assert.deepEqual(t.ui.state.pairing,owner);assert.equal(proceeds,0);assert.equal(discards,0);assert.equal(t.ui.state.remember,true);
+ assert(!findElement(t.root,e=>e.id==='bf-mesh-code'));
+ assert.match(t.root.textContent,/saved legacy attempt is kept until you discard it/);
+ await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent==='Discard saved request').listeners.click();
+ assert.equal(discards,1);assert.equal(t.ui.state.pairing,null);assert.equal(t.ui.state.remember,true);
  assert(findElement(t.root,e=>e.id==='bf-mesh-code'));
  assert(findElement(t.root,e=>e.tagName==='A'&&e.textContent==='Install Bluefin'));
  assert.match(t.root.textContent,/fresh invitation from the sender/);
  await t.ui.beginMesh('MC1-NEW','',true);
  assert.deepEqual(begins,[{code:'MC1-OLD',remember:true},{code:'MC1-NEW',remember:true}]);
- assert.equal(t.requests.length,0);
+ assert.equal(proceeds,0);assert.equal(t.requests.length,0);
 });
 
 test('restoring a definitively expired remembered pairing opens fresh controls in remembered storage',async()=>{
@@ -4361,20 +4526,24 @@ test('restoring a definitively expired remembered pairing opens fresh controls i
  assert.equal(t.requests.length,0);
 });
 
-test('a refused expired-journal retirement preserves the request owner and recovery controls',async()=>{
- let begins=0;
+test('a refused explicit legacy-journal discard preserves the request owner and recovery controls',async()=>{
+ let begins=0,proceeds=0,discards=0;
  const t=setup({launchCode:'MC1-OLD',engine:async()=>({
   webMeshBegin:async()=>{begins++;return JSON.stringify({kind:'pairing',needsBeginRetry:true});},
   webMeshResume:async()=>JSON.stringify({kind:'pairing',needsBeginRetry:true}),
-  webMeshProceed:async()=>{throw Error('Connection changed in another tab or could not be saved. Resume the saved request.');},
+  webMeshProceed:async()=>{proceeds++;assert.fail('Resume cannot erase a legacy journal');},
+  webMeshDiscard:async()=>{discards++;throw Error('Connection changed in another tab or could not be saved. Resume the saved request.');},
  })});
  await t.ui.beginMesh('MC1-OLD','',false);t.ui.render();
  const owner=t.ui.state.pairing;
  await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent==='Resume connection').listeners.click();
- // Resume refreshes JSON presentation, but cannot create or discard a claim.
- assert.deepEqual(t.ui.state.pairing,owner);assert.equal(begins,1);
+ assert.deepEqual(t.ui.state.pairing,owner);assert.equal(proceeds,0);assert.equal(discards,0);assert.equal(begins,1);
+ assert.match(t.root.textContent,/saved legacy attempt is kept until you discard it/);
+ await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent==='Discard saved request').listeners.click();
+ assert.deepEqual(t.ui.state.pairing,owner);assert.equal(discards,1);assert.equal(proceeds,0);assert.equal(begins,1);
  assert.match(t.root.textContent,/Connection changed in another tab/);
  assert(findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent==='Resume connection'));
+ assert(findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent==='Discard saved request'));
  assert(!findElement(t.root,e=>e.id==='bf-mesh-code'));
  assert(!findElement(t.root,e=>e.tagName==='A'&&(e.href?.startsWith('bluefin:')||e.textContent==='Install Bluefin')));
  assert.equal(t.requests.length,0);
@@ -4676,7 +4845,9 @@ test('standalone Connect issues a local device QR without an account and returns
  t.ui.openBluefinConnect();assert.equal(t.ui.state.sheet,'devices');assert.equal(calls.length,0);
  await t.ui.deviceLinks.act('issue');assert.equal(t.ui.state.session,null);assert.equal(t.requests.length,0);
  assert.match(t.root.textContent,/Keep this page open/);const first=t.ui.deviceLinks.snapshot().invitation.code;
- used=true;await t.ui.deviceLinks.act('status');assert.match(t.root.textContent,/Select the Bluefin fin/);assert.match(t.root.textContent,/Bluefin aaaaaaaa/);
+ used=true;await t.ui.deviceLinks.act('status');
+ assert(findElement(t.root,e=>e.id==='bluefin-device-fin'));
+ assert.match(t.root.textContent,/This code has been used or retired/);assert.match(t.root.textContent,/Bluefin aaaaaaaa/);
  await t.ui.deviceLinks.act('issue');assert.notEqual(t.ui.deviceLinks.snapshot().invitation.code,first);assert.equal(calls.filter(c=>c.operation==='issue').length,2);
 });
 test('uncertain standalone claim exposes the saved request and resumes without issuing another invitation',async testContext=>{
@@ -4697,6 +4868,54 @@ test('a late standalone result cannot reopen a retired page or adopt account sta
  t.ui.openBluefinConnect();const work=t.ui.deviceLinks.act('status');await until(()=>requested);
  t.events.pagehide();complete(JSON.stringify({schema:1,peers:[],pending:null,issuing:false,remembered:true}));await work;
  assert.equal(t.ui.deviceLinks.snapshot(),null);assert.equal(t.ui.state.session,null);assert.match(t.root.textContent,/page is closed/);assert.equal(exits,1);
+});
+
+function connectedDeviceReply(){
+ return {state:'linked',peers:[{endpoint_id:Array(32).fill(170),certificate_sha256:Array(32).fill(187)}],issuing:false,pendingPhase:null,canCancelPending:false,expiresAtUnixMs:null,error:null,
+  protocols:{running:true,starting:false,paused:false,receiving:false,received_bytes:0,error:'',status:null,groups:[],imports:[],shares:[],received:null,max_import_bytes:32768,refresh_required:false,events:[]}};
+}
+test('connected library device management uses the existing PQ account route and keeps browser ownership separate',async testContext=>{
+ const snapshot=connectedDeviceReply(),t=setup({apiResponse:url=>url.pathname==='/Bluefin/Connect/Devices'?jsonReply(snapshot):undefined});testContext.after(()=>t.events.pagehide());
+ const fixture=meshAccountFixture(t);let localCalls=0,localExits=0;
+ fixture.engine.webDeviceLinks=async()=>{localCalls++;return JSON.stringify({schema:1,peers:[],pending:null,issuing:false,remembered:true});};
+ fixture.engine.webDeviceLinkPageExit=async()=>{localExits++;};
+ await t.ui.accept(fixture.session,'mesh');await t.ui.deviceLinks.act('status');const browser=t.ui.deviceLinks.snapshot();
+ t.ui.openBluefinConnect();assert.match(t.root.textContent,/Connected library device/);
+ await findElement(t.root,item=>item.tagName==='BUTTON'&&item.textContent.trim()==='Manage connected library device').listeners.click();
+ assert.equal(t.ui.state.sheet,'connectedDevice');assert.match(t.root.textContent,/connected library’s Bluefin installation/);assert.match(t.root.textContent,/File sharing and group notifications/);
+ const requests=fixture.calls.filter(row=>row.path==='Bluefin/Connect/Devices');assert.equal(requests.length,1);assert.equal(requests[0].owner,fixture.session.handle);assert.equal(requests[0].method,'POST');assert.deepEqual(JSON.parse(requests[0].options.body),{action:'status'});
+ assert.equal(t.requests.some(row=>new URL(row.url).pathname==='/Bluefin/Connect/Devices'),false);assert.equal(t.ui.deviceLinks.snapshot(),browser);assert.equal(localCalls,1);
+ const owner=t.ui.getConnectedDevice();t.ui.closeSheet();assert.equal(t.ui.getConnectedDevice(),null);assert.equal(owner.snapshot(),null);assert.equal(localExits,0);
+ await owner.act('protocols',{command:{action:'pause'}});assert.equal(fixture.calls.filter(row=>row.path==='Bluefin/Connect/Devices').length,1);assert.equal(snapshot.protocols.running,true);
+});
+test('connected library panel requires an existing encrypted account and never falls back after an admin denial',async testContext=>{
+ const t=setup({apiResponse:url=>url.pathname==='/Bluefin/Connect/Devices'?new Response('{}',{status:403}):undefined});testContext.after(()=>t.events.pagehide());const fixture=meshAccountFixture(t);
+ await assert.rejects(t.ui.openConnectedDevice(),/Connect to a library/);assert.equal(fixture.calls.length,0);
+ t.ui.state.session={token:'synthetic-retired-session',user:fixture.session.user};t.ui.state.mode='https';await assert.rejects(t.ui.openConnectedDevice(),/Connect to a library/);assert.equal(fixture.calls.length,0);
+ t.ui.state.session=null;await t.ui.accept(fixture.session,'mesh');await t.ui.openConnectedDevice();
+ assert.match(t.root.textContent,/Administrator access is required/);assert.match(t.root.textContent,/403/);assert.equal(t.ui.getConnectedDevice().snapshot(),null);
+ assert.equal(fixture.calls.filter(row=>row.path==='Bluefin/Connect/Devices').length,1);assert.equal(t.requests.some(row=>new URL(row.url).pathname==='/Bluefin/Connect/Devices'),false);
+});
+test('a late connected library response cannot cross an account replacement',async testContext=>{
+ let release,requested=false;const pending=new Promise(resolve=>{release=resolve;});
+ const t=setup({apiResponse:async url=>{if(url.pathname==='/Bluefin/Connect/Devices'){requested=true;return pending;}}});testContext.after(()=>t.events.pagehide());
+ const fixture=meshAccountFixture(t);await t.ui.accept(fixture.session,'mesh');const opening=t.ui.openConnectedDevice();await until(()=>requested);const previous=t.ui.getConnectedDevice();
+ const replacement={...fixture.session,handle:'bluefin-mesh-v1:'+'d'.repeat(64),name:'Other library'},original=fixture.engine.webMeshRequest;
+ fixture.engine.webMeshRequest=(owner,method,path,...args)=>owner===replacement.handle?emptyMeshLibraryReply(path):original(owner,method,path,...args);
+ await t.ui.accept(replacement,'mesh');release(jsonReply(connectedDeviceReply()));await opening;
+ assert.equal(t.ui.state.session,replacement);assert.equal(t.ui.state.sheet,null);assert.equal(t.ui.getConnectedDevice(),null);assert.equal(previous.snapshot(),null);
+ const count=fixture.calls.filter(row=>row.path==='Bluefin/Connect/Devices').length;await previous.act('issue');assert.equal(fixture.calls.filter(row=>row.path==='Bluefin/Connect/Devices').length,count);assert.equal(count,1);
+});
+test('closing or signing out during a connected device read never stops the server or accepts its late data',async testContext=>{
+ for(const action of ['close','signOut','pagehide']){
+  let release,requested=false;const pending=new Promise(resolve=>{release=resolve;});
+  const t=setup({apiResponse:async url=>{if(url.pathname==='/Bluefin/Connect/Devices'){requested=true;return pending;}}});testContext.after(()=>t.events.pagehide());
+  const fixture=meshAccountFixture(t);await t.ui.accept(fixture.session,'mesh');const opening=t.ui.openConnectedDevice();await until(()=>requested);const owner=t.ui.getConnectedDevice();
+  if(action==='close')t.ui.closeSheet();else if(action==='signOut')await t.ui.signOut();else t.events.pagehide();
+  release(jsonReply(connectedDeviceReply()));await opening;
+  assert.equal(t.ui.getConnectedDevice(),null);assert.equal(owner.snapshot(),null);if(action==='pagehide')assert.match(t.root.textContent,/page is closed/);else assert.notEqual(t.ui.state.sheet,'connectedDevice');
+  assert.deepEqual(fixture.calls.filter(row=>row.path==='Bluefin/Connect/Devices').map(row=>JSON.parse(row.options.body)),[{action:'status'}]);
+ }
 });
 
 function standaloneVaultContext(navigator={}){
@@ -5434,4 +5653,265 @@ test('reported field updates animate real old and new positions after rendering 
  assert.deepEqual(JSON.parse(JSON.stringify(bases[0].frames)),[{opacity:0.35},{opacity:1}]);
  assert(findElement(t.root,e=>e.dataset.occupancy==='occupied'));assert(findElement(t.root,e=>e.dataset.occupancy==='unknown'));
  t.context.matchMedia=undefined;base=false;sequence++;await t.ui.loadRoute();assert.equal(animations.length,2);
+});
+
+function approvalTimers(){
+ const pending=new Map();let next=0;
+ return {pending,setTimeout(fn,delay){const id=++next;pending.set(id,{fn,delay});return id;},
+  clearTimeout(id){pending.delete(id);},
+  async tick(){const value=[...pending].find(([,timer])=>timer.delay===800);assert(value);pending.delete(value[0]);await value[1].fn();}};
+}
+function approvalPreview(state='waiting',enrollmentReady=false){
+ return {state,code:'BR2-REQUEST',deviceLabel:'Bluefin browser',expiresAtUnixMs:Date.now()+300000,
+  enrollmentReady,image:'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='};
+}
+test('the requesting browser receives approval and enrolls without a second scan',async()=>{
+ const timers=approvalTimers(),t=meshConnectFixture({timers});t.ui.state.sheet='invite';
+ let prepares=0,polls=0;
+ t.engine.webMeshRequestAccess=async()=>{prepares++;Object.assign(t.saved,{awaitingDeviceApproval:true,deviceEnrollment:false,needsFinishRetry:false});return JSON.stringify(approvalPreview());};
+ t.engine.webMeshApprovalStatus=async()=>{polls++;Object.assign(t.saved,{awaitingDeviceApproval:false,deviceEnrollment:true,needsFinishRetry:true});return JSON.stringify(approvalPreview('persisted',true));};
+ t.engine.webMeshApprovalSuspend=()=>{};
+ await t.ui.requestAccess();assert.equal(prepares,1);assert.equal(t.calls.begin.length,0);assert.equal(t.calls.proceed.length,0);
+ assert.equal(t.ui.state.approvalRequest.code,'BR2-REQUEST');
+ await timers.tick();assert.equal(polls,1);assert.equal(t.calls.proceed.length,1);
+ assert.equal(t.calls.begin.length,0);assert.equal(t.calls.credentials,0);
+ assert.equal(t.ui.state.session.handle,t.connected.handle);await t.ui.signOut();
+});
+test('closing the receiver fences a late approval and keeps its core request recoverable',async()=>{
+ const timers=approvalTimers(),t=meshConnectFixture({timers});t.ui.state.sheet='invite';
+ let resolveStatus,suspended=0;
+ t.engine.webMeshRequestAccess=async()=>JSON.stringify(approvalPreview());
+ t.engine.webMeshApprovalStatus=()=>new Promise(resolve=>resolveStatus=resolve);
+ t.engine.webMeshApprovalSuspend=()=>{suspended++;};
+ await t.ui.requestAccess();const polling=timers.tick();await until(()=>resolveStatus);
+ t.ui.closeSheet();resolveStatus(JSON.stringify(approvalPreview('persisted',true)));await polling;
+ assert.equal(t.calls.proceed.length,0);assert.equal(t.ui.state.session,null);
+ assert.equal(t.ui.state.approvalRequest,null);assert.equal(suspended,1);assert(t.ui.state.pairing);
+});
+test('a sender resumes its saved approval delivery without issuing another invitation',async()=>{
+ const t=meshConnectFixture();await t.ui.beginMesh('MC1-CONNECT','',false);t.ui.state.sheet='connections';
+ assert.equal(t.ui.state.mode,'mesh');assert.equal(t.ui.state.session.handle,t.connected.handle);
+ let resumes=0;t.engine.webMeshApprovalDeliveryResume=async()=>{resumes++;return JSON.stringify({state:'acknowledged'});};
+ await t.ui.resumeApprovalDelivery();
+ assert.equal(resumes,1);assert.equal(t.calls.requests.some(path=>path==='Bluefin/Accounts/Mesh/Invite'),false);
+ assert.match(t.ui.state.notice,/saved its approval/);await t.ui.signOut();
+});
+test('a legacy bearer session cannot issue or resume an automatic device approval',async()=>{
+ let resumes=0,deliveries=0;
+ const requestCode='BR2-REQUEST',engine={
+  webDeviceApprovalRequestDecode:()=>JSON.stringify({code:requestCode,deviceLabel:'Receiving app',expiresAtUnixMs:Date.now()+300000,
+   intent:'device_request',service:'bluefin/device-approval-request/2',singleUse:false,automaticReturn:true}),
+  webMeshApprovalDeliveryResume:async()=>{resumes++;return JSON.stringify({state:'acknowledged'});},
+  webMeshApprovalDeliver:async()=>{deliveries++;assert.fail('a bearer owner cannot sign a saved key-bound delivery');},
+ };
+ const t=setupLegacy({engine:async()=>engine});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ t.ui.state.sheet='connections';t.ui.render();assert.notEqual(t.ui.state.mode,'mesh');
+ await assert.rejects(t.ui.resumeApprovalDelivery(),/built-in-key Bluefin account/);
+ await t.ui.reviewDeviceApproval(requestCode);
+ await assert.rejects(t.ui.issueInvite(requestCode),/built-in-key Bluefin account/);
+ assert.equal(resumes,0);assert.equal(deliveries,0);assert.equal(t.ui.state.invitation,null);
+ assert(!t.requests.some(call=>new URL(call.url).pathname==='/Bluefin/Accounts/Mesh/Invite'));
+ await t.ui.signOut();
+});
+test('the built-in browser identity survives journal retirement in the same storage owner',async()=>{
+ const t=journalContext(),key='{"version":1,"seed":[1]}',next='{"version":1,"seed":[2]}';
+ assert.equal(await t.journal.loadOrCreateMeshInstallation(key),key);
+ await t.journal.saveMeshVault(0,'{"phase":"saved"}');await t.journal.saveMeshVault(1,null);
+ assert.equal(await t.journal.loadOrCreateMeshInstallation(next),key);
+});
+test('approval outbox revisions reject stale writes and storage changes preserve pending ownership',async()=>{
+ const t=journalContext();
+ await t.journal.saveMeshApprovalOutbox(0,'{"deliveryId":"first"}');
+ await assert.rejects(t.journal.saveMeshApprovalOutbox(0,'{"deliveryId":"second"}'),/changed/);
+ await assert.rejects(t.journal.selectMeshStorage(true),/saved approval delivery/);
+ assert.equal(JSON.parse(await t.journal.loadMeshApprovalOutbox()).value,'{"deliveryId":"first"}');
+ await t.journal.saveMeshApprovalOutbox(1,null);
+ assert.equal(JSON.parse(await t.journal.loadMeshApprovalOutbox()).value,null);
+});
+
+
+// Catalog recovery uses deterministic transport boundaries, not real providers.
+test('catalog recovery publishes a fast source while another source is pending',async()=>{
+ let release;
+ const t=setup({apiResponse:async u=>{
+  if(u.pathname==='/Bluefin/Catalog/Search'){
+   await new Promise(resolve=>release=resolve);
+   return jsonReply({results:[]});
+  }
+  if(u.hostname==='www.wikidata.org')return jsonReply(u.searchParams.get('action')==='query'?{query:{search:[]}}:{search:[]});
+ }});
+ await t.ui.openSearch();
+ const pending=t.ui.startSearch('ocean',{scope:'movies'});
+ await until(()=>release&&t.ui.state.search.catalogs.find(g=>g.title==='Film catalog')?.loading===false);
+ assert.equal(t.ui.state.search.catalogs.find(g=>g.title==='TMDB movies').loading,true);
+ assert.match(t.root.textContent,/No matches in this catalog/);
+ release();await pending;t.events.pagehide();
+});
+
+test('catalog recovery retries only the timed out source and coalesces repeated clicks',async()=>{
+ const deadlines=new Map();let timer=0,attempts=0,release;
+ const t=setup({timers:{setTimeout(callback,delay){const id=++timer;deadlines.set(id,{callback,delay});return id;},clearTimeout(id){deadlines.delete(id);}},
+  apiResponse:async(u,o)=>{
+   if(u.pathname==='/Bluefin/Catalog/Search'){
+    attempts++;
+    if(attempts===1)await new Promise((_,reject)=>o.signal.addEventListener('abort',()=>reject(Object.assign(Error('aborted'),{name:'AbortError'})),{once:true}));
+    else await new Promise(resolve=>release=resolve);
+    return jsonReply({results:[{id:{kind:'tmdbMovie',value:597},title:'Recovered fixture'}]});
+   }
+   if(u.hostname==='www.wikidata.org')return jsonReply(u.searchParams.get('action')==='query'?{query:{search:[]}}:{search:[]});
+  }});
+ await t.ui.openSearch();
+ const pending=t.ui.startSearch('ocean',{scope:'movies'});
+ await until(()=>attempts===1&&[...deadlines.values()].some(d=>d.delay===6000));
+ [...deadlines.values()].find(d=>d.delay===6000).callback();await pending;
+ assert.match(t.root.textContent,/took too long/);
+ const route=t.ui.state.route,search=t.ui.state.search,film=search.catalogs.find(g=>g.title==='Film catalog');
+ const otherRequests=t.requests.filter(r=>new URL(r.url).hostname==='www.wikidata.org').length;
+ const retry=findElement(t.root,e=>e.dataset.focusKey==='catalog-retry|TMDB movies');assert(retry);
+ const first=retry.listeners.click(),second=retry.listeners.click();await until(()=>release);
+ assert.equal(attempts,2);
+ assert([...deadlines.values()].some(d=>d.delay===24000),'manual timeout retry gets a bounded longer deadline');
+ assert.equal(findElement(t.root,e=>e.dataset.focusKey==='catalog-retry|TMDB movies').disabled,false);
+ assert.equal(findElement(t.root,e=>e.dataset.focusKey==='catalog-retry|TMDB movies').getAttribute('aria-disabled'),'true');
+ release();await Promise.all([first,second]);
+ assert.equal(t.ui.state.route,route);assert.equal(t.ui.state.search,search);assert.equal(t.ui.state.query,'ocean');
+ assert.equal(search.catalogs.find(g=>g.title==='Film catalog'),film);
+ assert.equal(t.requests.filter(r=>new URL(r.url).hostname==='www.wikidata.org').length,otherRequests);
+ assert.match(t.root.textContent,/Recovered fixture/);t.events.pagehide();
+});
+
+test('catalog recovery distinguishes denied access from a temporary failure',async()=>{
+ const t=setup({apiResponse:u=>u.pathname==='/Bluefin/Catalog/Search'?new Response('{}',{status:403}):
+  u.hostname==='www.wikidata.org'?jsonReply(u.searchParams.get('action')==='query'?{query:{search:[]}}:{search:[]}):undefined});
+ await t.ui.openSearch();
+ await t.ui.startSearch('ocean',{scope:'movies'});
+ assert.match(t.root.textContent,/denied access/);
+ assert(!findElement(t.root,e=>e.dataset.focusKey==='catalog-retry|TMDB movies'));t.events.pagehide();
+});
+
+test('catalog recovery respects Retry-After without scheduling automatic requests',async()=>{
+ let now=1700000000000,calls=0;
+ class Clock extends Date{static now(){return now;}}
+ const t=setup({clock:Clock,apiResponse:u=>{
+  if(u.pathname==='/Bluefin/Catalog/Search'){calls++;return calls===1?new Response('{}',{status:429,headers:{'Retry-After':'60'}}):jsonReply({results:[]});}
+  if(u.hostname==='www.wikidata.org')return jsonReply(u.searchParams.get('action')==='query'?{query:{search:[]}}:{search:[]});
+ }});
+ await t.ui.openSearch();
+ await t.ui.startSearch('ocean',{scope:'movies'});
+ assert.match(t.root.textContent,/catalog is busy/);assert.match(t.root.textContent,/Retry after/);
+ const retry=findElement(t.root,e=>e.dataset.focusKey==='catalog-retry|TMDB movies');assert(retry);
+ await retry.listeners.click();assert.equal(calls,1);
+ now+=60001;assert.equal(calls,1);await retry.listeners.click();assert.equal(calls,2);t.events.pagehide();
+});
+
+test('catalog recovery fences a retried response after replacement query',async()=>{
+ let oldCalls=0,release,held;
+ const t=setup({apiResponse:async(u,o)=>{
+  if(u.pathname==='/Bluefin/Catalog/Search'){
+   if(u.searchParams.get('query')==='old'){
+    if(++oldCalls===1)return new Response('{}',{status:503});
+    held=o.signal;await new Promise(resolve=>release=resolve);
+    return jsonReply({results:[{id:{kind:'tmdbMovie',value:597},title:'Stale retry fixture'}]});
+   }
+   return jsonReply({results:[{id:{kind:'tmdbMovie',value:598},title:'Current query fixture'}]});
+  }
+  if(u.hostname==='www.wikidata.org')return jsonReply(u.searchParams.get('action')==='query'?{query:{search:[]}}:{search:[]});
+ }});
+ await t.ui.openSearch();
+ await t.ui.startSearch('old',{scope:'movies'});
+ const retry=findElement(t.root,e=>e.dataset.focusKey==='catalog-retry|TMDB movies');assert(retry);
+ const pending=retry.listeners.click();await until(()=>release);
+ await t.ui.startSearch('new',{scope:'movies'});assert.equal(held.aborted,true);
+ release();await pending;
+ assert.equal(t.ui.state.query,'new');assert.match(t.root.textContent,/Current query fixture/);
+ assert(!t.root.textContent.includes('Stale retry fixture'));t.events.pagehide();
+});
+
+
+test('catalog recovery preserves loaded source results when a later attempt fails',async()=>{
+ let calls=0;
+ const t=setup({apiResponse:u=>{
+  if(u.pathname==='/Bluefin/Catalog/Search')return ++calls===1?jsonReply({results:[{id:{kind:'tmdbMovie',value:597},title:'Retained fixture'}]}):new Response('{}',{status:503});
+  if(u.hostname==='www.wikidata.org')return jsonReply(u.searchParams.get('action')==='query'?{query:{search:[]}}:{search:[]});
+ }});
+ await t.ui.openSearch();
+ await t.ui.startSearch('ocean',{scope:'movies'});
+ const group=t.ui.state.search.catalogs.find(g=>g.title==='TMDB movies'),items=group.items,window=group.window;
+ await group.retry();
+ assert.equal(group.items,items);assert.equal(group.window,window);
+ assert.match(t.root.textContent,/Retained fixture/);assert.match(t.root.textContent,/could not respond/);t.events.pagehide();
+});
+
+
+test('catalog recovery discards a late successful response after its deadline',async()=>{
+ const deadlines=new Map();let timer=0,release;
+ const t=setup({timers:{setTimeout(callback,delay){const id=++timer;deadlines.set(id,{callback,delay});return id;},clearTimeout(id){deadlines.delete(id);}},
+  apiResponse:async u=>{
+   if(u.pathname==='/Bluefin/Catalog/Search'){
+    await new Promise(resolve=>release=resolve);
+    return jsonReply({results:[{id:{kind:'tmdbMovie',value:597},title:'Late fixture'}]});
+   }
+   if(u.hostname==='www.wikidata.org')return jsonReply(u.searchParams.get('action')==='query'?{query:{search:[]}}:{search:[]});
+  }});
+ await t.ui.openSearch();
+ const pending=t.ui.startSearch('ocean',{scope:'movies'});await until(()=>release);
+ [...deadlines.values()].find(d=>d.delay===6000).callback();release();await pending;
+ assert.match(t.root.textContent,/took too long/);assert(!t.root.textContent.includes('Late fixture'));t.events.pagehide();
+});
+
+
+test('catalog recovery retires pending pages when refreshed results replace a source window',async()=>{
+ let firstPages=0,release;
+ const t=setup({apiResponse:async u=>{
+  if(u.pathname==='/Bluefin/Catalog/Search'){
+   if(u.searchParams.get('page')==='2'){
+    await new Promise(resolve=>release=resolve);
+    return jsonReply({results:[{id:{kind:'tmdbMovie',value:599},title:'Stale page fixture'}]});
+   }
+   firstPages++;
+   return jsonReply({results:[{id:{kind:'tmdbMovie',value:597},title:firstPages===1?'Initial fixture':'Refreshed fixture'}],nextPage:2});
+  }
+  if(u.hostname==='www.wikidata.org')return jsonReply(u.searchParams.get('action')==='query'?{query:{search:[]}}:{search:[]});
+ }});
+ await t.ui.openSearch();
+ await t.ui.startSearch('ocean',{scope:'movies'});
+ const group=t.ui.state.search.catalogs.find(g=>g.title==='TMDB movies'),old=group.window;
+ old.scrollTop=123;
+ const pending=old.request(1);await until(()=>release);await group.retry();
+ assert.equal(old.stopped,true);assert.equal(group.window.scrollTop,123);
+ release();await pending;
+ assert(group.items.every(item=>item.name!=='Stale page fixture'));t.events.pagehide();
+});
+
+
+test('catalog recovery retains keyboard retry focus without stealing later navigation',async()=>{
+ for(const moveAway of [false,true]){
+  let attempts=0,release;
+  const t=setup({apiResponse:async u=>{
+   if(u.pathname==='/Bluefin/Catalog/Search'){
+    if(++attempts===1)return new Response('{}',{status:503});
+    await new Promise(resolve=>release=resolve);
+    return jsonReply({results:[{id:{kind:'tmdbMovie',value:597},title:'Focus recovered fixture'}]});
+   }
+   if(u.hostname==='www.wikidata.org')return jsonReply(u.searchParams.get('action')==='query'?{query:{search:[]}}:{search:[]});
+  }}),document=keyboardDocument(t),key='catalog-retry|TMDB movies';
+  await t.ui.openSearch();
+  await t.ui.startSearch('ocean',{scope:'movies'});
+  let retry=findElement(t.root,e=>e.dataset.focusKey===key);assert(retry);retry.focus();
+  const pending=retry.listeners.click();await until(()=>release);
+  retry=findElement(t.root,e=>e.dataset.focusKey===key);
+  assert.equal(document.activeElement,retry);assert.equal(retry.disabled,false);
+  assert.equal(retry.getAttribute('aria-disabled'),'true');assert.equal(retry.getAttribute('aria-busy'),'true');
+  await retry.listeners.click();assert.equal(attempts,2);
+  let destination=key;
+  if(moveAway){const elsewhere=findElement(t.root,e=>e.dataset.focusKey&&e.dataset.focusKey!==key);assert(elsewhere);elsewhere.focus();destination=elsewhere.dataset.focusKey;}
+  release();await pending;
+  assert.equal(document.activeElement?.dataset.focusKey,destination);
+  assert.match(t.root.textContent,/Focus recovered fixture/);
+  retry=findElement(t.root,e=>e.dataset.focusKey===key);
+  if(moveAway)assert.equal(retry,null);
+  else{assert.equal(document.activeElement,retry);assert.match(retry.textContent,/Search TMDB movies again/);assert.notEqual(retry.getAttribute('aria-disabled'),'true');}
+  t.events.pagehide();
+ }
 });

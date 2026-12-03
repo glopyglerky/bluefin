@@ -2,6 +2,24 @@
 
 Bluefin supplies ten upstream library options before sign-in. Each source and the master switch can be turned off, and explicit choices survive updates. Public-domain sources retain their required content-country selection. Settings also contains manual RSS/OPDS/PeerTube/public-catalog sources and the existing media-server connections.
 
+## Browsing on iPhone and Apple TV
+
+The Free libraries section has a Source selector when more than one enabled
+source matches the current category. Choose a source to narrow that section, or
+choose Browse sources to open the complete directory. The directory supports
+text search, media-type filtering and an Enabled sources only switch. These
+filters change the current view without changing source preferences.
+
+Each directory row shows its source name and media types. About this source
+retains the provider's description and supported actions. Manage sources opens
+the persistent master and individual switches, country selection and custom
+sources. The directory also provides Add a source and Live TV and guide links.
+
+Sources without artwork use compact text previews instead of empty posters.
+See all still opens the complete searchable, paginated source. Successfully
+loaded shelves remain in place when switching retained categories; unfinished
+requests are cancelled while hidden and can resume on return.
+
 ## Source coverage
 
 | Source | Discovery | Media actions |

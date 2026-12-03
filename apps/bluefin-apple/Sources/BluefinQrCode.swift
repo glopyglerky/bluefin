@@ -4,11 +4,14 @@ import UIKit
 /// Pure presentation of an already-issued payload. Rendering and exporting
 /// never create an invitation or start/cancel a sign-in ceremony.
 struct BluefinQrCode: View {
-    let text: String
+    let text: String?
     var expiresAt: Date? = nil
     var compactControls = false
     var maximumArtworkWidth: CGFloat = 320
     var connectionCode: String? = nil
+    var showCode: (() -> Void)? = nil
+    var preparingCode = false
+    var showCodeDisabled = false
     @Environment(\.colorScheme) private var colorScheme
     @State private var image: BluefinQrImage?
     @State private var renderedKey: RenderKey?
@@ -26,16 +29,29 @@ struct BluefinQrCode: View {
         let retry: UUID
     }
 
-    private var renderKey: RenderKey {
-        RenderKey(text: text, appearance: colorScheme == .dark ? .dark : .light, retry: retry)
+    private var renderKey: RenderKey? {
+        text.map { RenderKey(text: $0, appearance: colorScheme == .dark ? .dark : .light, retry: retry) }
     }
-    private var currentImage: BluefinQrImage? { renderedKey == renderKey ? image : nil }
+    private var currentImage: BluefinQrImage? {
+        guard let renderKey, renderedKey == renderKey else { return nil }
+        return image
+    }
 
     var body: some View {
         VStack(spacing: 12) {
-            if let image = currentImage {
-                artwork(image.image).frame(maxWidth: maximumArtworkWidth).padding(compactControls ? 0 : 12)
-                    .background(BluefinStyle.background)
+            // This canvas stays in the hierarchy while issuing, loading, showing,
+            // and hiding the code. Only the fin's vector contents change.
+            BluefinVectorArtwork(qr: currentImage?.vector)
+                .frame(maxWidth: maximumArtworkWidth)
+                .padding(compactControls ? 0 : 12)
+                .background(BluefinStyle.background)
+                .contentShape(Rectangle())
+                #if !os(tvOS)
+                .onTapGesture {
+                    if text == nil, !preparingCode, !showCodeDisabled { showCode?() }
+                }
+                #endif
+            if let image = currentImage, let text {
                 if compactControls { Text("Scan this QR code").font(.headline) }
                 else { wordmark }
                 if compactControls {
@@ -56,6 +72,14 @@ struct BluefinQrCode: View {
                     Button("Copy QR image") { copyImage(image.png) }
                     #endif
                 }
+            } else if text == nil, let showCode {
+                Button(action: showCode) {
+                    if preparingCode { ProgressView("Preparing code") }
+                    else { Text("Show my code").font(.headline) }
+                }
+                .disabled(preparingCode || showCodeDisabled)
+                .accessibilityLabel("Show my device code")
+                .accessibilityIdentifier("bluefinConnectShowCode")
             } else {
                 imageStatus
             }
@@ -63,6 +87,11 @@ struct BluefinQrCode: View {
                 Button(showingConnectionCode ? "Hide manual code" : "Show manual code") {
                     showingConnectionCode.toggle()
                 }.accessibilityIdentifier("bluefinShowManualCode")
+                if let expiresAt {
+                    Text("Code expires at \(expiresAt, style: .time)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 if showingConnectionCode {
                     Text(connectionCode)
                         .font(.system(.footnote, design: .monospaced))
@@ -75,8 +104,12 @@ struct BluefinQrCode: View {
             }
             if let copyMessage { Text(copyMessage).font(.footnote).foregroundStyle(.secondary) }
         }
-        .buttonStyle(.bordered)
-        .task(id: renderKey) { await render(renderKey) }
+        .bluefinActionStyle()
+        .task(id: renderKey) {
+            guard !Task.isCancelled else { return }
+            if let renderKey { await render(renderKey) }
+            else { image = nil; renderedKey = nil; problem = nil; copyMessage = nil }
+        }
         .onChange(of: text) { _ in
             enlarged = false; sharing = false; sharedPng = nil
             showingConnectionCode = false
@@ -97,9 +130,8 @@ struct BluefinQrCode: View {
             .foregroundStyle(BluefinStyle.text).accessibilityHidden(true)
     }
 
-    private func artwork(_ image: CGImage) -> some View {
-        Image(decorative: image, scale: 1).interpolation(.none).resizable().scaledToFit()
-            .accessibilityHidden(true)
+    private func artwork(_ drawing: BluefinQrDrawing) -> some View {
+        BluefinVectorArtwork(qr: drawing)
     }
 
     @ViewBuilder private var imageStatus: some View {
@@ -116,17 +148,23 @@ struct BluefinQrCode: View {
             HStack {
                 wordmark
                 Spacer()
-                Button("Done") { enlarged = false }.buttonStyle(.bordered)
+                Button("Done") { enlarged = false }.bluefinActionStyle()
             }.padding(.horizontal, 20).padding(.top, 16)
             if let image = currentImage {
-                // Keep the whole canvas and protected locator clearance. Full width
-                // preserves 640 backing pixels on a 320-point, 2x display.
-                artwork(image.image).frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The same vector canvas and locator clearance scale to any display size.
+                artwork(image.vector).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 imageStatus.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(.bottom, 16)
+        #if os(tvOS)
+        // Canvas needs a finite ideal size for the TV sheet.
+        .frame(
+            width: min(640, max(1, UIScreen.main.bounds.width - 80)),
+            height: min(800, max(1, UIScreen.main.bounds.height - 80))
+        )
+        #endif
         .background(BluefinBackground())
         .foregroundStyle(BluefinStyle.text).tint(BluefinStyle.accent)
     }

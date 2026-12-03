@@ -1,8 +1,25 @@
 # Apple native Connect entry
 
+> The [built-in-key identity contract](../BLUEFIN_IDENTITY_CONNECT.md) supersedes
+> this capture's primary-passkey wording. Normal Connect retains an app-created
+> key and uses no credential-provider prompt or associated-domain prerequisite.
+> Legacy prepared requests retain their exact recovery rules. The presentation,
+> captured-account and cleanup boundaries below remain relevant; dated source
+> and unexecuted-test statements do not establish current installed acceptance.
+
 This source change removes the shipped Apple URL, password-login and Quick Connect entry screens. Bluefin Connect accepts a code, camera scan, photo or QR image and continues into the existing durable native passkey flow. Account verification, when required by the server, stays in that same sheet. Signup asks for the new account name there.
 
-This is a source capture, not a qualified release. No build, test suite, simulator, device ceremony or installed app was run for this change. The required Forge qualification is blocked.
+This document began as the entry-cutover source capture. Its references to unexecuted tests and blocked qualification describe that capture, not the current release evidence. Build, test, installation and device-acceptance receipts must identify their exact source separately.
+
+## Current iPhone and Apple TV presentation
+
+Bluefin Connect has one landing page with Show my code and Scan or enter code. Devices & sharing opens management separately. Pairing, manual code entry and management stay within the same presentation: Back returns to Connect, and one Done closes the complete workflow. Native camera, photo and file pickers still finish their own dismissal before their input is consumed.
+
+iPhone uses the native sheet presentation. Apple TV uses a full-screen presentation with explicit Back and Done controls and the remote Exit action. The invitation tasks belong to a stable outer container, so moving between steps does not retire and recreate a live invitation.
+
+A fresh scan preserves existing and quarantined account custody and does not automatically create an approval listener. Saved enrollment and reconnect work keep their existing restoration path. The layout changes do not relax account admission or authorize replacing an account.
+
+See [the platform walkthrough](apple-support.md) for the required UI and device checks. These presentation changes do not establish that every platform or ceremony has passed acceptance.
 
 ## Presentation ownership
 

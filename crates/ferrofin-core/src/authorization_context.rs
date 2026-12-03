@@ -199,9 +199,7 @@ impl FerrofinAuthorizationContext {
         if info.client.as_deref().unwrap_or("").trim().is_empty() {
             info.client = Some(device.app_name.clone());
         }
-        if info.device_id.as_deref().unwrap_or("").trim().is_empty() {
-            info.device_id = Some(device.device_id.clone());
-        }
+        fill_device_id(info, &device);
 
         // Casting devices share a token; don't rewrite the row from their reports.
         let allow_update = !info
@@ -535,6 +533,17 @@ impl AuthService for FerrofinAuthService {
     }
 }
 
+/// Keeps a native mesh grant's durable device binding authoritative. Client
+/// metadata cannot turn its internal bearer into an ordinary HTTP credential.
+/// Ordinary Jellyfin tokens retain their existing client-supplied metadata.
+fn fill_device_id(info: &mut AuthorizationInfo, device: &DeviceEntity) {
+    if device.device_id.starts_with("bluefin-mesh:")
+        || info.device_id.as_deref().unwrap_or("").trim().is_empty()
+    {
+        info.device_id = Some(device.device_id.clone());
+    }
+}
+
 /// Fills the auth info's blank client/device fields from a device row — the
 /// hit-path half of `resolve_device_token`'s defaults (the C# branch that only
 /// *reads* the row; the rename/refresh half runs on cache misses only).
@@ -545,9 +554,7 @@ fn fill_blank_client_fields(
     if info.client.as_deref().unwrap_or("").trim().is_empty() {
         info.client = Some(device.app_name.clone());
     }
-    if info.device_id.as_deref().unwrap_or("").trim().is_empty() {
-        info.device_id = Some(device.device_id.clone());
-    }
+    fill_device_id(info, device);
     if info.device.as_deref().unwrap_or("").trim().is_empty() {
         info.device = Some(device.device_name.clone());
     }
@@ -1321,6 +1328,98 @@ mod tests {
         assert_eq!(info.client.as_deref(), Some("Web"));
         assert_eq!(info.device.as_deref(), Some("Firefox"));
         assert_eq!(info.user_id(), uid);
+    }
+
+    async fn mesh_device_context() -> (Database, Uuid) {
+        let db = crate::test_support::test_db().await;
+        let uid = Uuid::from_u128(0x8b1);
+        crate::test_support::seed_user(&db, uid).await;
+        seed_device(&db, uid).await;
+        sqlx::query(
+            "UPDATE Devices SET DeviceId='bluefin-mesh:bound-session' WHERE AccessToken='dev-tok'",
+        )
+        .execute(db.writer())
+        .await
+        .expect("bind the synthetic native device");
+        (db, uid)
+    }
+
+    fn claimed_device_request(device: &str) -> RequestContext {
+        header_request(
+            "Authorization",
+            &format!(r#"MediaBrowser Token="dev-tok", DeviceId="{device}""#),
+        )
+    }
+
+    #[tokio::test]
+    async fn mesh_device_binding_cannot_be_overridden_when_resolving_token() {
+        let (db, uid) = mesh_device_context().await;
+        for claimed in [
+            "ordinary-http-device",
+            "bluefin-mesh:other-session",
+            "",
+            "   ",
+        ] {
+            let ctx = context(db.clone());
+            let info = ctx
+                .get_authorization_info(&claimed_device_request(claimed))
+                .await
+                .unwrap();
+            assert!(info.is_authenticated);
+            assert_eq!(info.user_id(), uid);
+            assert_eq!(
+                info.device_id.as_deref(),
+                Some("bluefin-mesh:bound-session")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn cached_mesh_device_binding_cannot_be_overridden() {
+        let (db, uid) = mesh_device_context().await;
+        let ctx = context(db);
+        let primed = ctx.get_authorization_info(&token_request()).await.unwrap();
+        assert_eq!(
+            primed.device_id.as_deref(),
+            Some("bluefin-mesh:bound-session")
+        );
+        assert!(ctx.auth_cache.get("dev-tok").is_some());
+        for claimed in [
+            "ordinary-http-device",
+            "bluefin-mesh:other-session",
+            "",
+            "   ",
+        ] {
+            let info = ctx
+                .get_authorization_info(&claimed_device_request(claimed))
+                .await
+                .unwrap();
+            assert!(info.is_authenticated);
+            assert_eq!(info.user_id(), uid);
+            assert_eq!(
+                info.device_id.as_deref(),
+                Some("bluefin-mesh:bound-session")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn ordinary_device_metadata_preserves_client_device_id() {
+        let db = crate::test_support::test_db().await;
+        let uid = Uuid::from_u128(0x8b2);
+        crate::test_support::seed_user(&db, uid).await;
+        seed_device(&db, uid).await;
+        let ctx = context(db);
+        for _ in 0..2 {
+            let info = ctx
+                .get_authorization_info(&claimed_device_request("cast-receiver"))
+                .await
+                .unwrap();
+            assert!(info.is_authenticated);
+            assert_eq!(info.user_id(), uid);
+            assert_eq!(info.device_id.as_deref(), Some("cast-receiver"));
+        }
+        assert!(ctx.auth_cache.get("dev-tok").is_some());
     }
 
     /// Seeds an api-key row with the given token and key name (the name becomes

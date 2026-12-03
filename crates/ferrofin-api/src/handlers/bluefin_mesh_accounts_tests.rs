@@ -457,7 +457,8 @@ impl Fixture {
         let mut authenticator = WebauthnAuthenticator::new(SoftPasskey::new(true));
         let (options, private) = self
             .service
-            .webauthn
+            .ceremony_owner(false)
+            .unwrap()
             .start_passkey_registration(id, "viewer", "viewer", None)
             .unwrap();
         let proof = authenticator
@@ -465,7 +466,8 @@ impl Fixture {
             .unwrap();
         let key = self
             .service
-            .webauthn
+            .ceremony_owner(false)
+            .unwrap()
             .finish_passkey_registration(&proof, &private)
             .unwrap();
         sqlx::query("INSERT INTO BluefinPasskeys(CredentialId,UserId,Credential) VALUES(?,?,?)")
@@ -2277,6 +2279,8 @@ fn assert_invitation_representations_match(issued: &Value, original: &ConnectInv
     assert!(url.query().is_none());
     assert!(url.fragment().unwrap().starts_with("bluefin-connect="));
     assert_eq!(issued["appearance"], "dark");
+    let native_link = format!("bluefin://connect/{}", issued["code"].as_str().unwrap());
+    assert_eq!(issued["nativeLink"], native_link);
     for field in ["pngBase64", "alternatePngBase64"] {
         let png = base64_022::engine::general_purpose::STANDARD
             .decode(issued[field].as_str().unwrap())
@@ -2284,6 +2288,28 @@ fn assert_invitation_representations_match(issued: &Value, original: &ConnectInv
         assert_eq!(
             &bluefin_mesh_connect::decode_qr_image(&png).unwrap(),
             original
+        );
+        // The capsule decoder accepts web and native links. Inspect the raw
+        // scanned text too: the system camera must open Bluefin directly.
+        let gray = image::load_from_memory(&png).unwrap().to_luma8();
+        let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(
+            usize::try_from(gray.width()).unwrap(),
+            usize::try_from(gray.height()).unwrap(),
+            |x, y| {
+                let x = u32::try_from(x).unwrap();
+                let y = u32::try_from(y).unwrap();
+                gray.get_pixel(x, y).0[0]
+            },
+        );
+        let decoded: Vec<String> = prepared
+            .detect_grids()
+            .into_iter()
+            .filter_map(|grid| grid.decode().ok().map(|(_, text)| text))
+            .collect();
+        assert_eq!(decoded.len(), 1, "{field} must contain one invitation");
+        assert_eq!(
+            decoded[0], native_link,
+            "{field} must open Bluefin directly"
         );
     }
     assert!(serde_json::to_vec(issued).unwrap().len() <= 4 * 1024 * 1024);

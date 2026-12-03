@@ -131,6 +131,7 @@ class MainActivity : ComponentActivity() {
 }
 @Composable fun Bluefin(television: Boolean, model: LibraryModel = viewModel()) {
     ObserveMeshConnection(model.core)
+    ObserveDeviceMeshProtocols(model.core)
     var accountScreen by rememberSaveable { mutableStateOf(false) }
     var deviceLinkScreen by rememberSaveable { mutableStateOf(false) }
     var deviceLinkIssueRequest by remember { mutableLongStateOf(0L) }

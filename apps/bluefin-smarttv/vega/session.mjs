@@ -1,4 +1,4 @@
-// Native-shell network ownership. Tokens are private process memory; never URLs.
+// Library operations use the installation-owned PQ account port. No HTTP bearer transport.
 const grant = '[a-f0-9]{64}';
 export const categories=['Home','Sports','TV Shows','Movies','Live TV','Music'];
 export const searchScopes=[['all','All Media',''],['tvShows','TV Shows','Series,Season,Episode'],['movies','Movies','Movie'],['music','Music','Audio,MusicAlbum,MusicArtist,MusicVideo,Playlist'],['liveTv','Live TV','TvChannel,LiveTvProgram']];
@@ -12,68 +12,39 @@ export function mergeSearchPage(page,result){
   return {...page,items,next,total:found.length?Math.max(next,Number(result.TotalRecordCount)||next):next};
 }
 export class Session {
-  #token = ''; #epoch = 0; #accountGeneration = 0; #user = ''; #lease = null; #controllers = new Set();
-  constructor(base, device, transport = fetch) {
-    if (!/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?(?:\/[a-z0-9._~-]+)*\/?$/i.test(base) || !/^[a-z0-9_-]{16,128}$/i.test(device)) throw Error('Use HTTPS and a valid process device identifier.');
-    this.base = base.replace(/\/$/, ''); this.device = device; this.transport = transport;
+  #token = ''; #epoch = 0; #accountGeneration = 0; #user = ''; #lease = null; #playback = false; #playbackReason = 'This library does not offer TV playback.';
+  constructor(account) {
+    if (!account || typeof account.request !== 'function' || typeof account.resume !== 'function') throw Error('The native PQ account owner is unavailable.');
+    this.account = account;
   }
-  async request(path, method = 'GET', body, anonymous = false, signal) {
-    if(signal?.aborted)throw Error('Request cancelled.');const accountToken=this.#token;
-    const controller = new AbortController(); this.#controllers.add(controller);
-    const cancel=()=>controller.abort();signal?.addEventListener('abort',cancel,{once:true});
-    const timer = setTimeout(() => controller.abort(), 15000);
+  async request(path, method = 'GET', body, _anonymous = false, signal) {
+    if(signal?.aborted)throw Error('Request cancelled.');
+    return this.account.request(path,method,body,signal);
+  }
+  async connect(code) { return this.admit(await this.account.begin(code)); }
+  async resume() { return this.admit(await this.account.resume()); }
+  async proceed() { return this.admit(await this.account.proceed()); }
+  requestAccess() { return this.account.requestAccess(); }
+  approvalStatus() { return this.account.approvalStatus(); }
+  async admit(result) {
+    this.#playback=false;
+    if(result?.kind!=='connected'){this.#token='';this.#user='';this.#accountGeneration++;return result;}
+    if(!/^bluefin-mesh-v1:(?:[a-f0-9]{32}|[a-f0-9]{64})$/.test(result.handle)||!/^[a-f0-9-]{32,36}$/i.test(result.user||''))throw Error('Invalid native account.');
+    this.#token=result.handle;this.#user=result.user;const generation=++this.#accountGeneration;
+    this.#playbackReason='This library does not offer TV playback.';
     try {
-      const r = await this.transport(this.base + path, {method, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal,
-        headers: {'Content-Type': 'application/json', Authorization: `MediaBrowser Client="Bluefin Vega", Device="Vega", DeviceId="${this.device}", Version="0.1.0"${!anonymous && this.#token ? `, Token="${this.#token}"` : ''}`}, body: body === undefined ? undefined : JSON.stringify(body)});
-      if (r.status === 401 && accountToken===this.#token) { this.#token = ''; this.#user=''; this.#epoch++; this.#accountGeneration++; }
-      if (!r.ok) throw Object.assign(Error('Bluefin refused the request ('+r.status+').'),{status:r.status});
-      if (r.status === 204) return null;
-      if (Number(r.headers.get('content-length')) > 2097152) throw Error('Response limit.');
-      const text = await r.text(); if (text.length > 2097152) throw Error('Response limit.');
-      return JSON.parse(text);
-    } finally { signal?.removeEventListener('abort',cancel);clearTimeout(timer); this.#controllers.delete(controller); }
+      const capabilities=await this.request('/Bluefin/TV/v1');
+      this.#playback=capabilities?.version===1&&capabilities.mediaLease===true;
+    } catch(error) {
+      if(error.name==='AbortError'||generation!==this.#accountGeneration)throw error;
+      this.#playbackReason='TV playback is unavailable. Library browsing and connected-device controls remain available.';
+    }
+    if(generation!==this.#accountGeneration||this.account.session?.handle!==result.handle)throw Error('The account changed.');
+    return result;
   }
-  async connect() {
-    const info = await this.request('/System/Info/Public', 'GET', undefined, true);
-    if (!info?.Id && !info?.ServerName) throw Error('No media server at this address.');
-    let options;
-    try { options = await this.request('/Bluefin/Accounts/Options', 'GET', undefined, true); }
-    catch { options = {quickConnect: await this.request('/QuickConnect/Enabled', 'GET', undefined, true).catch(() => false) === true}; }
-    return {name: info.ServerName || 'Sign in', options};
-  }
-  async signIn(username, password, create = false) {
-    return this.finishSignIn(async () => {
-      if (create) await this.request('/Bluefin/Accounts/Create', 'POST', {username, password}, true);
-      return this.request('/Users/AuthenticateByName', 'POST', {Username: username, Pw: password}, true);
-    });
-  }
-  beginDeviceSignIn(passkey) {
-    return this.request(passkey ? '/Bluefin/Accounts/Passkey/Initiate' : '/QuickConnect/Initiate', 'POST', {}, true);
-  }
-  async finishDeviceSignIn(request, passkey) {
-    return this.finishSignIn(async () => {
-      if (passkey) return this.request('/Bluefin/Accounts/Passkey/Exchange', 'POST', request.proof, true);
-      const status = await this.request('/QuickConnect/Connect?secret=' + encodeURIComponent(request.Secret), 'GET', undefined, true);
-      return status.Authenticated
-        ? this.request('/Users/AuthenticateWithQuickConnect', 'POST', {Secret: request.Secret}, true)
-        : {pending:true};
-    });
-  }
-  cancelDeviceSignIn(request) {
-    return request?.proof ? this.request('/Bluefin/Accounts/Passkey/Cancel', 'POST', request.proof, true) : Promise.resolve();
-  }
-  async finishSignIn(request) {
-    const stopped = this.stop(); this.#token = ''; this.#user='';this.#accountGeneration++;const epoch = this.#epoch;
-    await stopped; if (epoch !== this.#epoch) throw Error('Sign-in cancelled.');
-    const result = await request();
-    if (epoch !== this.#epoch) throw Error('Sign-in cancelled.');
-    if (result.pending === true) return null;
-    if (!/^[a-z0-9_-]{1,512}$/i.test(result.AccessToken || '') || !result.User?.Id) throw Error('Invalid session.');
-    if(!/^[a-f0-9-]{32,36}$/i.test(result.User.Id))throw Error('Invalid account.');
-    this.#token = result.AccessToken; this.#user=result.User.Id;
-    try { const c = await this.request('/Bluefin/TV/v1'); return c.version === 1 && c.mediaLease === true; }
-    catch (e) { this.#token = ''; throw e; }
-  }
+  get playbackAvailable(){return this.#playback;}
+  get playbackUnavailableReason(){return this.#playbackReason;}
+  async discard() { this.#token='';this.#user='';this.#accountGeneration++;return this.account.discard(); }
   async catalogRequest(path,signal) {
     const generation=this.#accountGeneration;
     if(!this.#token||!this.#user)throw Error('Sign in to browse this account.');
@@ -156,12 +127,10 @@ export class Session {
   children(id,signal,kind='',start=0) { if (!/^[a-f0-9]{32}$/i.test(id)||!Number.isSafeInteger(start)||start<0) throw Error('Invalid item.'); const filter=kind==='MusicArtist'?'ArtistIds='+id+'&IncludeItemTypes=MusicAlbum,Audio,MusicVideo&Recursive=true':'ParentId='+id;return this.catalogRequest('/Items?UserId='+this.#user+'&'+filter+'&Limit=40&StartIndex='+start,signal); }
   item(id,signal) { if (!/^[a-f0-9]{32}$/i.test(id)) throw Error('Invalid item.'); return this.catalogRequest('/Items/'+id+'?UserId='+this.#user,signal); }
   guide(signal) { const now = encodeURIComponent(new Date().toISOString()); return this.catalogRequest('/LiveTv/Programs?UserId='+this.#user+'&Limit=200&IsAiring=true&MaxStartDate='+now+'&MinEndDate='+now,signal); }
-  artworkSource(item,backdrop=false){
+  async artworkSource(item,backdrop=false){
     if(!this.#token||!/^[a-f0-9-]{32,36}$/i.test(item?.Id||''))return undefined;
-    const kind=backdrop&&item.BackdropImageTags?.length?'Backdrop':item.ImageTags?.Primary?'Primary':null;
-    if(!kind)return undefined;
-    return {uri:this.base+'/Items/'+item.Id+'/Images/'+kind+'?maxWidth='+(backdrop?1200:400)+'&quality=85',
-      headers:{Authorization:'MediaBrowser Client="Bluefin Vega", Device="Vega", DeviceId="'+this.device+'", Version="0.1.0", Token="'+this.#token+'"'}};
+    if(!(backdrop&&item.BackdropImageTags?.length)&&!item.ImageTags?.Primary)return undefined;
+    return this.account.artwork(item.Id,backdrop);
   }
   async loadQueue() {
     const result = await this.request('/Bluefin/Music/Queue');
@@ -174,9 +143,10 @@ export class Session {
   }
   route(path, release) {
     if (typeof path !== 'string' || !new RegExp(release ? `^/Bluefin/TV/v1/leases/${grant}$` : `^/Bluefin/TV/v1/media/${grant}/[0-9]+$`).test(path)) throw Error('Invalid grant route.');
-    return this.base + path;
+    return path;
   }
   async acquire(id, kind, startTicks = 0, tracks = {}) {
+    if(!this.#playback)throw Error(this.#playbackReason);
     if (!this.#token || !/^[a-f0-9]{32}$/i.test(id) || !['audio','video'].includes(kind) || !Number.isSafeInteger(startTicks) || startTicks < 0 || startTicks > 6048000000000) throw Error('Invalid playback request.');
     const stopped = this.stop(), epoch = this.#epoch;
     await stopped; if (epoch !== this.#epoch) throw Error('Playback cancelled.');
@@ -187,7 +157,10 @@ export class Session {
     try {
       const url = this.route(lease.mediaUrl, false);
       if (epoch !== this.#epoch || lease.version !== 1 || typeof lease.playSessionId !== 'string' || !lease.playSessionId) throw Error('Playback cancelled or invalid.');
-      this.#lease = {...lease, itemId:id}; return url;
+      const media=await this.account.media(url,kind);
+      if(epoch!==this.#epoch||!this.#token)throw Error('Playback cancelled.');
+      if(typeof media?.url!=='string'||!/^http:\/\/127\.0\.0\.1:[0-9]+\/[a-f0-9]{64}\/Bluefin\/TV\/v1\/media\/[a-f0-9]{64}\/[0-9]+$/.test(media.url))throw Error('Invalid native PQ media bridge.');
+      this.#lease = {...lease, itemId:id}; return media.url;
     } catch (e) { await this.request(lease.releaseUrl, 'DELETE').catch(() => {}); throw e; }
   }
   async report(position, paused, stopped = false) {
@@ -196,8 +169,17 @@ export class Session {
   }
   async stop() {
     ++this.#epoch; const lease = this.#lease; this.#lease = null;
+    let cleanup;try{await this.account.stopMedia();}catch(error){cleanup=error;}
     if (lease) await this.request(lease.releaseUrl, 'DELETE').catch(() => {});
+    if(cleanup)throw cleanup;
   }
-  async suspend() { ++this.#epoch; for (const c of this.#controllers) c.abort(); await this.stop(); }
-  async logout() { ++this.#accountGeneration;this.#user='';await this.suspend(); try { await this.request('/Sessions/Logout','POST'); } finally { this.#token = ''; } }
+  async suspend() { ++this.#epoch;const pending=this.stop();this.#token='';this.#user='';this.#accountGeneration++;await Promise.all([pending.catch(error=>{if(error.name!=='AbortError')throw error;}),this.account.suspend()]); }
+  async logout() {
+    ++this.#accountGeneration;this.#user='';this.#token='';this.#playback=false;
+    const stop=this.stop();
+    // Account retirement starts immediately, even when decoder cleanup stalls.
+    const [cleanup,retired]=await Promise.allSettled([stop,this.account.logout()]);
+    if(retired.status==='rejected')throw retired.reason;
+    if(cleanup.status==='rejected'&&cleanup.reason?.name!=='AbortError')throw cleanup.reason;
+  }
 }

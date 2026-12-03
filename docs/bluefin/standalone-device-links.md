@@ -59,10 +59,12 @@ through a window-bound service worker. No account, provider URL, bearer, server
 media lease, or copied peer file enters this path. Stop, link removal and page
 exit retire the owned transport. Uncertain cleanup blocks a successor.
 
-There is one active foreground peer song per browser installation. A new device
-link waits until that resource is retired, so its stable endpoint identity has
-one owner. Browsers require the installation's approved HTTPS relay policy and
-service-worker support; a grant is never forwarded over an HTTP proxy. Imported
+The browser can retain multiple explicit outgoing song grants for different
+linked recipients while playing one incoming song. Pairing, file sharing,
+notifications and song transfers share the installation endpoint; opening a new
+device link does not retire unrelated grants. Browsers require the installation's
+approved HTTPS relay policy and service-worker support; a grant is never forwarded
+over an HTTP proxy. Imported
 bytes remain only in the selected local File; the receiver does not acquire an
 independent ownership record or permission to share onward.
 
@@ -74,6 +76,56 @@ Source presence alone does not establish playback on a particular device.
 
 The desktop Connect panel has an explicit local-file picker and linked-recipient selector. It copies only that selected regular audio file into private, bounded custody, fingerprints all bytes, and performs a silent native decode check before creating a ten-minute grant. Embedded cover art does not disqualify an audio file. A recipient previews the exact saved sender and title before choosing Play. No account login or public catalog endpoint participates in this grant.
 
-The native decoder reads an opaque loopback route. Each seek uses a separate framed peer connection on the same recipient endpoint; closing an abandoned range leaves sibling ranges intact. The route rejects credentials, foreign origins, extra URL inputs and multiple ranges. Stop, account transition, unlink, source replacement and process teardown close the grant or receiver route, and a successor decoder waits for retirement acknowledgement. One foreground resource is admitted at a time; received streams never become files eligible for onward sharing.
+The native decoder reads an opaque loopback route. Each seek uses a separate framed peer connection on the same recipient endpoint; closing an abandoned range leaves sibling ranges intact. The route rejects credentials, foreign origins, extra URL inputs and multiple ranges. Stop, account transition, unlink, source replacement and process teardown close the affected grant or receiver route, and a successor decoder waits for retirement acknowledgement. Multiple outgoing grants can coexist with one foreground playback; received streams never become files eligible for onward sharing.
 
 Private imported copies are removed after grant retirement. A later owner with the installation's exclusive file lease can recover bounded, exactly named copies left by an interrupted process while preserving substituted files and links. Neither source paths nor device secrets appear in sharing codes. Real native decoder, cross-device and UI qualification remain required for a release.
+
+## Connected library device administration
+
+After connecting a library account through Bluefin Connect, open **Connected
+library device** from Connect or Connections to manage the library server's own
+installation. The ordinary Connect panel continues to own the browser's separate
+identity. Administrator access is required for the server panel.
+
+Apple and Android expose the same server owner from their Connect screens. Their
+`connectedLibraryDevice` operation accepts only the bounded device-management
+command and uses the captured protected account. It has no caller-selected HTTP
+method or path and refuses bearer-only or malformed mesh sessions before making
+a request. Native response envelopes allow 16 MiB for this operation so a verified
+4 MiB file and the bounded grant list fit together; other operations retain their
+existing limits. The server applies its administrator and per-resource checks.
+
+The server panel sends exact commands to `/Bluefin/Connect/Devices` through the
+current authenticated PQ account connection. It captures that connection's
+handle and account generation. Closing the panel, replacing the account, signing
+out or retiring the page prevents delayed reads and selected-file preparation
+from entering another account. There is no server-address input or alternate
+HTTP transport for these controls.
+
+The panel supports server-issued device codes, claims, resumed requests and
+explicit link removal. An unconfirmed preparation can be canceled only when
+the server reports that it is safe. A confirmed request awaiting its final
+receipt remains resumable. Protocol controls use the same group, peer-status,
+file-grant and revocation commands as the local application. Creating or editing
+a notification group requires an explicit roster; pairing grants no resource
+access and does not populate that roster automatically.
+
+Importing a selected file sends at most 32 KiB of that file to the library
+device's temporary owned store. Receiving a grant is limited to 4 MiB. Saving
+the verified received result downloads those bytes to the controlling browser;
+the action does not turn them into a server-owned source eligible for onward
+sharing. Revoking a grant fences future reads; it cannot recall bytes already
+received.
+
+Closing this panel stops its presentation and polling, while the server's own
+mesh services and approved groups keep running. Automatic status reads occur
+only while the panel is visible, stop while an input is being edited, and pause
+while a verified received file is held. **Refresh connected device** remains
+available. This avoids repeatedly transferring a held file during ordinary
+status updates.
+
+The production controller and account-route tests cover explicit commands,
+strict peer and protocol snapshots, permission denial, account replacement,
+late file reads, panel closure and page retirement. Live NAS administration and
+physical device exchanges require the separately qualified server transport
+and installed application; the UI tests do not establish deployment.

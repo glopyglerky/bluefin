@@ -39,7 +39,7 @@ class PublicLiveDirectoryTest {
     @Test fun directoryBrowseAndFreshPlanNeverInheritTheConnectedAccount()=runBlocking {
         val owner=Account("https://private.example.org","viewer","private-token","device")
         val seen=mutableListOf<String>()
-        val core=CoreClient(Store(owner)){operation,fields,account->
+        val core=legacyProtocolFixture(Store(owner)){operation,fields,account->
             assertNull(account);assertFalse(fields.has("server"));assertFalse(fields.has("token"));assertFalse(fields.has("streamUrl"))
             seen+=operation
             when(operation){

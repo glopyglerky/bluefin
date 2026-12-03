@@ -4,13 +4,56 @@ import UniformTypeIdentifiers
 import UIKit
 #endif
 
-struct MeshIssuedInvite: Decodable, Sendable {
+enum BluefinConnectionCodeWindow: Int, CaseIterable {
+    case fifteenMinutes = 900
+    case thirtyMinutes = 1_800
+    case oneHour = 3_600
+    case twoHours = 7_200
+
+    static let storageKey = "bluefinConnectCodeWindow"
+    static var selected: Self {
+        Self(rawValue: UserDefaults.standard.integer(forKey: storageKey)) ?? .thirtyMinutes
+    }
+
+    var title: String {
+        switch self {
+        case .fifteenMinutes: "15 minutes"
+        case .thirtyMinutes: "30 minutes"
+        case .oneHour: "1 hour"
+        case .twoHours: "2 hours"
+        }
+    }
+}
+
+struct MeshIssuedInvite: Codable, Sendable {
     let code: String
     let link: String
     let expiresAtUnixMs: UInt64
     let intent: String
     let singleUse: Bool
     let handle: String
+    var nativeLink: String?
+    var webLink: String?
+
+    /// A published web launch is optional. Every native route binds this exact code.
+    var hasValidLinks: Bool {
+        let canonical = "bluefin://connect/" + code
+        guard !code.isEmpty, code.utf8.count <= 2_048, link.utf8.count <= 4_096,
+              let native = URLComponents(string: canonical), native.scheme == "bluefin",
+              native.host == "connect", native.percentEncodedPath == "/" + code,
+              native.user == nil, native.password == nil, native.port == nil,
+              native.query == nil, native.fragment == nil,
+              nativeLink == nil || nativeLink == canonical else { return false }
+        func validWeb(_ value: String) -> Bool {
+            guard value.utf8.count <= 4_096, let web = URLComponents(string: value),
+                  web.scheme == "https", let host = web.host, !host.isEmpty,
+                  web.user == nil, web.password == nil, web.query == nil,
+                  web.percentEncodedFragment == "bluefin-connect=" + code else { return false }
+            return true
+        }
+        if let webLink { return validWeb(webLink) && link == webLink }
+        return link == canonical || validWeb(link)
+    }
 
     var expiration: Date {
         Date(timeIntervalSince1970: Double(expiresAtUnixMs) / 1000)
@@ -39,7 +82,7 @@ enum MeshInviteFailure: Equatable {
 
     var message: String {
         switch self {
-        case .passkey: "Update Bluefin on this server to create a code with native passkey setup."
+        case .passkey: "Update Bluefin on this server to create a code for Bluefin’s built-in device key."
         case .server: "This library connection can’t create a Bluefin Connect code."
         case .unavailable: "This server’s Bluefin Connect service is unavailable."
         case .signIn: "This account can’t create a code. Check your library connection."
@@ -50,103 +93,214 @@ enum MeshInviteFailure: Equatable {
 
 struct MeshConnectionsView: View {
     @EnvironmentObject private var store: LibraryStore
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var deviceLinks = BluefinDeviceLinks.shared
     @ObservedObject private var revocations = MeshRevocationQueue.shared
+    @AppStorage(BluefinConnectionCodeWindow.storageKey)
+    private var codeWindow: BluefinConnectionCodeWindow = .thirtyMinutes
     @State private var invitation: MeshIssuedInvite?
-    @State private var deviceRequest: MeshInvitePreview?
     @State private var busy = false
     @State private var problem: String?
     @State private var inviteFailure: MeshInviteFailure?
     @State private var inviteRequest: UUID?
     @State private var forgetConfirmation = false
     @State private var pairing: MeshPairingPresentation?
-    @State private var approvalFingerprint = ""
-    @State private var thisDeviceFingerprint: String?
     #if os(iOS) && !targetEnvironment(macCatalyst)
     @ObservedObject private var watch = WatchCompanion.shared
     #endif
     @State private var removal: BluefinDevicePeer?
     @State private var updatingShare = false
     @State private var discardClaim = false
+    @State private var managing = false
     private var identity: String { TrailersAccount.identity(store.session) }
 
     var body: some View {
-        BluefinForm {
-            Section {
-                Button("Scan or enter a code", action: receiveInvitation)
-                    .disabled(busy || deviceLinks.busy || store.signingOut || store.preview)
-                    .accessibilityIdentifier("bluefinConnectReceive")
+        // Keep invitation tasks and cleanup on one stable container as steps change.
+        VStack(spacing: 0) {
+            if let request = pairing {
+                MeshPairingView(initialCode: request.code, reconnectTarget: request.target,
+                    reconnectContext: request.context, peerOnly: request.peerOnly,
+                    automaticallyRequestApproval: request.automaticallyRequestApproval,
+                    embedded: true, returnToConnect: { pairing = nil },
+                    finishConnect: { pairing = nil; dismiss() })
+                    .id(request.id)
+            } else if managing {
+                management
+                    .navigationTitle("Devices & sharing")
+                    .bluefinConnectControls(back: { managing = false }, done: { dismiss() })
+            } else {
+                landing
+                    #if !os(tvOS)
+                    .navigationTitle("Bluefin Connect")
+                    #endif
+                    .bluefinConnectControls(done: { dismiss() })
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .tint(BluefinStyle.accent)
+        .task {
+            deviceLinks.load()
+        }
+        .task(id: inviteRequest) {
+            if inviteRequest != nil { await create() }
+        }
+        .task(id: invitation?.handle) { await observe() }
+        .task(id: invitation?.expiration) { await expire() }
+        .onChange(of: store.accountContext) { _ in
+            clearInvitation()
+            inviteRequest = nil
+            managing = false
+            problem = nil
+            inviteFailure = nil
+        }
+        .onDisappear {
+            clearInvitation()
+            inviteRequest = nil
+        }
+    }
+
+    private var landing: some View {
+        ScrollView {
+            #if os(tvOS)
+            VStack(alignment: .leading, spacing: BluefinTVLayout.sectionSpacing) {
+                Text("Bluefin Connect")
+                    .font(.largeTitle.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                HStack(alignment: .top, spacing: 56) {
+                    inviteControl.frame(maxWidth: 480, maxHeight: .infinity, alignment: .top)
+                        .focusSection()
+                    connectActions.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .focusSection()
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .focusSection()
+            }
+            .frame(maxWidth: 1360).frame(maxWidth: .infinity)
+            .padding(.horizontal, BluefinTVLayout.contentInset).padding(.vertical, 32)
+            .focusSection()
+            #else
+            VStack(spacing: 28) {
                 inviteControl
+                connectActions
+            }
+            .frame(maxWidth: 520).frame(maxWidth: .infinity)
+            .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 32)
+            #endif
+        }
+        .bluefinScreenSurface()
+    }
+
+    private var connectActions: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Connect your devices")
+                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("Scan a Bluefin code on your other device. You choose what to share after connecting.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button {
+                problem = nil
+                pairing = .scanner(in: store)
+            } label: {
+                #if os(tvOS)
+                Label("Enter a code", systemImage: "number")
+                #else
+                Label("Scan or enter code", systemImage: "qrcode.viewfinder")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                #endif
+            }
+            .bluefinActionStyle(primary: true)
+            .disabled(busy || deviceLinks.busy || store.signingOut || store.preview)
+            .accessibilityIdentifier("bluefinConnectReceive")
+
+            if store.requiresNativeReconnect {
+                Button("Reconnect saved library") {
+                    pairing = MeshPairingPresentation(code: nil)
+                }
+                .bluefinActionStyle().disabled(busy || store.signingOut)
+                .accessibilityIdentifier("bluefinReconnectSavedLibrary")
+            }
+            if deviceLinks.canResumeClaim {
+                Button("Resume connection") {
+                    changeSharing { try await deviceLinks.resumeClaim() }
+                }
+                .bluefinActionStyle().disabled(updatingShare || deviceLinks.busy)
+            }
+            Text(connectionStatus).font(.callout).foregroundStyle(.secondary)
+                .accessibilityIdentifier("meshConnectionStatus")
+            Button { managing = true } label: {
+                HStack {
+                    Label("Devices & sharing", systemImage: "slider.horizontal.3")
+                    Spacer()
+                    if !deviceLinks.peers.isEmpty { Text("\(deviceLinks.peers.count)").foregroundStyle(.secondary) }
+                    Image(systemName: "chevron.right").font(.callout.weight(.semibold))
+                }.frame(minHeight: 44)
+            }
+            .bluefinActionStyle()
+            .accessibilityIdentifier("bluefinConnectManage")
+        }
+    }
+
+    private var management: some View {
+        BluefinForm {
+            Section("Device links") {
+                Text(deviceLinks.linkStatus)
+                    .accessibilityIdentifier("bluefinDeviceLinkStatus")
+                #if os(tvOS)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Codes expire after").font(.headline)
+                    HStack(spacing: 10) {
+                        ForEach(BluefinConnectionCodeWindow.allCases, id: \.self) { window in
+                            Button(window.title) { codeWindow = window }
+                                .bluefinTVChoice(selected: codeWindow == window)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("bluefinConnectCodeDuration")
+                #else
+                Picker("Codes expire after", selection: $codeWindow) {
+                    ForEach(BluefinConnectionCodeWindow.allCases, id: \.self) { window in
+                        Text(window.title).tag(window)
+                    }
+                }
+                .accessibilityIdentifier("bluefinConnectCodeDuration")
+                #endif
                 if deviceLinks.canResumeClaim {
                     Button("Resume device link") {
                         changeSharing { try await deviceLinks.resumeClaim() }
+                    }.disabled(updatingShare || deviceLinks.busy)
+                    if deviceLinks.canCancelClaim {
+                        Button("Cancel link request") { discardClaim = true }
+                            .disabled(updatingShare || deviceLinks.busy)
+                    } else {
+                        Text("Confirmation may have reached the other device. Resume this device link to recover its result.")
                     }
-                    .disabled(updatingShare || deviceLinks.busy)
-                    .listRowBackground(BluefinStyle.background)
-                    Button("Clear saved link request") { discardClaim = true }
-                        .disabled(updatingShare || deviceLinks.busy)
-                        .listRowBackground(BluefinStyle.background)
                 }
                 NavigationLink(destination: BluefinReceiveMusicView(library: store.deviceMusic).bluefinBackNavigation()) {
-                    Label("Open shared song", systemImage: "music.note")
+                    Label("Open a shared song", systemImage: "music.note")
+                }.accessibilityIdentifier("bluefinConnectOpenSharedSong")
+                NavigationLink(destination: BluefinMeshProtocolsView().bluefinBackNavigation()) {
+                    Label("Sharing settings", systemImage: "network")
+                }.accessibilityIdentifier("bluefinConnectMeshSharing")
+                if store.session?.meshSessionId != nil, !store.preview, !store.signingOut {
+                    NavigationLink(destination: ConnectedLibraryDeviceView().bluefinBackNavigation()) {
+                        Label("Library device settings", systemImage: "externaldrive.connected.to.line.below")
+                    }.accessibilityIdentifier("bluefinConnectedLibraryDevice")
                 }
-                .accessibilityIdentifier("bluefinConnectOpenSharedSong")
             }
-            Section("This device") {
+            Section("Library access") {
                 Text(connectionStatus)
                     .accessibilityIdentifier("meshConnectionStatus")
-                if store.session == nil {
-                    if let fingerprint = thisDeviceFingerprint {
-                        Text(fingerprint)
-                            .font(.system(.footnote, design: .monospaced))
-                            .accessibilityIdentifier("bluefinDeviceFingerprint")
-                            .accessibilityLabel("Device fingerprint")
-                        #if !os(tvOS)
-                        if #available(iOS 16.0, macOS 13.0, *) {
-                            ShareLink(item: fingerprint) {
-                                Label("Share device fingerprint", systemImage: "square.and.arrow.up")
-                            }
-                        } else {
-                            Button("Copy device fingerprint") {
-                                UIPasteboard.general.setItems(
-                                    [["public.utf8-plain-text": fingerprint]],
-                                    options: [.localOnly: true]
-                                )
-                            }
-                        }
-                        #endif
-                    } else {
-                        Button("Get device fingerprint") {
-                            Task { await showDeviceFingerprint() }
-                        }.disabled(busy || store.preview)
-                    }
-                }
+                Button("Use a library code or request") { managing = false; receiveInvitation() }
+                    .disabled(busy || store.signingOut || store.preview)
                 if let session = store.session, let target = MeshReconnectTarget(session: session) {
-                    Button("Connect this device") { Task { await connectThisDevice(target) } }
+                    Button("Reconnect this library") { managing = false; Task { await connectThisDevice(target) } }
                         .disabled(busy || store.signingOut)
-                }
-                if store.session != nil, visibleInvitation == nil {
-                    Button("Share a device link", action: showDeviceCode)
-                        .disabled(busy || deviceLinks.busy || store.signingOut)
                 }
                 if store.session != nil {
-                    Button("Share library sign-in code") { inviteRequest = UUID() }
+                    Button("Share library access") { managing = false; inviteRequest = UUID() }
                         .disabled(busy || store.signingOut)
-                } else {
-                    Button("Share a device link", action: showDeviceCode)
-                        .disabled(busy || deviceLinks.busy || store.preview || store.signingOut)
-                }
-            }
-            if store.session != nil {
-                Section("Approve another device") {
-                    TextField("Receiving device fingerprint", text: $approvalFingerprint)
-                        .autocorrectionDisabled()
-                        .accessibilityIdentifier("bluefinApprovalFingerprint")
-                    Button("Create approval code") {
-                        let fingerprint = normalizedApprovalFingerprint
-                        Task { await create(fingerprint: fingerprint) }
-                    }
-                    .disabled(busy || store.preview || store.signingOut || normalizedApprovalFingerprint == nil)
                 }
             }
             #if os(iOS) && !targetEnvironment(macCatalyst)
@@ -169,7 +323,7 @@ struct MeshConnectionsView: View {
                             Spacer()
                             Button("Remove") { removal = peer }
                                 .buttonStyle(.bordered)
-                                .disabled(updatingShare || deviceLinks.sharingMusic)
+                                .disabled(updatingShare || deviceLinks.changingMusic(for: peer))
                         }
                         NavigationLink(destination: BluefinPeerStorageView(peer: peer).bluefinBackNavigation()) {
                             Label("Storage with Bluefin \(peer.id.prefix(8).uppercased())", systemImage: "externaldrive")
@@ -177,15 +331,17 @@ struct MeshConnectionsView: View {
                     }
                 }
             }
-            if let share = deviceLinks.musicShare {
-                Section("Shared song") {
-                    Text(share.offer.item.title)
-                    Text("Bluefin · \(share.recipient.id.prefix(8).uppercased())")
-                        .foregroundStyle(.secondary)
-                    Button("Stop sharing") {
-                        changeSharing { try await deviceLinks.stopSharingMusic() }
-                    }.disabled(updatingShare || deviceLinks.sharingMusic)
-                    .accessibilityIdentifier("bluefinConnectStopSharing")
+            if !deviceLinks.musicShares.isEmpty {
+                Section("Shared songs") {
+                    ForEach(deviceLinks.musicShares) { share in
+                        Text(share.offer.item.title)
+                        Text("Bluefin · \(share.recipient.id.prefix(8).uppercased())")
+                            .foregroundStyle(.secondary)
+                        Button("Stop sharing") {
+                            changeSharing { try await deviceLinks.stopSharingMusic(grantID: share.offer.share.grantID) }
+                        }.disabled(deviceLinks.revokingMusic.contains(share.id))
+                        .accessibilityIdentifier("bluefinConnectStopSharing")
+                    }
                 }
             }
             if revocations.count > 0 || revocations.problem != nil {
@@ -196,38 +352,11 @@ struct MeshConnectionsView: View {
                     Button("Erase pending local credentials") { forgetConfirmation = true }.disabled(revocations.busy)
                 }
             }
+            if let problem {
+                Section { Text(problem).foregroundStyle(.secondary) }
+            }
         }
         .tint(BluefinStyle.accent)
-        .navigationTitle("Bluefin Connect")
-        .task {
-            deviceLinks.load()
-            if store.session == nil { await showDeviceRequest() }
-        }
-        .task(id: inviteRequest) {
-            if inviteRequest != nil { await create() }
-        }
-        .task(id: invitation?.handle) { await observe() }
-        .task(id: invitation?.expiration) { await expire() }
-        .task(id: deviceRequest?.expiresAtUnixMs) { await expireDeviceRequest() }
-        .onChange(of: store.accountContext) { _ in
-            clearInvitation()
-            deviceRequest = nil
-            inviteRequest = nil
-            problem = nil
-            inviteFailure = nil
-            approvalFingerprint = ""
-            thisDeviceFingerprint = nil
-        }
-        .sheet(item: $pairing) { request in
-            MeshPairingView(initialCode: request.code, reconnectTarget: request.target,
-                            reconnectContext: request.context, peerOnly: request.peerOnly)
-                .environmentObject(store)
-        }
-        .onDisappear {
-            clearInvitation()
-            deviceRequest = nil
-            inviteRequest = nil
-        }
         .alert("Remove this device?", isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
         )) {
@@ -245,19 +374,19 @@ struct MeshConnectionsView: View {
         } message: {
             Text("This erases the protected credentials needed to retry remote sign-out. It does not confirm that the server revoked those connections.")
         }
-        .alert("Clear saved link request?", isPresented: $discardClaim) {
-            Button("Clear request") {
+        .alert("Cancel link request?", isPresented: $discardClaim) {
+            Button("Cancel request") {
                 changeSharing { try deviceLinks.clearIncompleteClaim() }
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Keep request", role: .cancel) {}
         } message: {
-            Text("You’ll need a new code to try linking again.")
+            Text("This removes the saved request before confirmation has been sent.")
         }
     }
 
     private var artworkWidth: CGFloat {
         #if os(tvOS)
-        520
+        420
         #else
         420
         #endif
@@ -265,12 +394,7 @@ struct MeshConnectionsView: View {
 
     private var visibleInvitation: MeshIssuedInvite? { invitation ?? deviceLinks.invitation }
 
-    private var shareTitle: String {
-        store.session == nil ? "Connect this device" : "Connect another device"
-    }
-
     private func showDeviceCode() {
-        deviceRequest = nil
         problem = nil
         inviteFailure = nil
         Task { await deviceLinks.showCode() }
@@ -289,38 +413,24 @@ struct MeshConnectionsView: View {
 
     private var inviteControl: some View {
         VStack(spacing: 14) {
-            if let request = deviceRequest {
-                Text("Scan this request on a Bluefin app already connected to your library, or open it on your server.")
-                    .font(.callout).multilineTextAlignment(.center)
-                BluefinQrCode(text: request.link, expiresAt: request.expiration,
-                    compactControls: true, maximumArtworkWidth: artworkWidth, connectionCode: request.code)
-                    .accessibilityIdentifier("bluefinDeviceRequestCode")
-                Text(request.deviceLabel ?? "This device").font(.headline)
-                Text("Your Bluefin device key is created and saved automatically on this device.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            } else if let invitation = visibleInvitation {
-                BluefinQrCode(text: invitation.link, expiresAt: invitation.expiration,
-                              compactControls: true, maximumArtworkWidth: artworkWidth,
-                              connectionCode: invitation.code)
-                    .accessibilityIdentifier("bluefinConnectQRCode")
-                if invitation.intent == "login" || invitation.intent == "device_approval" {
-                    Button("Hide code") { clearInvitation() }.buttonStyle(.bordered)
+            BluefinQrCode(text: visibleInvitation.map { "bluefin://connect/\($0.code)" },
+                          expiresAt: visibleInvitation?.expiration,
+                          compactControls: true, maximumArtworkWidth: artworkWidth,
+                          connectionCode: visibleInvitation?.code,
+                          showCode: showDeviceCode,
+                          preparingCode: busy || deviceLinks.busy,
+                          showCodeDisabled: store.preview || store.signingOut)
+                .accessibilityIdentifier(visibleInvitation == nil ? "bluefinConnectArtwork" : "bluefinConnectQRCode")
+            if let invitation = visibleInvitation {
+                if invitation.intent == "device_connect" || invitation.intent == "device_approval" {
+                    Button("Hide code") { clearInvitation() }.bluefinActionStyle()
+                } else if invitation.intent == "deviceLink" {
+                    Text("Keep Bluefin open until the other device connects.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("Close device code") { changeSharing { try await deviceLinks.closeCode() } }
+                        .disabled(updatingShare || deviceLinks.busy)
+                        .bluefinActionStyle()
                 }
-            } else {
-                Button {
-                    if store.session == nil { Task { await showDeviceRequest() } }
-                    else { receiveInvitation() }
-                } label: {
-                    VStack(spacing: 12) {
-                        BluefinMark().frame(maxWidth: artworkWidth)
-                        if deviceLinks.busy || busy { ProgressView("Creating code") }
-                        else { Text(shareTitle).font(.headline) }
-                    }
-                }
-                .buttonStyle(.plain)
-                .disabled(busy || deviceLinks.busy || store.preview || store.signingOut)
-                .accessibilityLabel(shareTitle)
-                .accessibilityIdentifier("bluefinConnectShowCode")
             }
 
             if let message = inviteFailure?.message ?? problem ?? deviceLinks.problem {
@@ -329,39 +439,8 @@ struct MeshConnectionsView: View {
                     .accessibilityIdentifier("bluefinConnectCodeStatus")
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .top)
         .padding(.vertical, 12)
-    }
-
-    @MainActor private func showDeviceRequest() async {
-        guard !busy, !store.preview, !store.signingOut, store.session == nil else { return }
-        let context = store.accountContext
-        busy = true; problem = nil
-        defer { busy = false }
-        do {
-            let identity = try await MeshInstallationIdentity.get()
-            try Task.checkCancellation()
-            guard store.accountContext == context, !store.signingOut, store.session == nil else { return }
-            let request: MeshInvitePreview = try await RustBridge.call("meshApprovalRequestCreate", fields: [
-                "deviceSeed": identity.deviceSeed, "deviceLabel": MeshInstallationIdentity.deviceLabel])
-            _ = try request.requireDeviceRequest()
-            try Task.checkCancellation()
-            guard store.accountContext == context, !store.signingOut, store.session == nil else { return }
-            deviceRequest = request
-        } catch is CancellationError {} catch {
-            if store.accountContext == context { problem = error.localizedDescription }
-        }
-    }
-
-    @MainActor private func expireDeviceRequest() async {
-        guard let request = deviceRequest else { return }
-        do {
-            let remaining = min(300, max(0, request.expiration.timeIntervalSinceNow))
-            try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
-            guard deviceRequest?.code == request.code else { return }
-            deviceRequest = nil
-            problem = "This request expired. Tap Connect this device for a new code."
-        } catch {}
     }
 
     private func receiveInvitation() {
@@ -382,31 +461,12 @@ struct MeshConnectionsView: View {
         guard let session = store.session else { return "No library connected" }
         guard session.meshSessionId != nil else { return "Library connected" }
         switch store.meshConnectionState {
-        case .ready: return "Device connected"
-        case .connecting: return "Connecting"
-        case .retrying: return "Reconnecting"
+        case .ready: return "Library connected"
+        case .connecting: return "Connecting to the library"
+        case .retrying: return "Reconnecting to the library"
         case .waitingForNetwork: return "Waiting for an internet connection"
         case .refused: return "The saved connection needs attention"
-        case .idle: return "Connection saved on this device"
-        }
-    }
-
-    private var normalizedApprovalFingerprint: String? {
-        let value = approvalFingerprint.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return MeshServerIdentity.valid(value) ? value : nil
-    }
-
-    @MainActor private func showDeviceFingerprint() async {
-        guard !busy, store.session == nil else { return }
-        let context = store.accountContext
-        busy = true; problem = nil
-        defer { busy = false }
-        do {
-            let identity = try await MeshInstallationIdentity.get()
-            guard store.accountContext == context else { return }
-            thisDeviceFingerprint = String(identity.deviceId.dropFirst("mesh-".count))
-        } catch is CancellationError {} catch {
-            if store.accountContext == context { problem = error.localizedDescription }
+        case .idle: return "Library connection saved on this device"
         }
     }
 
@@ -449,7 +509,7 @@ struct MeshConnectionsView: View {
         invitation = nil
     }
 
-    @MainActor private func create(fingerprint: String? = nil) async {
+    @MainActor private func create() async {
         guard !busy, !store.preview, !store.signingOut, let session = store.session else { return }
         let context = store.accountContext
         busy = true; problem = nil
@@ -457,16 +517,18 @@ struct MeshConnectionsView: View {
         clearInvitation()
         defer { busy = false }
         do {
-            let fields = fingerprint.map { ["deviceFingerprint": $0] } ?? [:]
-            let value: MeshIssuedInvite = try await RustBridge.call("meshAccountInvite", session: session, fields: fields)
+            _ = try await MeshInstallationIdentity.get()
             try Task.checkCancellation()
             guard context == store.accountContext, !store.signingOut else { return }
-            guard value.singleUse, value.intent == (fingerprint == nil ? "login" : "device_approval"),
-                  value.expiration > .now, value.expiration.timeIntervalSinceNow <= 3_600,
+            let value: MeshIssuedInvite = try await RustBridge.call("meshAccountInvite", session: session,
+                fields: ["lifetimeSeconds": codeWindow.rawValue])
+            try Task.checkCancellation()
+            guard context == store.accountContext, !store.signingOut else { return }
+            guard value.singleUse, value.intent == "device_connect",
+                  value.expiration > .now,
+                  value.expiration.timeIntervalSinceNow <= Double(BluefinConnectionCodeWindow.twoHours.rawValue),
                   value.handle.utf8.count == 64, value.handle.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-                  let link = URLComponents(string: value.link), link.scheme == "https",
-                  link.host != nil, link.user == nil, link.password == nil, link.query == nil,
-                  link.percentEncodedFragment == "bluefin-connect=" + value.code else {
+                  value.hasValidLinks else {
                 throw BluefinError.message("The server returned an invalid invitation.")
             }
             invitation = value
@@ -479,11 +541,11 @@ struct MeshConnectionsView: View {
     @MainActor private func expire() async {
         guard let saved = invitation else { return }
         do {
-            let remaining = min(3_600, max(0, saved.expiration.timeIntervalSinceNow))
+            let remaining = max(0, saved.expiration.timeIntervalSinceNow)
             try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
             guard invitation?.handle == saved.handle else { return }
             clearInvitation()
-            problem = "Code expired. Tap the logo for a new code."
+            problem = "Code expired. Choose Show my code to try again."
         } catch {}
     }
 

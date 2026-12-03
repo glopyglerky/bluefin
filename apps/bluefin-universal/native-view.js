@@ -13,6 +13,7 @@ const state={phase:'browse',base:hostedBase(),server:null,options:{},session:nul
   featured:null,homeHistory:null,facets:null,search:null,sportsPreferences:null,
   queue:[],unshuffledQueue:[],queueIndex:0,shuffle:false,repeat:'off',query:'',local:false,localQuery:'',localSnapshot:null,images:new Map(),imageEpoch:0};
 let modalWasOpen=false,focusReturn=null,pageRetired=false,authTask=false,playbackGeneration=0,leaseRenew=null,progressTimer=null,meshPoll=null,hlsPromise,meshRetirement=null;
+let renderedRoute=null,pendingRouteFocus=null;
 let peerPreparation=null,peerRetirement=null;
 const sportsFollowNames=new Map();
 let discoveryVisualUpdates=[];
@@ -23,6 +24,25 @@ let localLibrary=null,routeController=null,lyricsView=null,lyricsFrame=null;
 let youtubePlayback=null,youtubeApiPromise=null,youtubeGeneration=0;
 const publicYouTube=window.BluefinPublicYouTube?.create({engine:()=>runtime().engine(),origin:()=>youtubePageOrigin()});
 const deviceLinks=window.BluefinDeviceLinks?.create({engine:()=>runtime().engine(),changed:()=>{if(!pageRetired&&state.sheet==='devices')render();},logo:connectLogo,playPeer:playPeerAudio,stopPeer:stopPeerAudio,beforeForgetPeer:async issuer=>{if(state.player?.mode==='peer'&&state.player.peerIssuer===issuer)await stopPlayback();},account:()=>{state.sheet='invite';state.error='';render();}});
+let connectedDeviceLinks=null,connectedDeviceOwner=null;
+function retireConnectedDevice(){const owner=connectedDeviceLinks;connectedDeviceLinks=null;connectedDeviceOwner=null;owner?.destroy();}
+async function openConnectedDevice(){
+ assertLive();
+ if(state.mode!=='mesh'||!state.session?.handle)throw Error('Connect to a library through Bluefin Connect before managing its device.');
+ if(!window.BluefinDeviceLinks?.createServer)throw Error('Reload Bluefin to load connected device controls.');
+ retireConnectedDevice();const owner={epoch:state.epoch,session:state.session,handle:state.session.handle};connectedDeviceOwner=owner;
+ const allowed=()=>!pageRetired&&connectedDeviceOwner===owner&&state.epoch===owner.epoch&&state.session===owner.session&&state.session?.handle===owner.handle&&state.mode==='mesh';
+ const visible=()=>state.sheet==='connectedDevice'&&!state.expanded;
+ connectedDeviceLinks=window.BluefinDeviceLinks.createServer({engine:()=>runtime().engine(),allowed,visible,logo:connectLogo,
+  changed:()=>{if(allowed()&&visible())render();},request:async body=>{
+   if(!allowed()||!visible())throw Error('The connected library changed. Open its device controls again.');
+   const result=await api('Bluefin/Connect/Devices','POST',body);
+   if(!allowed()||!visible())throw Error('The connected library changed during this request.');
+   return result;
+  }});
+ state.sheet='connectedDevice';state.expanded=false;state.error='';state.notice='';render();
+ await connectedDeviceLinks.act('status');
+}
 // The included collection and custom public feeds remain independent of accounts.
 const freeLibraries=window.BluefinFreeLibraries?.create({
  engine:()=>runtime().engine(),
@@ -182,7 +202,7 @@ function librariesSourcesView(){
  const own=group('Your servers and services');
  if(state.session)own.append(node('p',state.server||state.session.name||'Connected Bluefin server','secondary'),action('Manage server connection',()=>{state.sheet='connections';render();},'','qr'));
  else own.append(action('Connect a media server',openAccountConnection,'','library'));
- own.append(action('Connect with QR and passkey',()=>{state.sheet='invite';state.error='';render();},'','qr'),action('Music services',openMusicServices,'','music'),action('On this device',openLocalMusic,'','download'));main.append(own);
+ own.append(action('Connect with Bluefin',()=>{state.sheet='invite';state.error='';render();},'','qr'),action('Music services',openMusicServices,'','music'),action('On this device',openLocalMusic,'','download'));main.append(own);
  if(snapshot.preferences.removedItemIds.length)main.append(freeAction('Restore hidden free titles',()=>freeLibraries.restoreItems(),'plain'));
  if(snapshot.storageNotice)main.append(node('p',snapshot.storageNotice,'notice'));
  if(snapshot.problem)main.append(node('p',snapshot.problem,'secondary'));
@@ -766,7 +786,12 @@ const paths={
 function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 function icon(name){const e=document.createElementNS('http://www.w3.org/2000/svg','svg');e.setAttribute('viewBox',name==='waves'?'200 210 610 640':'0 0 24 24');e.setAttribute('aria-hidden','true');const p=document.createElementNS(e.namespaceURI,'path');p.setAttribute('d',name==='waves'?"M225 604C388 534 410 344 620 239C580 399 670 554 790 604C560 554 420 687 225 604Z":paths[name]||paths.music);e.append(p);if(name==='waves'){e.setAttribute('class','brand-mark');p.setAttribute('class','brand-fin');const w=document.createElementNS(e.namespaceURI,'path');w.setAttribute('class','brand-waves');w.setAttribute('d',"M235 724C430 789 575 644 790 712M235 784C430 849 575 704 790 772");e.append(w);}return e;}
 function button(label,action,cls='',symbol){const b=node('button',undefined,cls);b.type='button';b.dataset.focusKey=(symbol||'')+'|'+label;if(symbol)b.append(icon(symbol));if(label)b.append(node('span',label));b.addEventListener('click',action);return b;}
-function action(label,task,cls='',symbol){const b=button(label,()=>perform(task),cls,symbol);b.disabled=state.busy;return b;}
+function action(label,task,cls='',symbol){
+ const b=button(label,()=>perform(task),cls,symbol);
+ // perform() fences duplicate activation. Keep the busy control focusable
+ // across redraws instead of asking the browser to focus a disabled button.
+ b.disabled=false;if(state.busy)b.setAttribute('aria-disabled','true');return b;
+}
 function field(label,type,value='',name=''){const wrap=node('div'),id='bf-'+name,lab=node('label',label),input=node('input');lab.htmlFor=id;input.id=id;input.name=name;input.type=type;input.value=value;input.autocomplete=type==='password'?'current-password':'off';wrap.append(lab,input);return [wrap,input];}
 function group(title){const g=node('section',undefined,'group');if(title)g.append(node('h2',title));return g;}
 function status(){const e=node('p',state.error||state.notice,'page-status'+(state.error?' error':''));e.setAttribute('role',state.error?'alert':'status');return e;}
@@ -828,12 +853,17 @@ async function accept(value,mode,epoch=state.epoch){
 // Only accept() installs a shipped account. Retired HTTPS protocol tests seed
 // this private presentation seam from an unbundled fixture.
 async function installAccountView(value,mode,epoch=state.epoch){
- assertLive(epoch);clearDeviceApproval();state.epoch++;const accepted=state.epoch;clearCatalogRetry();providerRegistryCache.clear();
+ assertLive(epoch);retireConnectedDevice();clearDeviceApproval();state.epoch++;const accepted=state.epoch;clearCatalogRetry();providerRegistryCache.clear();
  state.featured=null;state.homeHistory=null;clearSearchFacets();state.search=null;state.session=value;state.mode=mode;state.phase='library';state.sheet=null;state.capability=null;state.device=null;
  appleMusic?.bind();musicServices?.bind();musicLibrary?.bind();
  state.pairing=null;retireInvitation();state.code='';state.tab='Home';state.back=[];state.route={kind:'home'};
- const capabilities=await api('Bluefin/Capabilities').catch(()=>null);assertLive(accepted,value);
- state.capabilities=capabilities;
+ // Home does not need the optional search sort and Sing capabilities.
+ state.capabilities=null;
+ api('Bluefin/Capabilities').then(capabilities=>{
+  if(pageRetired||accepted!==state.epoch||value!==state.session)return;
+  state.capabilities=capabilities;
+  if(state.route.kind==='search'||state.player)render();
+ },()=>{});
  const route=state.route;let markUsable;
  const usable=new Promise(resolve=>{markUsable=resolve;});
  const loading=loadRoute(markUsable);
@@ -875,7 +905,7 @@ async function meshProgress(serialized,epoch,view,engine){
   else throw Error('The connection response is invalid. Resume the saved request.');
  }
 }
-// One Connect action owns the platform prompt and saved mesh claim.
+// One Connect action owns the saved key-bound request and presentation.
 function reserveMeshAuthentication(epoch,view){
  if(meshAuthentication)throw Error('A connection is still finishing. Resume it when the current request settles.');
  const owner={epoch,view,engine:null,cancelled:false};
@@ -893,20 +923,112 @@ function requireMeshAuthentication(owner){
  if(owner.cancelled||owner.view!==state.pairingView||meshAuthentication!==owner)
   throw Error('The connection screen was closed. Resume the saved request.');
 }
+
+let approvalRequestTimer=null, approvalRequestOwner=null, approvalRequestSerial=0;
+let invitationDeliveryTimer=null, invitationDeliveryEngine=null;
+function stopApprovalRequest(){
+ clearTimeout(approvalRequestTimer);approvalRequestTimer=null;approvalRequestSerial++;
+ approvalRequestOwner?.engine?.webMeshApprovalSuspend?.();approvalRequestOwner=null;
+ state.approvalRequest=null;
+}
+function validateApprovalPreview(value){
+ if(!value||typeof value.code!=='string'||value.code.length>2048||!/^BR2-[A-Z0-9-]+$/.test(value.code)||
+  !['waiting','persisted','acknowledged','expired','cancelled','connected'].includes(value.state)||
+  !Number.isSafeInteger(value.expiresAtUnixMs)||typeof value.enrollmentReady!=='boolean')
+  throw Error('The saved device request is invalid.');
+ value.image=qrImageData(value.image,'svg');return value;
+}
+function scheduleApprovalRequest(owner){
+ clearTimeout(approvalRequestTimer);
+ if(!owner||pageRetired||state.epoch!==owner.epoch||state.pairingView!==owner.view||state.sheet!=='invite')return;
+ approvalRequestTimer=setTimeout(async()=>{
+  if(state.busy||meshAuthentication){scheduleApprovalRequest(owner);return;}
+  try{await perform(()=>pollApprovalRequest(owner));}catch(_){}
+ },800);
+}
+async function pollApprovalRequest(requestOwner){
+ const {engine,epoch,view,serial}=requestOwner;
+ if(pageRetired||serial!==approvalRequestSerial||state.sheet!=='invite'||view!==state.pairingView)return;
+ const owner=reserveMeshAuthentication(epoch,view);owner.engine=engine;
+ try{
+  const value=validateApprovalPreview(JSON.parse(await engine.webMeshApprovalStatus()));requireMeshAuthentication(owner);
+  if(serial!==approvalRequestSerial)throw aborted();
+  state.approvalRequest=value;
+  if(value.enrollmentReady){
+   clearTimeout(approvalRequestTimer);approvalRequestTimer=null;state.approvalRequest=null;
+   await meshProgress(await engine.webMeshResume(false),epoch,view,engine);
+   await finishMeshAuthentication(engine,owner,{resume:true});
+  }else if(!['expired','cancelled'].includes(value.state))scheduleApprovalRequest(requestOwner);
+  render();
+ }finally{owner.release();}
+}
+async function requestAccess(){
+ const epoch=state.epoch,view=state.pairingView,owner=reserveMeshAuthentication(epoch,view);
+ try{
+  const engine=await meshEngine(()=>requestAccess(),canReloadBeforeMeshBegin(),false,view);
+  owner.engine=engine;requireMeshAuthentication(owner);
+  if(typeof engine.webMeshRequestAccess!=='function')throw Error('Reload Bluefin to request device access.');
+  const value=validateApprovalPreview(JSON.parse(await engine.webMeshRequestAccess(state.remember)));requireMeshAuthentication(owner);
+  meshBeginStarted=true;state.approvalRequest=value;state.pairing={kind:'pairing',awaitingDeviceApproval:true};
+  const requestOwner={epoch,view,engine,serial:++approvalRequestSerial};approvalRequestOwner=requestOwner;
+  scheduleApprovalRequest(requestOwner);render();
+ }finally{owner.release();}
+}
+async function restoreApprovalRequest(engine,owner){
+ const value=validateApprovalPreview(JSON.parse(await engine.webMeshApprovalStatus()));requireMeshAuthentication(owner);
+ state.approvalRequest=value;
+ const requestOwner={epoch:owner.epoch,view:owner.view,engine,serial:++approvalRequestSerial};approvalRequestOwner=requestOwner;
+ if(value.enrollmentReady){
+  state.approvalRequest=null;
+  await meshProgress(await engine.webMeshResume(false),owner.epoch,owner.view,engine);
+  return finishMeshAuthentication(engine,owner,{resume:true});
+ }
+ if(!['expired','cancelled'].includes(value.state))scheduleApprovalRequest(requestOwner);
+}
+async function discardMesh(){
+ const epoch=state.epoch,view=state.pairingView,owner=reserveMeshAuthentication(epoch,view);
+ try{
+  const engine=await meshEngine(()=>discardMesh(),false,false,view);owner.engine=engine;requireMeshAuthentication(owner);
+  if(typeof engine.webMeshDiscard!=='function')throw Error('Reload Bluefin to discard a saved request.');
+  const result=await engine.webMeshDiscard();requireMeshAuthentication(owner);
+  stopApprovalRequest();
+  await meshProgress(result,epoch,view,engine);
+ }finally{owner.release();}
+}
+async function deliverInvitation(invite,request){
+ if(!currentInvitation(invite)||!request.automaticReturn)return;
+ try{
+  const engine=await runtime().engine();if(!currentInvitation(invite))throw aborted();
+  if(typeof engine.webMeshApprovalDeliver!=='function')throw Error('Reload Bluefin to deliver this approval.');
+  invitationDeliveryEngine=engine;
+  const receipt=JSON.parse(await engine.webMeshApprovalDeliver(request.code,invite.code));
+  if(!currentInvitation(invite))return;
+  if(!['pending','persisted','acknowledged'].includes(receipt.state)||
+    !['requestHash','deliveryId','approvalHash'].every(key=>/^[a-f0-9]{64}$/.test(receipt[key]||'')))
+   throw Error('The approval return receipt is invalid.');
+  invite.deliveryState=receipt.state;
+  state.notice=receipt.state==='pending'?'Waiting for the receiving app to save your approval.':'The receiving Bluefin app saved your approval and is connecting.';
+  if(receipt.state==='pending')invitationDeliveryTimer=setTimeout(()=>deliverInvitation(invite,request),800);
+  render();
+ }catch(error){
+  if(!currentInvitation(invite))return;
+  invite.deliveryState='unconfirmed';state.notice='Automatic delivery is unconfirmed. Keep the receiving app open and retry this approval.';render();
+ }
+}
+
 async function finishMeshAuthentication(engine,owner,{resume=false,password}={}){
  const pairing=state.pairing;
  if(!pairing)return;
  requireMeshAuthentication(owner);
- if(pairing.externalUrl)throw Error('Update Bluefin to finish this connection with native passkeys.');
+ if(pairing.awaitingDeviceApproval){await restoreApprovalRequest(engine,owner);return;}
+ if(pairing.externalUrl||pairing.needsFreshCode||(!pairing.deviceEnrollment&&!pairing.needsFinishRetry&&!pairing.awaitingApproval)){
+  state.notice='Ask a connected Bluefin app for a fresh Bluefin Connect code. This saved legacy attempt is kept until you discard it.';return;
+ }
  if(pairing.needsBeginRetry&&!resume)return;
  if(pairing.awaitingApproval&&!resume)return;
- if(pairing.awaitingPassword&&password===undefined&&!pairing.needsFinishRetry){
-  state.notice='Confirm your account here. Bluefin will then show the passkey prompt.';
-  return;
- }
  state.notice=pairing.awaitingApproval?'Checking account approval…':'Connecting securely to Bluefin…';
- // Rust obtains native options and exchanges the credential only through the
- // pinned PQ channel. An uncertain Finish replays its saved signed bytes first.
+ // Rust enrolls the persisted installation key through the pinned PQ channel.
+ // Only an already-saved legacy Finish may replay its original proof.
  await meshProgress(await engine.webMeshProceed(password),owner.epoch,owner.view,engine);
 }
 async function beginMesh(code,name,remember){
@@ -951,7 +1073,7 @@ async function continueMesh(password){
  }finally{password=undefined;owner.release();}
 }
 
-function closeSheet(){if(state.sheet==='invite'){meshAuthentication?.cancel();state.pairingView++;}clearDeviceApproval();state.capability=null;state.sheet=null;state.expanded=false;retireInvitation();render();}
+function closeSheet(){if(state.sheet==='invite'){stopApprovalRequest();meshAuthentication?.cancel();state.pairingView++;}retireConnectedDevice();clearDeviceApproval();state.capability=null;state.sheet=null;state.expanded=false;retireInvitation();render();}
 
 function canReloadBeforeMeshBegin(){return !meshBeginStarted&&!state.pairing&&!state.session;}
 function showCapability(error,retry,beforeBegin=false,mediaOnly=false) {
@@ -1121,7 +1243,22 @@ function appendSearchPage(page,value){
 }
 const virtualViews=new Set();
 let virtualFrame=null;
-function updateVirtualViews(){virtualFrame=null;for(const view of virtualViews)view.update();pumpArtwork();}
+function findFocus(hint){
+ if(hint?.id)return document.querySelector?.('#'+CSS.escape(hint.id));
+ return hint?.key?[...document.querySelectorAll('[data-focus-key]')].find(e=>e.dataset.focusKey===hint.key):null;
+}
+function keepRouteFocus(){
+ const pending=pendingRouteFocus;
+ if(pending&&(pageRetired||pending.route!==state.route||document.activeElement!==pending.anchor||
+   (globalThis.scrollY||0)!==pending.scrollY))pendingRouteFocus=null;
+ return pendingRouteFocus;
+}
+function restoreDeferredRouteFocus(){
+ const pending=keepRouteFocus();if(!pending)return;
+ const target=findFocus(pending.hint);
+ if(target&&!target.disabled&&!target.inert){pendingRouteFocus=null;target.focus?.({preventScroll:true});}
+}
+function updateVirtualViews(){virtualFrame=null;for(const view of virtualViews)view.update();restoreDeferredRouteFocus();pumpArtwork();}
 function scheduleVirtualViews(){
  if(virtualFrame!==null)return;
  const schedule=globalThis.requestAnimationFrame||((fn)=>setTimeout(fn,16));
@@ -1139,7 +1276,7 @@ function virtualList(model,{row=poster,kind='posters',local=false,wide=0,label='
  let signature='',disposed=false,restored=false;
  const view={dispose(){disposed=true;},update(){
   if(disposed||outer.isConnected===false)return;
-  const width=Number(outer.clientWidth)||640,rect=outer.getBoundingClientRect?.()||{top:0,bottom:600};
+  const width=Number(outer.clientWidth)||640;
   const viewport=local?(Number(outer.clientHeight)||600):(globalThis.innerHeight||900);
   const posters=kind==='posters'||kind==='public-posters',gap=posters?16:0,columns=posters?Math.max(2,Math.min(5,Math.floor((width+gap)/170))):1;
   const cellWidth=(width-gap*(columns-1))/columns;
@@ -1149,6 +1286,7 @@ function virtualList(model,{row=poster,kind='posters',local=false,wide=0,label='
    Math.ceil(cellWidth*1.5+(kind==='public-posters'?260:122)*textScale);
   const count=model.count(),rows=Math.ceil(count/columns);
   canvas.style.height=(rows*(rowHeight+gap))+'px';if(wide)canvas.style.width=wide+'px';
+  const rect=outer.getBoundingClientRect?.()||{top:0,bottom:600};
   if(local&&!restored){outer.scrollTop=model.scrollTop||0;restored=true;}
   const top=local?(outer.scrollTop||0):Math.max(0,-rect.top);
   if(local)model.scrollTop=top;
@@ -1182,6 +1320,7 @@ function safeBrowsePage(value){
 }
 function rememberBrowsePosition(){
  const route=state.route;route.savedScrollY=globalThis.scrollY||0;
+ const active=document.activeElement;route.savedFocus={id:active?.id,key:active?.dataset?.focusKey};
  if(route.window)route.resumeStart=route.window.desired?.[0]||0;
  if(state.search?.route===route)route.searchScroll=Object.fromEntries(state.search.pages.map(page=>[page.lane,page.window?.scrollTop||0]));
 }
@@ -1225,8 +1364,11 @@ async function catalogRequest(path,query,signal,limit=1024*1024,timeoutMs=6000){
  }catch(error){assertCatalogOwner(owner,signal);throw error;}
  assertCatalogOwner(owner,signal);return value;
 }
+const catalogSearchDeadlines=new WeakMap();
 async function publicCatalogJson(url,signal,limit=1024*1024,headers,timeoutMs=6000){
- const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),timeoutMs);
+ timeoutMs=Math.max(timeoutMs,catalogSearchDeadlines.get(signal)||0);
+ let timedOut=false;
+ const controller=new AbortController(),timeout=setTimeout(()=>{timedOut=true;controller.abort();},timeoutMs);
  const stop=()=>controller.abort();
  signal.addEventListener('abort',stop,{once:true});
  try{
@@ -1237,7 +1379,14 @@ async function publicCatalogJson(url,signal,limit=1024*1024,headers,timeoutMs=60
    failure.retryAfterMs=catalogRetryDelay(response);
    throw failure;
   }
-  return await readJson(response,limit);
+  const value=await readJson(response,limit);
+  if(signal.aborted)throw aborted();
+  if(timedOut)throw Object.assign(Error('Catalog request timed out.'),{name:'TimeoutError'});
+  return value;
+ }catch(error){
+  if(signal.aborted)throw aborted();
+  if(timedOut)throw Object.assign(Error('Catalog request timed out.'),{name:'TimeoutError'});
+  throw error;
  }finally{clearTimeout(timeout);signal.removeEventListener('abort',stop);}
 }
 async function tvmazeSearch(term,category,signal){
@@ -1437,23 +1586,39 @@ async function loadSearch(route,get,current,signal){
  });
  const term=Array.from(route.query).slice(0,160).join('');
  function catalog(title,load,optional=false){
-  const group={title,loading:true,items:[],unavailable:false,optional};
+  const group={title,loading:false,items:[],unavailable:false,optional};
   search.catalogs.push(group);
-  lookups.push((async()=>{
+  let running=false;
+  const run=async()=>{
+   current();
+   if(running||group.retryAt>Date.now())return;
+   const timeoutRetry=group.problem?.kind==='timeout';
+   const controller=new AbortController(),stop=()=>controller.abort();
+   signal.addEventListener('abort',stop,{once:true});
+   if(timeoutRetry)catalogSearchDeadlines.set(controller.signal,6000*4);
+   running=true;group.loading=true;group.unavailable=false;group.problem=null;render();
    try{
-    const result=await load(1);current();
+    const result=await load(1,controller.signal);current();
     const rows=Array.isArray(result)?result:result.items;
-    if(!Array.isArray(result)){group.next=result.next;group.loadPage=load;}
-    group.items=rows;group.loading=false;render();
-    await attachCommonsArtwork(rows,signal);current();
+    if(!Array.isArray(result)){group.next=result.next;group.loadPage=page=>load(page,signal);}
+    group.scrollTop=group.window?.scrollTop||0;group.window?.stop();group.window=null;group.items=rows;group.loading=false;
+    group.retryShown=document.activeElement?.dataset?.focusKey==='catalog-retry|'+group.title;render();
+    await attachCommonsArtwork(rows,controller.signal);current();
    }
-   catch(error){current();group.unavailable=true;}
+   catch(error){
+    current();group.unavailable=true;group.problem=catalogSearchProblem(error);
+    group.retryAt=Date.now()+Math.max(0,Number(error.retryAfterMs)||0);
+   }finally{
+    running=false;signal.removeEventListener('abort',stop);catalogSearchDeadlines.delete(controller.signal);
+   }
    group.loading=false;render();
-  })());
+  };
+  group.retry=()=>run().catch(error=>{if(error.name!=='AbortError')throw error;});
+  lookups.push(run());
  }
  if(term.length>=2&&!facets){
   const specialist=(label,kind,scopes)=>{
-   if(scopes.includes(scope))catalog(label,page=>specialistSearch(kind,term,signal,page),true);
+   if(scopes.includes(scope))catalog(label,(page,requestSignal)=>specialistSearch(kind,term,requestSignal,page),true);
   };
   specialist('TMDB movies','movie',['all','movies','publicMovies']);
   specialist('TMDB television','series',['all','tvShows']);
@@ -1461,13 +1626,13 @@ async function loadSearch(route,get,current,signal){
   specialist('MusicBrainz artists','artist',['all','music']);
   specialist('MusicBrainz albums','album',['all','music']);
   specialist('MusicBrainz recordings','recording',['all','music']);
-  if(['all','tvShows','publicTv'].includes(scope))catalog('Public TV titles',()=>tvmazeSearch(term,'shows',signal));
-  if(['all','people'].includes(scope))catalog('Public TV people',()=>tvmazeSearch(term,'people',signal));
-  if(['movies','publicMovies'].includes(scope))catalog('Film catalog',async()=>{
-   const films=await publicFilmSearch(term,signal);
-   return films.length?films:wikidataSearch(term,'movies',signal);
+  if(['all','tvShows','publicTv'].includes(scope))catalog('Public TV titles',(_page,requestSignal)=>tvmazeSearch(term,'shows',requestSignal));
+  if(['all','people'].includes(scope))catalog('Public TV people',(_page,requestSignal)=>tvmazeSearch(term,'people',requestSignal));
+  if(['movies','publicMovies'].includes(scope))catalog('Film catalog',async(_page,requestSignal)=>{
+   const films=await publicFilmSearch(term,requestSignal);
+   return films.length?films:wikidataSearch(term,'movies',requestSignal);
   });
-  else if(['all','tvShows','music','people','sports'].includes(scope))catalog('Public media index',()=>wikidataSearch(term,scope,signal));
+  else if(['all','tvShows','music','people','sports'].includes(scope))catalog('Public media index',(_page,requestSignal)=>wikidataSearch(term,scope,requestSignal));
   if(state.session&&['all','movies','tvShows'].includes(scope))catalog('Connected movie and TV catalog',async()=>{
    const page=await get('Bluefin/Web/Discovery/Search',[['query',term],['scope',scope]]);
    return connectedDiscoveryRows(page);
@@ -1624,6 +1789,7 @@ async function loadRoute(onUsable){
     state.shelves=[{title:'Continue Watching',items:resume},{title:'Up Next',items:next},...recommended,{title:'Recently Added',items:latest}].filter(shelf=>shelf.items.length);
     // Publish useful rows immediately, then preserve the account's recommendation priority.
     state.featured = resume[0]||recommended.find(shelf=>shelf.items.length)?.items[0]||next[0]||latest[0]||null;
+    if(state.featured)route.publicHome=false;
     publish();
    };
    const requests=[
@@ -1952,7 +2118,6 @@ function liveGuideView(main,route){
    track.append(cell);visible++;
   }
   if(!visible)track.append(node('span','No guide information','guide-unavailable'));
-  const marker=node('i',undefined,'guide-now-marker');marker.setAttribute('aria-hidden','true');track.append(marker);
   line.append(track);return line;
  };
  const grid=virtualList(route.window,{row:makeRow,kind:'guide',local:true,wide:width,label:'Channel and program guide',header});
@@ -1961,7 +2126,7 @@ function liveGuideView(main,route){
   if(disposed||pageRetired||grid.isConnected===false||document.visibilityState==='hidden')return;
   const now=Date.now(),within=now>=start&&now<end;
   const elapsed=Math.max(0,Math.min(end-start,now-start))/60000*scale;
-  grid.style.setProperty('--guide-now-offset',elapsed+'px');grid.dataset.guideCurrent=String(within);
+  grid.style.setProperty('--guide-now-offset',elapsed+'px');
   current.hidden=!within;current.style.left=(channelWidth+elapsed)+'px';current.classList.toggle('at-end',timeline-elapsed<120);
   nowLabel.textContent='Now '+new Date(now).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
   for(const cell of grid.querySelectorAll?.('[data-guide-start]')||[]){
@@ -2256,7 +2421,7 @@ function gettingStarted(main){
  const grid=node('div',undefined,'getting-started-grid');
  const connection=node('article',undefined,'getting-started-card');
  connection.append(icon('qr'),node('h3','Connect your library'),node('p','Use a Bluefin QR image or connection code to bring in your movies, shows, music and channels.','secondary'),
-  connectButton(),action('Connect with QR and passkey',()=>{state.sheet='invite';state.error='';render();},'plain'));
+  connectButton(),action('Connect with Bluefin',()=>{state.sheet='invite';state.error='';render();},'plain'));
  const music=node('article',undefined,'getting-started-card');
  music.append(icon('music'),node('h3','Listen on this device'),node('p','Open your own audio files now. They stay in this tab and are never uploaded.','secondary'),
   action('Open local music',openLocalMusic,'','music'));
@@ -2357,8 +2522,8 @@ function appleMusicPage(){
 }
 function connectLogo(){
  const picture=node('picture',undefined,'connect-logo'),dark=node('source'),light=node('img');
- dark.media='(prefers-color-scheme: dark)';dark.srcset='./assets/bluefin-connect-dark.png';
- light.src='./assets/bluefin-connect-light.png';light.alt='';light.width=1024;light.height=1024;
+ dark.media='(prefers-color-scheme: dark)';dark.srcset='./assets/bluefin-connect-dark.svg';
+ light.src='./assets/bluefin-connect-light.svg';light.alt='';light.width=610;light.height=610;
  picture.append(dark,light);return picture;
 }
 function welcome(){const main=node('main',undefined,'app-main connection-screen');main.id='content';
@@ -2366,8 +2531,8 @@ function welcome(){const main=node('main',undefined,'app-main connection-screen'
  const mark=node('div',undefined,'wordmark');if(state.phase!=='connect')mark.append(icon('waves'));mark.append(node('h1','Connect'));main.append(mark);
  const stack=node('section',undefined,'account-stack');
  stack.append(button('Link this Bluefin to another device',openBluefinConnect,'primary'),
-  button('Connect with QR and passkey',()=>{state.sheet='invite';state.error='';render();},'primary'),
-  node('p','Scan your NAS QR code, import its QR image, or paste a connection code. Bluefin asks for your passkey here.','secondary'));
+  button('Connect with Bluefin',()=>{state.sheet='invite';state.error='';render();},'primary'),
+  node('p','Scan your NAS QR code, import its QR image, or paste a connection code. Bluefin uses this app’s built-in device key.','secondary'));
  const libraries=node('div',undefined,'actions');
  if(freeLibraries)libraries.append(freeAction('Add a library',openFreeSources,'plain','library'));
  libraries.append(action('Open local music',openLocalMusic,'plain','music'));stack.append(libraries);
@@ -3349,12 +3514,20 @@ function catalogResult(item){
  card.append(open);if(item.credit)card.append(publicArtCredit(item));if(item.kind||item.firstLinks?.length)card.append(publicTitleActions(item));
  return card;
 }
+function catalogSearchProblem(error){
+ if(error.name==='TimeoutError')return {message:'This catalog took too long to respond. Retry this source with more time.',retry:true,kind:'timeout'};
+ if(error.status===429)return {message:'This catalog is busy. Try this source again shortly.',retry:true};
+ if(error.status===401||error.status===403)return {message:'This catalog denied access. Check your connection or account access.',retry:false};
+ if(error.status===404||error.status===410)return {message:'This catalog is not supported at this address.',retry:false};
+ if(error.status===400||error.status===422)return {message:'This catalog could not accept this search. Change the query and search again.',retry:false};
+ return {message:'This catalog could not respond. Check your connection and retry this source.',retry:true};
+}
 function catalogResults(catalog){
  const section=node('section',undefined,'search-results');section.append(node('h2',catalog.title));
- if(catalog.loading)section.append(node('p','Searching catalog…','loading'));
- else if(catalog.unavailable)section.append(node('p','This catalog is unavailable.','secondary'));
- else if(!catalog.items.length)section.append(node('p','No matches in this catalog.','secondary'));
- else{
+ if(catalog.loading){const progress=node('p','Searching catalog…','loading');progress.setAttribute('role','status');section.append(progress);}
+ else if(catalog.unavailable)section.append(node('p',catalog.problem?.message||'This catalog could not respond.','secondary'));
+ if(!catalog.items.length&&!catalog.loading&&!catalog.unavailable)section.append(node('p','No matches in this catalog.','secondary'));
+ else if(catalog.items.length){
   if(!catalog.window){
    // Specialist pages contain up to 20 records before validation. A short
    // visible page does not reduce the capacity needed by later pages.
@@ -3375,10 +3548,20 @@ function catalogResults(catalog){
    },{size,maxPages:4,current:()=>state.route===route,
     pageStart:index=>Math.max(...[...pageNumbers.keys()].filter(start=>start<=index)),
     changed:window=>{catalog.items=window.items();scheduleVirtualViews();}});
+   catalog.window.scrollTop=catalog.scrollTop||0;
    catalog.window.pages.set(0,{items:first,raw:first.length});catalog.window.next=first.length;
    catalog.window.total=first.length+(catalog.next?size:0);catalog.window.known=true;initial=null;
   }
   section.append(virtualList(catalog.window,{row:catalogResult,kind:'public-posters',local:true,label:catalog.title}));
+ }
+ if(catalog.retry&&(catalog.problem?catalog.problem.retry:catalog.retryShown)){
+  catalog.retryShown=true;
+  const retry=button(catalog.unavailable||catalog.loading?'Retry '+catalog.title:'Search '+catalog.title+' again',()=>catalog.retry());
+  retry.dataset.focusKey='catalog-retry|'+catalog.title;
+  // run() guards duplicate requests; keep this logical focus target available.
+  retry.disabled=false;if(catalog.loading){retry.setAttribute('aria-disabled','true');retry.setAttribute('aria-busy','true');}
+  section.append(retry);
+  if(catalog.retryAt>Date.now())section.append(node('p','Retry after '+new Date(catalog.retryAt).toLocaleString()+'.','secondary'));
  }
  return section;
 }
@@ -3611,7 +3794,7 @@ function searchView(main){
   main.append(section);
  }
  if(search?.route===route){
-  for(const group of search.catalogs||[])if(!group.optional||group.items.length)main.append(catalogResults(group));
+  for(const group of search.catalogs||[])if(!group.optional||group.items.length||group.loading||group.unavailable)main.append(catalogResults(group));
   if(search.sports?.length){main.append(node('h2','Sports events'));appendSportsCards(main,search.sports);}
  }
  for(const problem of search?.problems||[])main.append(node('p',problem,'error'));
@@ -4475,26 +4658,29 @@ function tabbar(){
  if(!state.session){const connect=connectButton();connect.classList.add('nav-connect');nav.append(connect);}
  return nav;
 }
-function sheet(){if(state.expanded)return nowPlaying();const outer=node('section',undefined,'sheet');outer.setAttribute('role','dialog');outer.setAttribute('aria-modal','true');outer.id='bluefin-dialog';outer.tabIndex=-1;outer.setAttribute('aria-label',state.sheet==='devices'?'Connect Bluefin':state.sheet==='invite'?'Connect a library account':state.sheet==='connections'?'Connections':state.sheet==='watchRoom'?'Watch together':state.sheet==='appleMusic'?'Apple Music':state.sheet==='musicServices'?'Music services':'Account and settings');const inner=node('div',undefined,'sheet-inner'),bar=node('div',undefined,'toolbar');bar.append(node('h2',state.sheet==='devices'?'Connect Bluefin':state.sheet==='invite'?'Connect a library account':state.sheet==='connections'?'Connections':state.sheet==='watchRoom'?'Watch together':state.sheet==='appleMusic'?'Apple Music':state.sheet==='musicServices'?'Music services':'Account and settings'),button('Done',closeSheet,'plain'));inner.append(bar);
- if(state.sheet==='devices'){inner.append(deviceLinks?deviceLinks.view():node('p','Standalone device controls could not load. Reload Bluefin.'));}
-  else if(state.sheet==='invite'){const g=group(state.pairing?'Saved connection':'Connect with an invitation');if(state.pairing){
+function sheet(){if(state.expanded)return nowPlaying();const outer=node('section',undefined,'sheet');outer.setAttribute('role','dialog');outer.setAttribute('aria-modal','true');outer.id='bluefin-dialog';outer.tabIndex=-1;const title=state.sheet==='connectedDevice'?'Connected library device':state.sheet==='devices'?'Connect Bluefin':state.sheet==='invite'?'Connect a library account':state.sheet==='connections'?'Connections':state.sheet==='watchRoom'?'Watch together':state.sheet==='appleMusic'?'Apple Music':state.sheet==='musicServices'?'Music services':'Account and settings';outer.setAttribute('aria-label',title);const inner=node('div',undefined,'sheet-inner'),bar=node('div',undefined,'toolbar');bar.append(node('h2',title),button('Done',closeSheet,'plain'));inner.append(bar);
+ if(state.sheet==='devices'){
+  inner.append(deviceLinks?deviceLinks.view():node('p','Standalone device controls could not load. Reload Bluefin.'));
+  if(state.mode==='mesh'&&state.session?.handle){const remote=group('Connected library device');remote.append(node('p','Manage the connected library’s own device links, file grants and notification groups. Administrator access is required.','secondary'),action('Manage connected library device',openConnectedDevice,'','qr'));inner.append(remote);}
+ }
+ else if(state.sheet==='connectedDevice')inner.append(connectedDeviceLinks?connectedDeviceLinks.view():node('p','Open these controls from the current encrypted library connection.','notice'));
+  else if(state.sheet==='invite'){const g=group(state.pairing?'Saved connection':'Connect with an invitation');if(state.approvalRequest){
+   const request=state.approvalRequest;
+   g.append(node('p',request.state==='expired'?'This request expired. Discard it and request access again.':'On a connected Bluefin app, open Connections and approve this request. Approval returns automatically.'));
+   if(request.state!=='expired'){const image=node('img');image.src=request.image;image.alt='Bluefin device approval request';g.append(image);const code=node('textarea');code.value=request.code;code.readOnly=true;g.append(code);}
+   g.append(action('Discard device request',()=>discardMesh(),'plain'));
+  }else if(state.pairing){
    g.append(node('p',state.remember?'This request is saved on this device.':'This request stays in this tab. Keep it open until your connection is complete.'));
    if(state.pairing.awaitingApproval)g.append(node('p','Your request is waiting for administrator approval.'));
-   if(state.pairing.awaitingPassword&&!state.pairing.needsFinishRetry){
-    g.append(node('p',state.pairing.accountName?'Confirm the account '+state.pairing.accountName+'.':'Confirm your existing account.'),
-     node('p','Enter your current account password once to create a passkey. Your device will show the passkey prompt next.','secondary'));
-    const form=node('form'),[wrap,input]=field('Account password','password','','mesh-account-password');
-    input.autocomplete='current-password';input.maxLength=512;
-    const submit=node('button','Continue','primary');submit.disabled=state.busy;
-    form.append(wrap,submit);
-    form.onsubmit=event=>{event.preventDefault();const password=input.value;input.value='';return perform(()=>continueMesh(password));};
-    g.append(form);
-   }else g.append(action(state.pairing.awaitingApproval?'Check approval':'Resume connection',()=>continueMesh(),'primary'));
+   if(state.pairing.needsFreshCode)g.append(node('p','Ask a connected Bluefin app for a fresh Bluefin Connect code. The old saved request has not been replaced.'));
+   else g.append(action(state.pairing.awaitingApproval?'Check approval':'Resume connection',()=>continueMesh(),'primary'));
+   g.append(action('Discard saved request',()=>discardMesh(),'plain'));
+
   }
  else {
   if(meshBeginStarted)g.append(node('p','The connection outcome is not confirmed. Keep this tab open and use Resume request in this tab. Bluefin will reuse the saved device and request.'));
   else {
-  g.append(node('p','Scan a Bluefin QR code, open an invitation image, or paste the full connection code. Bluefin will guide you through sign-in or setting up your first passkey.'),
+  g.append(node('p','Scan a Bluefin Connect QR code or paste its code. You can also request approval from a connected Bluefin app.'),
    node('p','Need to install Bluefin first? Keep the original QR code and scan it again after installing. If it expires or was already used, ask the sender for a new invitation.','secondary'));
   const form=node('form');
   const [wrap,input]=field('Connection code','password',state.code,'mesh-code');
@@ -4513,7 +4699,7 @@ function sheet(){if(state.expanded)return nowPlaying();const outer=node('section
    input.value='';
    perform(()=>beginMesh(code,'',keep));
   };
-  g.append(form);
+  g.append(form,action('Request access from a connected app',()=>requestAccess(),'plain'));
   for(const [label,capture] of [['Open QR image or screenshot',false],['Take a photo of a QR code',true]]){
    const prompt=node('label',label),fileInput=node('input');
    const epoch=state.epoch,view=state.pairingView,session=state.session;
@@ -4545,11 +4731,11 @@ function sheet(){if(state.expanded)return nowPlaying();const outer=node('section
   const g=group('Connect another device to your account');
   if(state.invitation)g.append(invitationView(state.invitation));
   else{
-   g.append(deviceApprovalView());
+   const artwork=node('div',undefined,'connect-artwork');
    const issue=button('',()=>perform(issueInvite),'connect-issue');
    issue.setAttribute('aria-label','Create one-use invitation');issue.setAttribute('aria-disabled',String(state.busy));
    issue.id='bluefin-connect-emblem';issue.append(connectLogo());
-   g.append(issue,node('p',state.busy?'Creating a one-use code…':'Select the Bluefin fin to create a passkey invitation.','secondary'));
+   artwork.append(issue);g.append(artwork,node('p',state.busy?'Creating a one-use code…':'Select the Bluefin fin to create a 30-minute device connection code.','secondary'),deviceApprovalView());
    const fingerprint=node('input');
    fingerprint.type='text';fingerprint.maxLength=64;fingerprint.autocomplete='off';
    fingerprint.setAttribute('aria-label','Receiving device fingerprint');
@@ -4559,10 +4745,12 @@ function sheet(){if(state.expanded)return nowPlaying();const outer=node('section
    fingerprint.oninput=()=>{approve.disabled=!/^[a-f0-9]{64}$/i.test(fingerprint.value.trim());};
    g.append(fingerprint,approve);
   }
-  g.append(node('p',state.invitation?.intent==='device_approval'?'This invitation works only on the device you approved.':'Use a device request to approve your other Bluefin app, or use a connection code with your account passkey.','secondary'),
+  if(state.invitation?.approvalRequest){g.append(node('p',state.invitation.deliveryState==='pending'?'Waiting for the receiving app to save approval.':'Approval is returning directly to the receiving app.'),button('Retry automatic delivery',()=>deliverInvitation(state.invitation,state.invitation.approvalRequest),'plain'));}
+  g.append(node('p',state.invitation?.intent==='device_approval'?'This invitation works only on the device you approved.':'Use a device request to approve your other Bluefin app, or share a one-use code for your account.','secondary'),
    node('p','Sharing a library with another person requires a separate grant to that person’s own account. A device invitation does not authorize shared storage or onward sharing.','secondary'));
   if(freeLibraries)device.append(freeAction('Add a library',async()=>{closeSheet();await openFreeSources();},'plain','library'));
   inner.append(g,device);
+  if(state.mode==='mesh'&&state.session?.handle){const remote=group('Connected library device');remote.append(node('p','Manage the connected library’s own linked devices and explicit sharing permissions through this encrypted account. Administrator access is required.','secondary'),action('Manage connected library device',openConnectedDevice,'','qr'));inner.append(remote);}
  }
  if(state.sheet==='account'&&state.session){const service=group('Music services');service.append(action('Manage music services',()=>openMusicServices(),'','music'));inner.append(service);const home=group('Home personalization');home.append(node('p','Your viewing progress and favorites shape Home on your account’s server.','secondary'));if(state.homeHistory)home.append(node('p','Submitted searches and selected results also help. History stays with this account for up to 90 days, with at most 64 recent events.','secondary'),action('Clear search history',clearHomeSearchHistory,'danger'));inner.append(home);}if(state.sheet==='account')inner.append(freeAction('Libraries & sources',openFreeSources,'','library'),sourceFooter());if(state.busy)inner.append(node('p','Connecting…','loading'));inner.append(status());outer.append(inner);return outer;}
 async function copy(value){try{await navigator.clipboard.writeText(value);state.notice='Copied.';}catch(_){state.error='Copy was not available. Open the manual code and select it.';}render();}
@@ -4576,6 +4764,8 @@ function expireInvitation(){
  return true;
 }
 function retireInvitation(){
+ clearTimeout(invitationDeliveryTimer);invitationDeliveryTimer=null;
+ invitationDeliveryEngine?.webMeshCancelPasskey?.();invitationDeliveryEngine=null;
  const invite=state.invitation;state.invitation=null;state.inviteView++;clearInviteTimers();
  if(!invite)return;
  if(invite.query?.removeEventListener)invite.query.removeEventListener('change',invite.changed);
@@ -4649,13 +4839,13 @@ async function exportInvitationImage(invite,format,share=false){
 }
 function invitationView(invite){
  const content=node('div',undefined,'invitation-images');
- const image=node('img',undefined,'qr qr-large');
+ const artwork=node('div',undefined,'connect-artwork'),image=node('img',undefined,'qr qr-large');
  image.id='bluefin-connect-emblem';image.tabIndex=-1;
  image.src=invite.image;image.alt='One-use Bluefin device invitation';
  image.onerror=()=>{if(currentInvitation(invite)&&image.src.startsWith('data:image/svg+xml;')){invite.svgUnsupported=true;refreshInvitationAppearance(invite);}};
  const deadline=node('time',new Date(invite.expiresAtUnixMs).toLocaleTimeString());deadline.dateTime=new Date(invite.expiresAtUnixMs).toISOString();
  const expiry=node('p','Expires at ','secondary');expiry.append(deadline);
- content.append(image,expiry,node('p','Install Bluefin on the other device before connecting. If this code expires during installation, create a new invitation when that device is ready.','secondary'),node('p','Every copy is the same invitation. Once claimed, no copy can connect another device.','secondary'));
+ artwork.append(image);content.append(artwork,expiry,node('p','Install Bluefin on the other device before connecting. If this code expires during installation, create a new invitation when that device is ready.','secondary'),node('p','Every copy is the same invitation. Once claimed, no copy can connect another device.','secondary'));
  const actions=node('div',undefined,'actions');
  actions.append(button('Copy invitation',()=>copy(invite.webLink)),button('Copy connection code',()=>copy(invite.code)));
  const svg=node('a','Save SVG image');svg.download='bluefin-invitation.svg';svg.dataset.focusKey='invitation-qr-svg';
@@ -4680,21 +4870,35 @@ async function reviewDeviceApproval(code,file,selection={epoch:state.epoch,sessi
   if(typeof engine.webDeviceApprovalRequestImage!=='function')throw Error('Reload Bluefin to import a device request.');
   result=JSON.parse(engine.webDeviceApprovalRequestImage(bytes));
  }else{
-  if(typeof code!=='string'||!code.trim()||code.length>512)throw Error('Paste the Bluefin request shown on the receiving device.');
+  if(typeof code!=='string'||!code.trim()||code.length>2048)throw Error('Paste the Bluefin request shown on the receiving device.');
   if(typeof engine.webDeviceApprovalRequestDecode!=='function')throw Error('Reload Bluefin to import a device request.');
   result=JSON.parse(engine.webDeviceApprovalRequestDecode(code));
  }
  current();
- if(result.intent!=='device_request'||result.service!=='bluefin/device-approval-request/1'||result.singleUse!==false||
-  typeof result.code!=='string'||result.code.length>512||!/^BR1-[A-Z0-9-]+$/.test(result.code)||
+ if(result.intent!=='device_request'||!['bluefin/device-approval-request/1','bluefin/device-approval-request/2'].includes(result.service)||result.singleUse!==false||
+  typeof result.code!=='string'||result.code.length>2048||!/^BR[12]-[A-Z0-9-]+$/.test(result.code)||
+  (result.service==='bluefin/device-approval-request/2')!==(result.automaticReturn===true)||
   typeof result.deviceLabel!=='string'||!result.deviceLabel||result.deviceLabel.length>128||
   !Number.isSafeInteger(result.expiresAtUnixMs)||result.expiresAtUnixMs<=Date.now()||result.expiresAtUnixMs>Date.now()+330000)throw Error('The device request is invalid or expired. Ask the device for a new one.');
  const request={...result,epoch,session,revision:view};deviceApproval=request;
  deviceApprovalExpiry=setTimeout(()=>{if(deviceApproval===request){clearDeviceApproval();if(!pageRetired&&state.epoch===epoch&&state.sheet==='connections'){state.notice='This device request expired. Ask the device for a new one.';render();}}},result.expiresAtUnixMs-Date.now());
  render();
 }
+async function resumeApprovalDelivery(){
+ const epoch=state.epoch,session=state.session;assertLive(epoch,session);
+ if(state.sheet!=='connections'||!session)throw aborted();
+ const engine=await runtime().engine();assertLive(epoch,session);
+ if(typeof engine.webMeshApprovalDeliveryResume!=='function')throw Error('Reload Bluefin to resume approval delivery.');
+ if(state.mode!=='mesh')throw Error('Resume your built-in-key Bluefin account before returning a device approval.');
+ const receipt=JSON.parse(await engine.webMeshApprovalDeliveryResume());assertLive(epoch,session);
+ if(state.sheet!=='connections')throw aborted();
+ if(!['empty','expired','pending','persisted','acknowledged'].includes(receipt.state))throw Error('Invalid saved approval receipt.');
+ state.notice=receipt.state==='empty'?'No saved approval delivery.':receipt.state==='expired'?'The saved approval expired. Ask the other device for a new request.':receipt.state==='pending'?'The other device has not saved the approval yet. Resume delivery while its Connect screen is open.':'The other device saved its approval. It will finish connecting automatically.';
+ render();
+}
 function deviceApprovalView(){
  const panel=node('section',undefined,'device-approval');
+ panel.append(button('Resume approval delivery',()=>perform(resumeApprovalDelivery),'plain'));
  if(currentDeviceApproval(deviceApproval)){
   const request=deviceApproval;
   panel.append(node('h3','Connect '+request.deviceLabel+'?'),node('p','Approve only a device you recognize. Its name is supplied by the requesting device.'),
@@ -4704,7 +4908,7 @@ function deviceApprovalView(){
   panel.append(node('p','On the other Bluefin app, open Connect and choose Request access. Import its QR image or paste its request here.'));
   const selection={epoch:state.epoch,session:state.session,revision:deviceApprovalRevision};
   const form=node('form'),[label,input]=field('Bluefin request code','text','','device-request-code');
-  input.autocomplete='off';input.spellcheck=false;input.maxLength=512;
+  input.autocomplete='off';input.spellcheck=false;input.maxLength=2048;
   const submit=node('button','Review device request');submit.disabled=state.busy;
   form.append(label,submit);form.onsubmit=event=>{event.preventDefault();const code=input.value;input.value='';return perform(()=>reviewDeviceApproval(code,undefined,selection));};panel.append(form);
   for(const [text,capture]of[['Scan request QR',true],['Open request image',false]]){
@@ -4717,6 +4921,7 @@ function deviceApprovalView(){
 async function issueInvite(deviceRequest){
  if(state.sheet!=='connections'||!state.session)throw Error('Connect to a library before creating an invitation.');
  const approval=deviceRequest?deviceApproval:null;
+ if(approval?.automaticReturn&&state.mode!=='mesh')throw Error('Resume your built-in-key Bluefin account before returning a device approval.');
  if(deviceRequest&&(!currentDeviceApproval(approval)||approval.code!==deviceRequest))throw Error('Review the receiving device request before approving it.');
  const epoch=state.epoch,session=state.session,mode=state.mode;
  retireInvitation();
@@ -4724,8 +4929,8 @@ async function issueInvite(deviceRequest){
  let approvedIssued=false;
  const current=()=>{if(view!==state.inviteView||state.sheet!=='connections'||(!approvedIssued&&approval&&(!currentDeviceApproval(approval)||deviceApproval!==approval)))throw aborted();assertLive(epoch,session);};
  const appearance=qrAppearance();
- const intent=deviceRequest?'device_approval':'login';
- const request={intent,lifetimeSeconds:deviceRequest?300:600,appearance,includeAlternatePng:mode!=='mesh'};
+ const intent=deviceRequest?'device_approval':'device_connect';
+ const request={intent,lifetimeSeconds:300,appearance,includeAlternatePng:mode!=='mesh'};
  if(deviceRequest)request.deviceRequest=deviceRequest;
  if(mode==='mesh')request.includeImages=false;
  const response=await api('Bluefin/Accounts/Mesh/Invite','POST',request);current();
@@ -4739,9 +4944,13 @@ async function issueInvite(deviceRequest){
   result.image=qrImageData(result.image,'svg');
  }
  else{
-  const link=new URL(response.webLink||response.link),code=response.code,png=response.pngBase64;
-  if(response.singleUse!==true||response.intent!==intent||!/^MC1-[A-Z0-9-]+$/i.test(code||'')||code.length>2048||
-   link.origin!==location.origin||link.protocol!=='https:'||link.username||link.password||link.search||link.hash!=='#bluefin-connect='+code||
+  const code=response.code,png=response.pngBase64,hasWebLink=response.webLink!==undefined;
+  const nativeLink='bluefin://connect/'+code;
+  const link=new URL(hasWebLink?response.webLink:response.nativeLink);
+  const validLaunch=hasWebLink
+   ?link.origin===location.origin&&link.protocol==='https:'&&!link.username&&!link.password&&!link.search&&link.hash==='#bluefin-connect='+code
+   :response.nativeLink===nativeLink&&response.link===nativeLink&&link.href===nativeLink;
+  if(response.singleUse!==true||response.intent!==intent||!/^MC1-[A-Z0-9-]+$/i.test(code||'')||code.length>2048||!validLaunch||
    response.appearance!==appearance||typeof png!=='string'||typeof response.alternatePngBase64!=='string'||!/^[a-f0-9]{64}$/.test(response.handle||''))throw Error('The server returned an invalid invitation.');
   const image=qrImageData('data:image/png;base64,'+png,'png');
   qrImageData('data:image/png;base64,'+response.alternatePngBase64,'png');
@@ -4749,13 +4958,14 @@ async function issueInvite(deviceRequest){
  }
  if(!Number.isSafeInteger(result.expiresAtUnixMs)||result.expiresAtUnixMs<=Date.now()||!Number.isFinite(new Date(result.expiresAtUnixMs).getTime()))throw Error('This invitation is already expired or has no valid expiry. Create a new invitation when the other device is ready.');
  if(approval&&result.expiresAtUnixMs>approval.expiresAtUnixMs)throw Error('The server returned an invitation beyond the approved request deadline.');
- current();Object.assign(result,{epoch,appearance,intent,generation:0,cache:new Map(),localUnavailable:false,svgUnsupported:false});state.invitation=result;approvedIssued=true;
+ current();Object.assign(result,{epoch,appearance,intent,generation:0,cache:new Map(),localUnavailable:false,svgUnsupported:false,approvalRequest:approval?.automaticReturn?approval:null});state.invitation=result;approvedIssued=true;
  if(mode==='mesh')result.cache.set(appearance+':svg',result.image);
  else{
   result.cache.set(appearance+':png',result.image);
   result.cache.set((appearance==='dark'?'light':'dark')+':png','data:image/png;base64,'+response.alternatePngBase64);
  }
  watchInvitationAppearance(result);
+ if(approval?.automaticReturn)await deliverInvitation(result,approval);
  const expire=()=>{
   if(pageRetired||epoch!==state.epoch||state.sheet!=='connections'||state.invitation!==result)return;
   if(expireInvitation()){render();return;}
@@ -5586,6 +5796,7 @@ function updatePlayback(){
  updateLyrics();syncLyricsAnimation();
 }
 async function signOut(){
+ retireConnectedDevice();
  clearDeviceApproval();
  meshAuthentication?.cancel();
  musicLibrary?.reset();
@@ -5641,6 +5852,7 @@ function observeBottomChrome(){
 }
 addEventListener('resize',updateBottomChromeInsets,{passive:true});
 function render(){
+ if(connectedDeviceLinks&&(state.sheet!=='connectedDevice'||state.expanded))retireConnectedDevice();
  discoveryVisualUpdates=[];
  if(activeSportsDiscovery&&activeSportsDiscovery!==state.route.window){const previous=activeSportsDiscovery;activeSportsDiscovery=null;previous.stop();}
  if(state.route.kind==='youtube_source'&&!state.route.invalidated&&!youtubeSourceCurrent(state.route)){
@@ -5661,9 +5873,11 @@ function render(){
  disposeVirtualViews();
  lyricsView=null;
  const active=document.activeElement,activeId=active?.id,activeKey=active?.dataset?.focusKey;
- const selection=active?.tagName==='INPUT'&&['search','text'].includes(active.type)?[active.selectionStart,active.selectionEnd,active.selectionDirection]:null;
+ const routeChanged=renderedRoute!==null&&renderedRoute!==state.route;
+ const selection=active?.tagName==='INPUT'&&['search','text','password'].includes(active.type)?[active.selectionStart,active.selectionEnd,active.selectionDirection]:null;
  const videoModal=!state.capability&&!!state.player&&state.player.item.Type!=='Audio'&&!state.sheet&&!state.expanded;
  const modal=!!state.capability||!!state.sheet||state.expanded||videoModal||!!youtubePlayback;
+ if(modal)pendingRouteFocus=null;else keepRouteFocus();
  if(modal&&!modalWasOpen)focusReturn={id:activeId,key:activeKey};
  document.body.classList.toggle('signed-in',!!state.session||state.local);
  document.body.classList.toggle('with-navigation',true);
@@ -5672,7 +5886,8 @@ function render(){
  const connecting=!state.session&&!state.local&&!['browse','public-search'].includes(state.phase);
  const main=state.route.kind==='youtube_source'?youtubeSourceView():state.route.kind==='free_sources'?librariesSourcesView():['free_browse','free_detail'].includes(state.route.kind)?freeBrowseView():connecting?welcome():state.route.kind==='apple_music'?appleMusicPage():
   ['public_home','public_category'].includes(state.route.kind)||state.route.kind==='home'&&state.route.publicHome?publicBrowseView():
-  state.session||state.local||['sports','sports_detail','sports_discovery'].includes(state.route.kind)?libraryView():state.phase==='public-search'?publicSearchView():publicBrowseView();
+  state.session||state.local||['sports','sports_detail','sports_discovery'].includes(state.route.kind)?libraryView():state.phase==='public-search'||state.route.kind==='public-detail'?publicSearchView():publicBrowseView();
+ main.tabIndex=-1;
  if(modal){main.inert=true;main.setAttribute('aria-hidden','true');}fragment.append(main);
  const nav=tabbar();if(modal){nav.inert=true;nav.setAttribute('aria-hidden','true');}fragment.append(nav);
  if(state.session||state.local||['free','peer'].includes(state.player?.mode)){const mini=miniPlayer();if(modal){mini.inert=true;mini.setAttribute('aria-hidden','true');}fragment.append(mini);}
@@ -5689,6 +5904,13 @@ function render(){
  const credits=document.getElementById('free-video-credits');if(credits){credits.replaceChildren();if(state.player?.mode==='free'&&state.player.item.Type!=='Audio')credits.append(freeCredits(state.player.freeItem));}
  observeBottomChrome();
  for(const view of virtualViews)view.update();
+ const restoreRouteScroll=!modal&&(routeChanged||state.route.restoreScroll);
+ if(restoreRouteScroll){
+  // Establish the canvas height, then mount the restored viewport before
+  // looking for its saved focus target.
+  window.scrollTo?.(0,state.route.savedScrollY||0);
+  for(const view of virtualViews)view.update();
+ }
  if(help){
   if(typeof help.showModal==='function')help.showModal();
   else{help.setAttribute('open','');help.querySelector?.('button')?.focus?.();}
@@ -5696,17 +5918,29 @@ function render(){
  const host=document.getElementById('media-host');host.inert=!videoModal;host.setAttribute('aria-hidden',String(!videoModal));
  if(videoModal){host.setAttribute('role','dialog');host.setAttribute('aria-modal','true');host.setAttribute('aria-label',state.player.item.Name);host.tabIndex=-1;}
  else{host.removeAttribute('role');host.removeAttribute('aria-modal');}
- const findFocus=hint=>hint?.id?document.querySelector?.('#'+CSS.escape(hint.id)):
-   [...document.querySelectorAll('[data-focus-key]')].find(e=>e.dataset.focusKey===hint?.key);
+ const restoreHint=(routeChanged||state.route.restoreScroll)&&state.route.savedFocus;
  let focus;
  if(modal&&!modalWasOpen)focus=youtubePlayback?.dialog||(videoModal?host:document.querySelector?.('#bluefin-dialog'));
  else if(!modal&&modalWasOpen){focus=findFocus(focusReturn);focusReturn=null;}
- else focus=findFocus({id:activeId,key:activeKey});
+ else focus=findFocus(restoreHint||{id:activeId,key:activeKey});
+ // A detail/Explore action can disappear on the destination. Give keyboard
+ // and screen-reader users the new content, not the document's body.
+ if(!modal&&!focus&&routeChanged)focus=main;
  modalWasOpen=modal;
  if(!help&&focus&&!focus.inert){
   focus.focus?.({preventScroll:true});
   if(selection&&focus.id===activeId&&selection[0]!==null)focus.setSelectionRange?.(...selection);
  }
+ // A page boundary can still be loading. Restore once only while the user
+ // remains on this route, at this scroll position, focused on our fallback.
+ if(!modal&&focus===main){
+  if(restoreHint&&(restoreHint.id||restoreHint.key)&&!findFocus(restoreHint))
+   pendingRouteFocus={route:state.route,hint:restoreHint,anchor:main,scrollY:globalThis.scrollY||0};
+  else if(pendingRouteFocus)pendingRouteFocus.anchor=main;
+ }else pendingRouteFocus=null;
+ if(restoreRouteScroll)state.route.restoreScroll=false;
+ renderedRoute=state.route;
+ restoreDeferredRouteFocus();
  scheduleVirtualViews();pumpArtwork();updateLyrics(true);syncLyricsAnimation();
 }
 let meshRecoveryNotice='';
@@ -5785,6 +6019,7 @@ window.addEventListener('pagehide',()=>{
  meshAuthentication?.cancel();
  retireFreeBook();
  deviceLinks?.destroy();
+ retireConnectedDevice();
  freeLibraries?.destroy();
  publicDirectory?.destroy();
  musicLibrary?.destroy();

@@ -3,7 +3,7 @@
 use super::{Result, err, text};
 use crate::{
     ConnectCode, ConnectInvite, DeviceApprovalRequest, InviteIntent, QrAppearance, QrRenderer,
-    QrTheme, decode_connect_qr_image, qr_png_for_text,
+    QrTheme, decode_connect_qr_image,
 };
 use base64_022::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -41,8 +41,10 @@ pub(super) fn parse_current(code: &str) -> Result<ConnectInvite> {
 }
 
 fn current(code: &str) -> Result<ConnectCode> {
-    let value = ConnectCode::parse_at(code, now_ms()?)
-        .map_err(|_| err("This Bluefin code is invalid or expired. Ask for a new one."))?;
+    let value = ConnectCode::parse_at(code, now_ms()?).map_err(|error| match error {
+        crate::Error::Expired => err("This connection code has expired. Ask for a new one."),
+        _ => err("This connection code is invalid. Check the code and try again."),
+    })?;
     if let ConnectCode::Invitation(invite) = &value
         && invite.service != "bluefin/connect/1"
         && invite.service != crate::native::device_link::SERVICE
@@ -52,19 +54,25 @@ fn current(code: &str) -> Result<ConnectCode> {
     Ok(value)
 }
 
+pub(super) fn describe_request(request: &DeviceApprovalRequest) -> Result<Value> {
+    let code = request
+        .to_code()
+        .map_err(|_| err("This device request is invalid."))?;
+    Ok(json!({
+        "code":code,"link":format!("bluefin://connect/{code}"),
+        "expiresAtUnixMs":request.expires_at_unix_ms,
+        "intent":"device_request","service":request.service(),
+        "accountLinked":false,"singleUse":false,
+        "automaticReturn":request.return_invitation.is_some(),
+        "requestHash":super::mesh_connection::hex(&request.request_hash().map_err(|_| err("Invalid device request."))?),
+        "recipientFingerprint":super::mesh_connection::hex(&request.recipient_fingerprint),
+        "deviceLabel":request.device_label
+    }))
+}
+
 fn describe(value: &ConnectCode) -> Result<Value> {
     if let ConnectCode::DeviceRequest(request) = value {
-        let code = request
-            .to_code()
-            .map_err(|_| err("This device request is invalid."))?;
-        return Ok(json!({
-            "code":code,"link":format!("bluefin://connect/{code}"),
-            "expiresAtUnixMs":request.expires_at_unix_ms,
-            "intent":"device_request","service":crate::approval_request::SERVICE,
-            "accountLinked":false,"singleUse":false,
-            "recipientFingerprint":super::mesh_connection::hex(&request.recipient_fingerprint),
-            "deviceLabel":request.device_label
-        }));
+        return describe_request(request);
     }
     let ConnectCode::Invitation(invite) = value else {
         unreachable!()
@@ -80,6 +88,7 @@ fn describe(value: &ConnectCode) -> Result<Value> {
             InviteIntent::Login => "login",
             InviteIntent::Signup => "signup",
             InviteIntent::DeviceApproval => "device_approval",
+            InviteIntent::DeviceConnect => "device_connect",
         },
         "accountLinked": invite.account_hint.is_some(),
         "singleUse": true,
@@ -128,9 +137,19 @@ pub fn call(v: &Value, operation: &str) -> Result<Value> {
 /// ceremony; rendering neither opens the payload nor redeems a capability.
 /// Render local QR presentation without redeeming authority.
 pub fn qr(v: &Value) -> Result<Value> {
-    let png = qr_png_for_text(text(v, "text")?, &qr_theme(v)?)
+    let theme = qr_theme(v)?;
+    let renderer = QrRenderer::new(text(v, "text")?)
         .map_err(|_| err("The connection image could not be created."))?;
-    Ok(json!({"pngBase64": STANDARD.encode(png)}))
+    let png = renderer
+        .png(&theme)
+        .map_err(|_| err("The connection image could not be created."))?;
+    let svg = renderer
+        .svg(&theme)
+        .map_err(|_| err("The connection image could not be created."))?;
+    let vector = renderer
+        .vector(&theme)
+        .map_err(|_| err("The connection image could not be created."))?;
+    Ok(json!({"pngBase64": STANDARD.encode(png), "svg": svg, "vector": vector}))
 }
 
 fn qr_theme(v: &Value) -> Result<QrTheme> {
@@ -161,6 +180,28 @@ pub fn image(bytes: &[u8]) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manual_code_feedback_distinguishes_mistyped_and_expired_requests() {
+        let decode = |code: &str| call(&json!({ "code": code }), "meshInviteDecode");
+        assert_eq!(
+            decode("mistyped").unwrap_err(),
+            "This connection code is invalid. Check the code and try again."
+        );
+        let expired = DeviceApprovalRequest::new([7; 32], "Receiver".into(), 1_000_000)
+            .unwrap()
+            .to_code()
+            .unwrap();
+        assert_eq!(
+            decode(&expired).unwrap_err(),
+            "This connection code has expired. Ask for a new one."
+        );
+        let current = DeviceApprovalRequest::new([7; 32], "Receiver".into(), now_ms().unwrap())
+            .unwrap()
+            .to_code()
+            .unwrap();
+        assert_eq!(decode(&current).unwrap()["intent"], "device_request");
+    }
+
     #[test]
     fn decoding_does_not_accept_a_server_url_or_unvalidated_payload() {
         for code in [

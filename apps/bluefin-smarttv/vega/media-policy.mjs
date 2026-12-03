@@ -2,10 +2,21 @@ import {publicURL} from "./public-client.mjs";
 
 // Every media subrequest stays inside the exact opaque admission grant.
 export function grantResource(root, candidate) {
-  const pattern = /^(https:\/\/[a-z0-9.-]+(?::[0-9]+)?(?:\/[a-z0-9._~-]+)*\/Bluefin\/TV\/v1\/media\/[a-f0-9]{64}\/)[0-9]+$/i;
-  const match = pattern.exec(root);
-  if (!match || typeof candidate !== 'string' || !candidate.startsWith(match[1]) || !/^[0-9]+$/.test(candidate.slice(match[1].length))) throw Error('Invalid media capability');
-  return candidate;
+  const literal=value=>typeof value==='string'&&value.length>0&&value.length<=8192&&!/[^\x21-\x7e]|[%\\]/.test(value);
+  const resourceNumber=value=>/^(0|[1-9][0-9]{0,9})$/.test(value)&&Number(value)<=4294967295;
+  if(!literal(root)||!literal(candidate))throw Error('Invalid native PQ media capability');
+  // Capabilities have a literal grammar. Do not let URL resolution erase dot
+  // segments, percent escapes or backslashes before checking the captured lease.
+  const pattern=/^(http:\/\/127\.0\.0\.1:([0-9]{1,5}))(\/[a-f0-9]{64})(\/Bluefin\/TV\/v1\/media\/[a-f0-9]{64}\/)([0-9]+)$/;
+  const match=pattern.exec(root);
+  if(!match||Number(match[2])<1||Number(match[2])>65535||String(Number(match[2]))!==match[2]||!resourceNumber(match[5]))throw Error('Invalid native PQ media capability');
+  const prefix=match[3]+match[4];
+  // The NAS rewrites HLS children to the exact same TV lease. Its absolute
+  // path is mapped into this decoder's process capability, never fetched as-is.
+  const captured=[match[1]+prefix,prefix,match[4]].find(value=>candidate.startsWith(value));
+  const id=captured?candidate.slice(captured.length):candidate;
+  if(!resourceNumber(id))throw Error('Media left its captured TV lease');
+  return match[1]+prefix+id;
 }
 
 // Public playback has its own fixed broadcaster roots; account grants stay unchanged.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createDeviceLinks} from './device-connect.mjs';
+import {createDeviceLinks, encodeTextImport, maxImportBytes} from './device-connect.mjs';
 
 const code = 'DEVICE-LINK-CODE';
 const invitation = {code, expires: 5000, appearance: 'dark', png: 'QUJDRA=='};
@@ -32,6 +32,14 @@ test('the surface sends only native actions, theme, a device code or a public pe
     ['open', 'light'], ['issue', ''], ['snapshot', ''], ['retire', ''], ['claim', code],
     ['resume', ''], ['clearExpired', ''], ['forget', '02'.repeat(32)], ['close', ''],
   ]);
+});
+
+test('the chosen invitation lifetime reaches the existing native issuer', async () => {
+  const {links, history} = fixture();
+  await links.activate('dark');
+  await links.issue(7200);
+  assert.equal(await links.issue(86400), false);
+  assert.deepEqual(history, [['open', 'dark'], ['issue', '7200']]);
 });
 
 test('native snapshot, including waiting for receipt, controls the QR and linked device list', async () => {
@@ -141,4 +149,93 @@ test('a shared audio result cannot send the native player to a remote host', asy
   assert.equal(await links.playAudio(), false);
   assert.equal(links.snapshot().audioOutput, undefined);
   assert.match(links.snapshot().message, /invalid/);
+});
+
+test('app root owns the installation while Connect presentation opens and hides independently', async () => {
+  const {links, history} = fixture();
+  await links.start('dark');
+  await links.activate('dark');
+  await links.hide();
+  await links.refresh();
+  await links.activate('light');
+  assert.equal(history.some(([operation]) => operation === 'close'), false);
+  await links.deactivate();
+  assert.deepEqual(history, [['start', 'dark'], ['open', 'dark'], ['hide', ''], ['snapshot', ''], ['open', 'light'], ['close', '']]);
+});
+
+test('hiding suppresses a late QR without shutting down the native mesh owner', async () => {
+  let resolve;
+  const pending = new Promise(done => { resolve = done; });
+  const {links, history} = fixture({issue: () => pending});
+  const seen = [];
+  links.subscribe(value => { if (value.invitation) seen.push(value.invitation); });
+  await links.start('dark');
+  await links.activate('dark');
+  const request = links.issue();
+  const hiding = links.hide();
+  resolve({...ready, invitation});
+  await Promise.all([request, hiding]);
+  assert.deepEqual(seen, []);
+  assert.equal(history.at(-1)[0], 'hide');
+  assert.equal(history.some(([operation]) => operation === 'close'), false);
+});
+
+test('all mesh commands use the common strict action contract without account decoration', async () => {
+  const {links, history} = fixture();
+  await links.activate('dark');
+  const peer = '02'.repeat(32), topic = '03'.repeat(32), hash = '04'.repeat(32);
+  const commands = [
+    {action: 'refresh'}, {action: 'networkChanged'}, {action: 'pause'}, {action: 'resume'},
+    {action: 'groupCreate', label: 'Family', peers: [peer]},
+    {action: 'groupJoin', label: 'Family', code: 'BFG1-' + topic, peers: [peer]},
+    {action: 'groupLeave', topic}, {action: 'notify', topic, change: 'catalog'},
+    {action: 'share', hash, peer}, {action: 'receive', code: 'BFB1-TEST'},
+    {action: 'revoke', grant: hash}, {action: 'cancelReceive'}, {action: 'clearReceived'},
+  ];
+  for (const command of commands) await links.protocols(command);
+  assert.deepEqual(history.slice(1).map(([operation, payload]) => [operation, JSON.parse(payload)]),
+    commands.map(command => ['protocols', command]));
+  const length = history.length;
+  for (const decoration of ['session', 'deviceSeed', 'relayAllowlist', 'accessToken', 'clientPlatform', 'path']) {
+    assert.equal(await links.protocols({action: 'refresh', [decoration]: 'untrusted'}), false);
+  }
+  assert.equal(await links.protocols({action: 'meshIdentityCreate'}), false);
+  assert.equal(history.length, length);
+});
+
+test('UTF-8 text imports use padded base64 and enforce bytes before native admission', async () => {
+  for (const text of ['a', 'ab', 'abc', 'hello 🌊', 'a'.repeat(maxImportBytes), '\ud800']) {
+    assert.equal(encodeTextImport(text), Buffer.from(text, 'utf8').toString('base64'));
+  }
+  assert.throws(() => encodeTextImport(''));
+  assert.throws(() => encodeTextImport('a'.repeat(maxImportBytes + 1)));
+  assert.throws(() => encodeTextImport('🌊'.repeat(maxImportBytes / 4 + 1)));
+  const {links, history} = fixture();
+  await links.activate('dark');
+  await links.importText(' Notice ', 'hello 🌊');
+  assert.deepEqual(JSON.parse(history.at(-1)[1]), {action: 'import', label: 'Notice', data: Buffer.from('hello 🌊').toString('base64')});
+  await links.importFile(' Photo ', ' bluefin-import-image.bin ');
+  assert.deepEqual(history.at(-1), ['importBlob', '{"label":"Photo","filename":"bluefin-import-image.bin"}']);
+  await links.saveBlob('05'.repeat(32));
+  assert.deepEqual(history.at(-1), ['saveBlob', '05'.repeat(32)]);
+});
+
+test('mesh operations wait for status polling and keep their own command', async () => {
+  let release;
+  const pending = new Promise(done => { release = done; });
+  const {links, history} = fixture({snapshot: () => pending});
+  await links.activate('light');
+  const poll = links.refresh();
+  const revoke = links.protocols({action: 'revoke', grant: '06'.repeat(32)});
+  release(ready);
+  await Promise.all([poll, revoke]);
+  assert.deepEqual(history.slice(-2), [['snapshot', ''], ['protocols', JSON.stringify({action: 'revoke', grant: '06'.repeat(32)})]]);
+});
+
+test('a malformed native mesh snapshot is rejected instead of becoming active UI state', async () => {
+  const {links} = fixture({snapshot: () => ({...ready, protocols: {running: true, received: {data: 'remote data'}}})});
+  await links.activate('dark');
+  assert.equal(await links.refresh(), false);
+  assert.equal(links.snapshot().protocols.running, false);
+  assert.match(links.snapshot().message, /mesh status is invalid/);
 });

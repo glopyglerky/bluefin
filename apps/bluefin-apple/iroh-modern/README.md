@@ -1,6 +1,6 @@
 # Modern direct Iroh transport
 
-Pinned Iroh 1.4.1 client library and matching foreground peer. The Apple core consumes this crate as an rlib inside its single static archive; no service is installed. Both ends use ALPN `bluefin/http/1` and this locked generation. No compatibility with the retired experimental adapter is asserted.
+Pinned Iroh 1.4.2 client library and matching foreground peer. The Apple core consumes this crate as an rlib inside its single static archive; no service is installed. Both ends use ALPN `bluefin/http/1` and this locked generation. No compatibility with the retired experimental adapter is asserted.
 
 `bluefin_iroh.h` defines synchronous background-thread start/stop/free. Start JSON supplies the pinned public key, numeric socket address and viewer Authorization. The returned random loopback capability URL accepts GET/HEAD and a single byte range. Stop on every replacement, exit and failure. Keep IDs as uint64. Credentials stay in memory and never belong in URLs or logs. HTTPS origin certificate validation, peer identity validation and authorization remain enabled.
 

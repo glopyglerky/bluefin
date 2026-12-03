@@ -36,6 +36,7 @@ struct BrowserFinish {
     credential: Value,
 }
 fn browser_origin(service: &Service, parts: &Parts) -> Result<(), ApiError> {
+    service.ceremony_owner(false)?;
     if parts
         .headers
         .get(header::ORIGIN)
@@ -109,7 +110,7 @@ fn use_existing_passkey(
     keys: &[Passkey],
 ) -> Result<Json<Value>, ApiError> {
     let (public, private) = service
-        .webauthn
+        .ceremony_owner(false)?
         .start_passkey_authentication(keys)
         .map_err(|_| failed())?;
     request.replace_ceremony(
@@ -236,7 +237,7 @@ async fn finish_account_verification(
         return use_existing_passkey(service, request, user, &keys);
     }
     let (public, private) = service
-        .webauthn
+        .ceremony_owner(false)?
         .start_passkey_registration(user, &current.username, &current.username, None)
         .map_err(|_| failed())?;
     request.replace_ceremony(
@@ -283,7 +284,7 @@ async fn verify(
             let credential =
                 serde_json::from_value(input.credential.clone()).map_err(|_| failed())?;
             service
-                .webauthn
+                .ceremony_owner(false)?
                 .finish_passkey_registration(&credential, ceremony)
                 .map_err(|_| failed())?;
         }
@@ -293,7 +294,7 @@ async fn verify(
             let credential =
                 serde_json::from_value(input.credential.clone()).map_err(|_| failed())?;
             service
-                .webauthn
+                .ceremony_owner(false)?
                 .finish_passkey_authentication(&credential, ceremony)
                 .map_err(|_| failed())?;
         }
@@ -303,7 +304,7 @@ async fn verify(
             let credential =
                 serde_json::from_value(input.credential.clone()).map_err(|_| failed())?;
             service
-                .webauthn
+                .ceremony_owner(false)?
                 .finish_passkey_registration(&credential, ceremony)
                 .map_err(|_| failed())?;
         }
@@ -312,11 +313,12 @@ async fn verify(
     request.browser_used = true;
     Ok(StatusCode::NO_CONTENT)
 }
-async fn page() -> HttpResponse {
-    ([
+async fn page(State(state): State<AppState>) -> Result<HttpResponse, ApiError> {
+    owner(&state)?.ceremony_owner(false)?;
+    Ok(([
         (header::CONTENT_SECURITY_POLICY,"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"),
         (header::REFERRER_POLICY,"no-referrer"),
-    ],Html(include_str!("bluefin_account_web/mesh-passkey.html"))).into_response()
+    ],Html(include_str!("bluefin_account_web/mesh-passkey.html"))).into_response())
 }
 async fn script() -> impl IntoResponse {
     (

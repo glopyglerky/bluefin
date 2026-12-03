@@ -217,7 +217,9 @@ struct YouTubePublicCatalogView: View {
 
     var body: some View {
         let allowed = canOpen()
-        let scope = "\(source.watchUrl.absoluteString)|\(store.accountContext)|\(revision)|\(allowed)"
+        let account = store.accountContext
+        let paired = store.session != nil && !store.preview
+        let scope = "\(source.watchUrl.absoluteString)|\(account)|\(paired)|\(revision)|\(allowed)"
         return List {
             if allowed {
                 ForEach(model.window.rows, id: \.self) { index in
@@ -251,15 +253,23 @@ struct YouTubePublicCatalogView: View {
         .task(id: scope) {
             guard allowed else { model.clear(); return }
             await model.start(scope: scope) { cursor in
-                guard canOpen() else { throw CancellationError() }
-                guard let origin = YouTubePublicSource.publicOrigin else {
-                    throw BluefinError.message("YouTube browsing is currently unavailable.")
-                }
-                var fields: [String: Any] = ["input": source.watchUrl.absoluteString, "publicOrigin": origin]
+                guard canOpen(), store.accountContext == account,
+                      (store.session != nil && !store.preview) == paired else { throw CancellationError() }
+                var fields: [String: Any] = ["input": source.watchUrl.absoluteString]
                 if let cursor { fields["cursor"] = cursor }
-                let page: YouTubePublicCatalogPage = try await RustBridge.call("youtubePublicBrowse", fields: fields)
+                let page: YouTubePublicCatalogPage
+                if paired {
+                    page = try await store.authenticated("youtubeHostedBrowse", fields: fields)
+                } else {
+                    guard let origin = YouTubePublicSource.publicOrigin else {
+                        throw BluefinError.message("YouTube browsing is currently unavailable.")
+                    }
+                    fields["publicOrigin"] = origin
+                    page = try await RustBridge.call("youtubePublicBrowse", fields: fields)
+                }
                 try Task.checkCancellation()
-                guard canOpen() else { throw CancellationError() }
+                guard canOpen(), store.accountContext == account,
+                      (store.session != nil && !store.preview) == paired else { throw CancellationError() }
                 return page
             }
         }

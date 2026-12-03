@@ -79,7 +79,7 @@ fn validate_device_link_fields(v: &Value, op: &str) -> Result<(), String> {
         "meshIdentityCreate" => &[],
         "meshInviteDecode" => &["code"],
         "meshInviteQr" => &["code", "appearance"],
-        "meshDeviceLinkIssue" => &["deviceSeed", "requestId", "relayAllowlist"],
+        "meshDeviceLinkIssue" => &["deviceSeed", "requestId", "relayAllowlist", "lifetimeSeconds"],
         "meshDeviceLinkStatus" => &["deviceSeed", "requestId"],
         "meshDeviceLinkRetire" => &["deviceSeed", "requestId", "savedPeer"],
         "meshDeviceLinkClaimPrepare"
@@ -113,6 +113,7 @@ fn owned_audio_operation(op: &str) -> bool {
             | "peerMediaOpen"
             | "peerMediaRead"
             | "peerMediaRecipient"
+            | "peerMediaShares"
     )
 }
 fn validate_owned_audio_fields(v: &Value, op: &str) -> Result<(), String> {
@@ -138,7 +139,7 @@ fn validate_owned_audio_fields(v: &Value, op: &str) -> Result<(), String> {
         ],
         "peerMediaOpen" => &["deviceSeed", "share", "relayAllowlist"],
         "peerMediaRead" => &["handle", "offset", "count"],
-        "peerMediaRecipient" => &["deviceSeed"],
+        "peerMediaRecipient" | "peerMediaShares" => &["deviceSeed"],
         _ => return Err("Unsupported local song operation".into()),
     };
     if v.as_object()
@@ -168,18 +169,57 @@ fn validate_owned_audio_fields(v: &Value, op: &str) -> Result<(), String> {
     Ok(())
 }
 fn peer_media_cleanup_operation(op: &str) -> bool {
-    matches!(op, "peerMediaClose" | "peerMediaRevoke")
+    matches!(
+        op,
+        "peerMediaClose" | "peerMediaRevoke" | "peerMediaRevokePeer"
+    )
+}
+fn mesh_protocol_fields(op: &str) -> Option<&'static [&'static str]> {
+    Some(match op {
+        "meshProtocolsStart" => &["relayAllowlist"],
+        "meshProtocolsPeers" => &["peers"],
+        "meshProtocolsJoin" => &["topic", "peerEndpoints"],
+        "meshProtocolsLeave" => &["topic"],
+        "meshProtocolsEvents" => &["after"],
+        "meshProtocolsNotify" => &["topic", "notice"],
+        "meshProtocolsImport" => &["data"],
+        "meshProtocolsGrant" => &["peerEndpoint", "hash", "expiresMs", "transferBudgetBytes"],
+        "meshProtocolsFetch" => &["share", "offset"],
+        "meshProtocolsRevoke" => &["grantId"],
+        "meshProtocolsRevokePeer" => &["peerEndpoint"],
+        "meshProtocolsLanAdvertise" => &[],
+        "meshProtocolsLanProbe" => &["txt", "addresses"],
+        "meshProtocolsStatus" | "meshProtocolsNetworkChanged" | "meshProtocolsStop" => &[],
+        _ => return None,
+    })
+}
+fn validate_mesh_protocol_fields(v: &Value, op: &str) -> Result<(), String> {
+    let allowed = mesh_protocol_fields(op).ok_or("Unsupported mesh protocol operation")?;
+    let object = v.as_object().ok_or("Invalid request object")?;
+    if !object.get("deviceSeed").is_some_and(Value::is_string)
+        || object.keys().any(|key| {
+            !matches!(key.as_str(), "operation" | "clientPlatform" | "deviceSeed")
+                && !allowed.contains(&key.as_str())
+        })
+    {
+        return Err("Mesh protocols accept only protected installation identity and explicit peer/resource fields".into());
+    }
+    Ok(())
 }
 fn validate_peer_cleanup_fields(v: &Value, op: &str) -> Result<(), String> {
-    let field = match op {
-        "peerMediaClose" => "handle",
-        "peerMediaRevoke" => "grantId",
+    let fields: &[&str] = match op {
+        "peerMediaClose" => &["handle"],
+        "peerMediaRevoke" => &["grantId"],
+        "peerMediaRevokePeer" => &["deviceSeed", "peer"],
         _ => return Err("Unsupported peer cleanup operation".into()),
     };
     if v.as_object()
         .ok_or("Invalid request object")?
         .keys()
-        .any(|key| !matches!(key.as_str(), "operation" | "clientPlatform") && key != field)
+        .any(|key| {
+            !matches!(key.as_str(), "operation" | "clientPlatform")
+                && !fields.contains(&key.as_str())
+        })
     {
         return Err("Peer cleanup accepts only its exact resource identity".into());
     }
@@ -242,6 +282,8 @@ fn call_with_admission(
     if matches!(
         operation,
         "meshNativeCreate"
+            | "meshNativeRequestAccess"
+            | "meshNativeApprovalStatus"
             | "meshNativeInspect"
             | "meshNativeStep"
             | "meshNativeCallback"
@@ -317,6 +359,15 @@ fn dispatch(input: &str) -> Value {
             // Resource release remains available while ordinary account admission is closed.
             return bluefin_apple_core::call(&v);
         }
+        if mesh_protocol_fields(&operation).is_some() {
+            validate_mesh_protocol_fields(&v, &operation)?;
+            // The shared installation runtime owns admission and cancellation.
+            // Remove only JNI's own decoration; never forward account authority.
+            v.as_object_mut()
+                .ok_or("Invalid request object")?
+                .remove("clientPlatform");
+            return bluefin_apple_core::call(&v);
+        }
         call_with_admission(&v, &CALL, bluefin_apple_core::call)
     })();
     match result {
@@ -375,7 +426,19 @@ pub extern "system" fn Java_org_bluefin_android_NativeCore_invoke(
             .map_err(|_| "Invalid JNI string")?
             .into();
         let output = dispatch(&raw).to_string();
-        if output.len() > MAX_OUTPUT {
+        let limit = if output.len() > MAX_OUTPUT {
+            serde_json::from_str::<Value>(&raw)
+                .ok()
+                .map(|value| {
+                    bluefin_apple_core::response_size_limit(
+                        value["operation"].as_str().unwrap_or_default(),
+                    )
+                })
+                .unwrap_or(MAX_OUTPUT)
+        } else {
+            MAX_OUTPUT
+        };
+        if output.len() > limit {
             return Err("Response too large");
         }
         env.new_string(output)
@@ -499,7 +562,11 @@ mod tests {
 
     #[test]
     fn peer_cleanup_is_exact_and_independent_of_account_admission() {
-        for (op, field) in [("peerMediaClose", "handle"), ("peerMediaRevoke", "grantId")] {
+        for (op, field) in [
+            ("peerMediaClose", "handle"),
+            ("peerMediaRevoke", "grantId"),
+            ("peerMediaRevokePeer", "peer"),
+        ] {
             assert!(peer_media_cleanup_operation(op));
             let value = json!({"operation":op, field:"fixture", "token":"private"});
             let reply = dispatch(&value.to_string());
@@ -512,6 +579,40 @@ mod tests {
         assert!(!peer_media_cleanup_operation("peerMediaRead"));
         assert!(!peer_media_cleanup_operation("peerMediaShare"));
         assert!(!peer_media_cleanup_operation("peerMediaCloseAll"));
+    }
+    #[test]
+    fn mesh_protocols_reject_account_authority_before_native_admission() {
+        for operation in [
+            "meshProtocolsStart",
+            "meshProtocolsPeers",
+            "meshProtocolsJoin",
+            "meshProtocolsLeave",
+            "meshProtocolsStatus",
+            "meshProtocolsEvents",
+            "meshProtocolsNotify",
+            "meshProtocolsImport",
+            "meshProtocolsGrant",
+            "meshProtocolsFetch",
+            "meshProtocolsRevoke",
+            "meshProtocolsRevokePeer",
+            "meshProtocolsNetworkChanged",
+            "meshProtocolsStop",
+            "meshProtocolsLanAdvertise",
+            "meshProtocolsLanProbe",
+        ] {
+            assert!(mesh_protocol_fields(operation).is_some());
+            let valid = json!({"operation":operation,"deviceSeed":"01".repeat(32),"clientPlatform":"android"});
+            assert!(validate_mesh_protocol_fields(&valid, operation).is_ok());
+            for field in ["token", "server", "accountId", "libraryRoot", "headers"] {
+                let mut invalid = valid.clone();
+                invalid[field] = json!("private");
+                assert!(validate_mesh_protocol_fields(&invalid, operation).is_err());
+            }
+            assert!(
+                validate_mesh_protocol_fields(&json!({"operation":operation}), operation).is_err()
+            );
+        }
+        assert!(mesh_protocol_fields("meshProtocolsDeleteAll").is_none());
     }
     #[test]
     fn device_link_cleanup_is_independent_and_rejects_account_authority() {
@@ -729,6 +830,7 @@ mod owned_audio_contract_tests {
             "peerMediaOpen",
             "peerMediaRead",
             "peerMediaRecipient",
+            "peerMediaShares",
         ] {
             assert!(owned_audio_operation(operation));
             assert!(validate_owned_audio_fields(

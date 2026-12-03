@@ -56,11 +56,12 @@ struct BluefinMusicOffer: Codable, Sendable {
     private static var invalid: BluefinError { .message("Enter a valid Bluefin shared song code.") }
 }
 
-struct BluefinMusicShare {
+struct BluefinMusicShare: Identifiable {
     let offer: BluefinMusicOffer
     let recipient: BluefinDevicePeer
     let code: String
     let expiresAt: Date
+    var id: String { offer.share.grantID.map { String(format: "%02x", $0) }.joined() }
     var isCurrent: Bool { expiresAt > .now }
 }
 
@@ -164,7 +165,7 @@ struct BluefinShareMusicView: View {
 
     var body: some View {
         List {
-            if let active = links.musicShare, active.recipient == peer {
+            ForEach(links.musicShares(for: peer)) { active in
                 Section("Sharing with Bluefin \(peer.id.prefix(8).uppercased())") {
                     Text(active.offer.item.title)
                     if active.isCurrent {
@@ -181,26 +182,24 @@ struct BluefinShareMusicView: View {
                             }
                         }
                     }
-                    Button("Stop sharing") { change { try await links.stopSharingMusic() } }
-                        .disabled(links.sharingMusic)
-                }
-            } else if links.musicShare?.isCurrent == true {
-                Text("Stop the current track share before starting another.")
-            } else {
-                Section("Choose a song") {
-                    if library.catalog?.items.isEmpty != false && !library.busy {
-                        Text("Import an audio file to share it with this device.").foregroundStyle(.secondary)
-                    }
-                    ForEach(library.catalog?.items.filter {
-                        query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)
-                    } ?? []) { track in
-                        Button { candidate = track } label: {
-                            Label(track.title, systemImage: "music.note")
-                        }.disabled(links.sharingMusic || library.busy)
-                    }
+                    Button("Stop sharing") {
+                        change { try await links.stopSharingMusic(grantID: active.offer.share.grantID) }
+                    }.disabled(links.revokingMusic.contains(active.id))
                 }
             }
-            if links.sharingMusic { ProgressView("Updating share") }
+            Section("Choose a song") {
+                if library.catalog?.items.isEmpty != false && !library.busy {
+                    Text("Import an audio file to share it with this device.").foregroundStyle(.secondary)
+                }
+                ForEach(library.catalog?.items.filter {
+                    query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)
+                } ?? []) { track in
+                    Button { candidate = track } label: {
+                        Label(track.title, systemImage: "music.note")
+                    }.disabled(links.changingMusic(for: peer) || library.busy)
+                }
+            }
+            if links.changingMusic(for: peer) { ProgressView("Updating share") }
             if let issue { Text(issue).foregroundStyle(.secondary) }
         }
         .bluefinScreenSurface()

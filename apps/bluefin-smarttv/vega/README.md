@@ -40,6 +40,21 @@ library and directory plans can use clear HLS on the exact admitted HTTPS
 origin. Encrypted manifests, credential-bearing addresses and cross-origin
 HLS children are rejected.
 
+## Library account over PQ
+
+Connect a library with a device code from a signed-in Bluefin app, or display
+an approval QR and approve this TV from the other app. Resume uses the same
+saved request and installation identity. The native Rust owner sends library,
+queue, artwork, playback and connected-NAS commands over its pinned PQ account.
+The UI receives an opaque session handle, never a bearer or selectable server.
+Library access remains available when a deployment cannot offer TV playback.
+
+The account's `/data/bluefin-native-account` vault and the standalone device
+vault are distinct authorities. Signing out closes library access. Removing
+a directly linked device or revoking its resources happens in Connect. These
+app-private files use private permissions and an exclusive revision journal;
+this is not a hardware-keystore claim. See the exact [TV account boundary](../../../docs/bluefin/tv-pq-account.md).
+
 ## Private package configuration
 
 The public source ships public-service.json as schema1 with base null.
@@ -77,8 +92,8 @@ Connect from the catalog or app header, then select the Bluefin fin for a
 one-use device code. Scan it on another Bluefin installation or enter a
 code manually. Vega uses the shared Rust fin-and-wave QR renderer and the
 existing mutually authenticated device-link protocol. A confirmed device is
-saved before acknowledging the other installation. Expiration, leaving Connect,
-and suspension hide the code and attempt to retire its listener. Interrupted
+saved before acknowledging the other installation. Expiration and leaving Connect
+hide the code and attempt to retire its pairing listener. Interrupted
 claims retain their request ID and can resume. Remove a saved device in the
 linked-device list. A media-server account has its own separate entry point.
 
@@ -94,9 +109,34 @@ The public build uses a direct route with an empty relay allowlist.
 
 The package needs the matching PIC `libbluefin_universal.a` built with native
 UI features disabled. See [Vega native build](../../../docs/bluefin/vega-build.md)
-for the expected input and remaining checks. The shared owner retains its
-peer-resource retirement logic. Vega's Connect panel does not expose peer
-audio playback or a picker for independently owned tracks.
+for the expected input and remaining checks. The active app owns one native
+controller. Hiding Connect retires its displayed pairing code and current
+playback while keeping outgoing shares and mesh protocols available. App
+suspension shuts the owner down; resuming restores saved peers, routes and
+explicit group choices. It does not restore expired or retired resource grants.
+
+## Mesh groups and blobs
+
+The Connect panel shows actual peer connection phases and route errors, plus
+network retry and pause/resume controls. Notification groups require an explicit
+linked-member roster. Create a group or enter its `BFG1-` code, choose members,
+and approve it locally. Editing the roster, leaving a group or forgetting a peer
+removes that permission. A received change notice grants no resource access.
+
+Import text or a regular, independently owned `bluefin-import-*` file already
+provisioned in the app's private storage. Imports are bounded to 32 KiB; symlinks,
+non-files and parent paths are rejected. Select a directly linked recipient to
+create a ten-minute `BFB1-` blob grant. Each grant can be shown or revoked
+independently. Receives verify Bao content through the shared PQ channel and
+accept up to 4 MiB, including valid empty blobs. An explicit Save writes the
+verified result to a new private `bluefin-received-<hash>.bin` file without
+overwriting existing files. Vega has no integrated external file picker.
+
+Temporary source imports and grants retire when the mesh is paused or the app
+suspends. Revocation prevents future reads; it cannot erase copies already
+received. Large audio uses the separate shared-music controls, with explicit
+per-recipient grants and independent playback cleanup. The same common Rust
+manager supplies the native desktop, browser and Vega protocol decisions.
 
 ## All sports and leagues
 

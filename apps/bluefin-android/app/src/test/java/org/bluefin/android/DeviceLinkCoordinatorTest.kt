@@ -27,6 +27,7 @@ class DeviceLinkCoordinatorTest {
     private inner class Port : DeviceLinkPort {
         var identityCalls = 0
         var issueCalls = 0
+        val issuedLifetimes = mutableListOf<DeviceLinkCodeLifetime>()
         var loseIssue = false
         var inspectionService = "bluefin/device-link/2"
         var statusReply = DeviceLinkReply("issued", invitation = invite)
@@ -40,9 +41,10 @@ class DeviceLinkCoordinatorTest {
         val appearances = mutableListOf<Boolean>()
         override fun identity(): String { identityCalls++; return seed }
         override fun inspect(code: String) = DeviceLinkInspection(invite.code, inspectionService, invite.expiresAtUnixMs)
-        override fun issue(seed: String, requestId: String): DeviceLinkReply {
+        override fun issue(seed: String, requestId: String, lifetime: DeviceLinkCodeLifetime): DeviceLinkReply {
             assertEquals(this@DeviceLinkCoordinatorTest.seed, seed); assertTrue(deviceLinkRequestId(requestId))
             issueCalls++
+            issuedLifetimes += lifetime
             if (loseIssue) error("Synthetic lost Issue reply")
             return statusReply
         }
@@ -69,6 +71,19 @@ class DeviceLinkCoordinatorTest {
         var counter = 1
         return DeviceLinkCoordinator(DeviceLinkLedger(store), port, clock = { 1_000 },
             requestId = { ("%032x").format(counter++) }, automaticObservation = false)
+    }
+
+    @Test fun selectingALifetimeDoesNotReplaceAnExistingCode() = runBlocking {
+        val store = Store()
+        val port = Port()
+        val state = coordinator(store, port)
+
+        val issued = state.showCode(DeviceLinkCodeLifetime.TwoHours)
+        val same = state.showCode(DeviceLinkCodeLifetime.FifteenMinutes)
+
+        assertEquals(listOf(DeviceLinkCodeLifetime.TwoHours), port.issuedLifetimes)
+        assertEquals(invite, issued.invitation)
+        assertEquals(issued.invitation, same.invitation)
     }
 
     @Test fun lostIssueReplyRecoversTheSamePendingRequestWithoutAnotherIssue() = runBlocking {
@@ -245,5 +260,17 @@ class DeviceLinkCoordinatorTest {
         assertTrue(runCatching { DeviceLinkReply.parse(JSONObject().put("state", "issued"), true) }.isFailure)
         assertTrue(runCatching { DeviceLinkReply.parse(JSONObject().put("state", "unavailable").put("peer", peer.json()), true) }.isFailure)
         assertTrue(runCatching { DeviceLinkReply.parse(JSONObject().put("state", "used").put("peer", peer.json()).put("replaceable", "true"), true) }.isFailure)
+    }
+
+    @Test fun exactConfirmedRoutesAreSavedWithThePeerBeforeAcknowledgement() = runBlocking {
+        val store = Store(); val port = Port()
+        val route = DevicePeerRoute(peer, directAddresses = listOf("192.168.1.5:43210"))
+        port.claimReplies["meshDeviceLinkClaimConfirm"] = DeviceLinkReply("confirmed", peer, peerAddress = route)
+        port.beforeClaim = { operation, _ ->
+            if (operation == "meshDeviceLinkClaimAcknowledge") assertEquals(listOf(route), store.profile()!!.peerRoutes)
+        }
+        coordinator(store, port).receive(invite.code)
+        assertEquals(listOf(route), store.profile()!!.peerRoutes)
+        assertEquals(listOf(peer), store.profile()!!.peers)
     }
 }

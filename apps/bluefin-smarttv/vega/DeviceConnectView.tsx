@@ -1,9 +1,9 @@
 import React, {useEffect, useState} from 'react';
 import {AppState, Image, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View} from 'react-native';
-import {createDeviceLinks, maxAudioCode, maxDeviceCode} from './device-connect.mjs';
-import {connectPort} from './NativeBluefinVegaConnect';
+import {codeWindows, maxAudioCode, maxDeviceCode} from './device-connect.mjs';
+import {deviceLinks as links} from './DeviceConnectOwner';
+import {MeshProtocolsView} from './MeshProtocolsView';
 
-const links = createDeviceLinks(connectPort);
 export const connectMark = {
   light: require('./assets/image/bluefin-light.png'),
   dark: require('./assets/image/bluefin-dark.png'),
@@ -26,6 +26,7 @@ export function DeviceConnectView({appearance, palette, onBack, onAccount, conne
   const [state, setState] = useState(links.snapshot());
   const [focused, setFocused] = useState('');
   const [typed, setTyped] = useState('');
+  const [codeWindow, setCodeWindow] = useState(1800);
   const [showText, setShowText] = useState(false);
   const [audioCode, setAudioCode] = useState('');
   const [filename, setFilename] = useState('');
@@ -35,24 +36,22 @@ export function DeviceConnectView({appearance, palette, onBack, onAccount, conne
   const [paused, setPaused] = useState(false);
   const [clock, setClock] = useState(Date.now());
   const {height, width} = useWindowDimensions();
+  const canIssue = state.ready && !state.busy && !state.issuer && !state.claim;
   const imageSide = Math.max(120, Math.min(380, height * 0.48, width - 70));
 
   useEffect(() => {
     const unsubscribe = links.subscribe(setState);
-    return () => { unsubscribe(); void links.deactivate(); };
+    return () => { unsubscribe(); void links.hide(); };
   }, []);
 
   useEffect(() => {
     if (AppState.currentState === 'active') void links.activate(appearance);
     const listener = AppState.addEventListener('change', next => {
-      if (next === 'active') {
-        void links.activate(appearance);
-      } else {
+      if (next !== 'active') {
         setShowText(false);
         setTyped('');
         setAudioCode('');
         setVisibleOffer('');
-        void links.deactivate();
       }
     });
     return () => listener.remove();
@@ -61,7 +60,6 @@ export function DeviceConnectView({appearance, palette, onBack, onAccount, conne
   useEffect(() => {
     const id = setInterval(() => {
       setClock(Date.now());
-      if (AppState.currentState === 'active') void links.refresh();
     }, 1200);
     return () => clearInterval(id);
   }, []);
@@ -116,16 +114,29 @@ export function DeviceConnectView({appearance, palette, onBack, onAccount, conne
         <Text style={{color: palette.text, fontSize: 20}}>Scan with Bluefin Connect on the other device.</Text>
         {button(showText ? 'Hide connection code' : 'Show connection code', () => setShowText(!showText))}
         {showText && <Text selectable style={{color: palette.text, fontSize: 16, padding: 10}}>{current.code}</Text>}
-      </> : <Pressable accessibilityRole="button" accessibilityLabel="Create a one-use device code" focusable
-        accessibilityState={{disabled: !state.ready || state.busy || state.issuer || Boolean(state.claim)}}
-        hasTVPreferredFocus={state.ready && !state.issuer && !state.claim}
-        disabled={!state.ready || state.busy || state.issuer || Boolean(state.claim)} onPress={() => { void links.issue(); }}
+      </> : <>
+      <Pressable accessibilityRole="button" accessibilityLabel="Create a one-use device code" focusable
+        accessibilityState={{disabled: !canIssue}}
+        hasTVPreferredFocus={canIssue}
+        disabled={!canIssue} onPress={() => { void links.issue(codeWindow); }}
         onFocus={() => setFocused('fin')} onBlur={() => setFocused(value => value === 'fin' ? '' : value)}
         style={{padding: 18, borderWidth: 3, borderRadius: 14, alignItems: 'center',
           borderColor: focused === 'fin' ? palette.accent : palette.line}}>
         <Image source={connectMark[appearance]} resizeMode="contain" style={{width: imageSide * 0.5, height: imageSide * 0.5}} />
         <Text style={{color: palette.text, marginTop: 12, fontSize: 20}}>Create a one-use code</Text>
-      </Pressable>}
+      </Pressable>
+      {canIssue && <View style={{alignItems: 'center'}}>
+        <Text style={{color: palette.text, fontSize: 18}}>Code expires after</Text>
+        <View style={{flexDirection: 'row', flexWrap: 'wrap'}}>
+          {codeWindows.map(({seconds, label}) => <Pressable key={seconds} accessibilityRole="radio"
+            accessibilityState={{checked: codeWindow === seconds}} focusable onPress={() => setCodeWindow(seconds)}
+            onFocus={() => setFocused(label)} onBlur={() => setFocused(value => value === label ? '' : value)}
+            style={{padding: 12, borderWidth: 2, borderColor: focused === label ? palette.accent : palette.line}}>
+            <Text style={{color: palette.text, fontWeight: codeWindow === seconds ? 'bold' : 'normal'}}>{label}</Text>
+          </Pressable>)}
+        </View>
+      </View>}
+      </>}
       {state.issuer && button('Retire this code', () => { void links.cancel(); }, state.busy)}
     </View>
 
@@ -160,6 +171,8 @@ export function DeviceConnectView({appearance, palette, onBack, onAccount, conne
       {button('Remove device ' + id.slice(0, 8), () => { void links.forget(id); },
         state.busy || state.issuer || Boolean(state.claim))}
     </View>)}
+    <MeshProtocolsView state={state.protocols} peers={state.peers} saved={state.savedBlob ?? null}
+      ready={state.ready} palette={palette} clock={clock} />
     {state.peers.length > 0 && <>
       <Text accessibilityRole="header" style={{color: palette.text, fontSize: 24, marginTop: 16}}>Shared music</Text>
       <TextInput accessibilityLabel="Shared song code" placeholder="Shared song code" value={audioCode}
@@ -174,7 +187,7 @@ export function DeviceConnectView({appearance, palette, onBack, onAccount, conne
       }, !state.ready || state.busy || Boolean(output) || !audioCode.trim())}
       {state.receivedAudio && <Text style={{color: palette.text, fontSize: 20}}>{state.receivedAudio.title}</Text>}
       {state.receivedAudio && !output && button('Play shared song', () => { void links.playAudio(); },
-        state.busy || state.issuer || Boolean(state.claim || state.sharedAudio))}
+        state.busy)}
       {output && <View style={{flexDirection: 'row', flexWrap: 'wrap'}}>
         {playing && button(paused ? 'Resume shared song' : 'Pause shared song', () => {
           const next = !paused;
@@ -192,15 +205,16 @@ export function DeviceConnectView({appearance, palette, onBack, onAccount, conne
         onChangeText={setFilename} maxLength={99} autoCapitalize="none" autoCorrect={false}
         selectionColor={palette.accent} placeholderTextColor={palette.muted}
         style={{color: palette.text, borderColor: palette.line, borderWidth: 2, minHeight: 52, marginVertical: 8, padding: 12}} />
-      {state.sharedAudio && state.sharedAudio.expires > clock ? <>
-        <Text style={{color: palette.text, fontSize: 20}}>{state.sharedAudio.title}</Text>
-        {button(visibleOffer === state.sharedAudio.id ? 'Hide song code' : 'Show song code',
-          () => setVisibleOffer(visibleOffer ? '' : state.sharedAudio?.id ?? ''))}
-        {visibleOffer === state.sharedAudio.id && <Text selectable style={{color: palette.text}}>{state.sharedAudio.code}</Text>}
-        {button('Stop sharing this song', () => { if (state.sharedAudio) void links.revokeAudio(state.sharedAudio.id); }, state.busy)}
-      </> : state.peers.map(id => button('Share with ' + id.slice(0, 8),
+      {(state.sharedAudio ?? []).filter(song => song.expires > clock).map(song => <View key={song.id}>
+        <Text style={{color: palette.text, fontSize: 20}}>{song.title} → {song.recipient.slice(0, 8)}</Text>
+        {button(visibleOffer === song.id ? 'Hide song code' : 'Show song code',
+          () => setVisibleOffer(visibleOffer === song.id ? '' : song.id))}
+        {visibleOffer === song.id && <Text selectable style={{color: palette.text}}>{song.code}</Text>}
+        {button('Stop sharing this song', () => { void links.revokeAudio(song.id); }, state.busy)}
+      </View>)}
+      {state.peers.map(id => button('Share with ' + id.slice(0, 8),
         () => { setVisibleOffer(''); void links.shareAudio(id, filename); },
-        !state.ready || state.busy || state.issuer || Boolean(state.claim || output) || !filename.trim()))}
+        !state.ready || state.busy || !filename.trim()))}
     </>}
     <Text style={{color: palette.muted, fontSize: 17, marginTop: 12}}>A link by itself does not grant access to either device’s library.</Text>
   </ScrollView>;

@@ -6,14 +6,15 @@ enum BluefinQrAppearance: String, CaseIterable, Hashable, Sendable {
     case light, dark
 }
 
-/// The decoded display image and the unchanged Rust PNG used for export.
+/// Native vector artwork, plus the unchanged Rust PNG for callers and image export.
 struct BluefinQrImage {
     let image: CGImage
     let png: Data
+    let vector: BluefinQrDrawing
 }
 
 enum RustBridge {
-    private static let cleanupOperations: Set<String> = ["releasePlayback", "stopPlaybackProxy", "downloadCancel", "freeLibraryCancel", "meshDeviceLinkRetire", "cancelKaraokePreparation", "meshCloseResources", "meshSuspendResources", "meshLocalSignOut", "meshRevoke", "retirePreviousServerSession", "peerMediaClose", "peerMediaRevoke", "peerStorageStop", "peerStorageRevokePeer"]
+    private static let cleanupOperations: Set<String> = ["releasePlayback", "stopPlaybackProxy", "downloadCancel", "freeLibraryCancel", "meshDeviceLinkRetire", "meshApprovalReturnCancel", "cancelKaraokePreparation", "meshCloseResources", "meshSuspendResources", "meshLocalSignOut", "meshRevoke", "retirePreviousServerSession", "peerMediaClose", "peerMediaRevoke", "peerMediaRevokePeer", "peerStorageStop", "peerStorageRevokePeer", "meshProtocolsRevoke", "meshProtocolsRevokePeer", "meshProtocolsLeave", "meshProtocolsStop", "meshProtocolsNetworkChanged"]
 
     private enum MeshOwnerOperation: String {
         case admit = "meshSessionAdmit", capture = "meshSessionOwner"
@@ -92,6 +93,19 @@ enum RustBridge {
         request["operation"] = operation
         let approvedRelays = Bundle.main.object(forInfoDictionaryKey: "BluefinMeshRelayAllowlist") as? [String] ?? []
         switch operation {
+        case "connectedLibraryDevice":
+            guard let session, session.meshSessionId != nil, session.token.isEmpty, !session.allowHttp else {
+                throw BluefinError.message("Connect this library through Bluefin Connect before managing its device.")
+            }
+            request["relayAllowlist"] = approvedRelays
+        case "meshProtocolsStart":
+            guard session == nil else { throw BluefinError.message("Device mesh services cannot use an account connection.") }
+            request["relayAllowlist"] = approvedRelays
+        case "meshProtocolsPeers", "meshProtocolsJoin", "meshProtocolsLeave", "meshProtocolsStatus",
+             "meshProtocolsEvents", "meshProtocolsNotify", "meshProtocolsImport", "meshProtocolsGrant",
+             "meshProtocolsFetch", "meshProtocolsRevoke", "meshProtocolsRevokePeer", "meshProtocolsNetworkChanged", "meshProtocolsStop",
+             "meshProtocolsLanAdvertise", "meshProtocolsLanProbe", "meshProtocolsLanProbeDarwin":
+            guard session == nil else { throw BluefinError.message("Device mesh services cannot use an account connection.") }
         case "localAssistPrepare", "localAssistComplete", "localAssistCancel":
             guard session == nil else {
                 throw BluefinError.message("Local assistance cannot use an account connection.")
@@ -183,7 +197,7 @@ enum RustBridge {
         }.value
         // Pairing/retirement receipts and local-assistance tickets reach their caller
         // after cancellation so it can persist or release the exact result.
-        if Task.isCancelled && !cleanupOperations.contains(operation) && !["meshBegin", "meshDeviceEnroll", "meshFinish", "meshStatus", "meshDeviceLinkIssue", "meshDeviceLinkClaimPrepare", "meshDeviceLinkClaimConfirm", "meshDeviceLinkClaimAcknowledge", "localAssistPrepare", "peerMediaOpen", "peerMediaShare"].contains(operation) {
+        if Task.isCancelled && !cleanupOperations.contains(operation) && !["meshBegin", "meshDeviceEnroll", "meshFinish", "meshStatus", "meshDeviceLinkIssue", "meshDeviceLinkClaimPrepare", "meshDeviceLinkClaimConfirm", "meshDeviceLinkClaimAcknowledge", "localAssistPrepare", "peerMediaOpen", "peerMediaShare", "meshProtocolsStart", "meshProtocolsImport", "meshProtocolsGrant"].contains(operation) {
             if operation == "playback" { try await cleanupPlaybackResponse(response, session: session) }
             throw CancellationError()
         }
@@ -196,6 +210,7 @@ enum RustBridge {
 
     private struct QrImage: Decodable, Sendable {
         let pngBase64: String
+        let vector: BluefinQrVector
     }
 
     /// Render an already-issued connection payload through the shared Rust brand.
@@ -225,7 +240,7 @@ enum RustBridge {
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw BluefinError.message("The connection image could not be displayed.")
         }
-        return BluefinQrImage(image: image, png: data)
+        return BluefinQrImage(image: image, png: data, vector: try BluefinQrDrawing(response.vector))
     }
 
     static func notify(_ operation: String, session: AccountSession, fields: [String: Any] = [:]) async throws {

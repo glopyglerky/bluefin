@@ -14,6 +14,10 @@ import org.junit.Assert.*
 import org.junit.Test
 import javax.crypto.KeyGenerator
 
+private fun fixtureMeshCoordinator(store: MeshStore, request: (String, JSONObject) -> JSONObject,
+    activate: (Account) -> Unit, active: () -> Account?) =
+    MeshCoordinator(store, request, activate, active, installationSeed = { "1".repeat(64) })
+
 /** Storage/effect seam tests; Rust owns the actual protocol transition validation. */
 class MeshOwnershipTest {
     private val attempt = "a".repeat(64)
@@ -98,7 +102,7 @@ class MeshOwnershipTest {
 
     @Test fun aFailedInitialWriteNeverStartsBegin() {
         val store = Store().apply { failWrite = 1 }; val native = Native()
-        val coordinator = MeshCoordinator(store, native::call, { error("No activation") }, { null })
+        val coordinator = fixtureMeshCoordinator(store, native::call, { error("No activation") }, { null })
         assertTrue(runCatching { coordinator.begin("synthetic", "") }.isFailure)
         assertEquals(listOf("meshNativeCreate"), native.operations)
         assertNull(store.record.journal)
@@ -106,7 +110,7 @@ class MeshOwnershipTest {
 
     @Test fun aPreparedFinishMustBeDurableBeforeAnySubmission() {
         val store = Store(MeshRecord(1, journal().toString())).apply { failWrite = 1 }; val native = Native()
-        val coordinator = MeshCoordinator(store, native::call, { error("No activation") }, { null })
+        val coordinator = fixtureMeshCoordinator(store, native::call, { error("No activation") }, { null })
         assertTrue(runCatching { coordinator.advance("proceed", attempt) }.isFailure)
         assertTrue(native.sent.isEmpty())
         assertFalse(JSONObject(store.record.journal!!).has("finish"))
@@ -115,12 +119,12 @@ class MeshOwnershipTest {
     @Test fun restartReplaysTheExactFinishAfterALostReply() {
         val store = Store(MeshRecord(1, journal().toString())); val native = Native().apply { loseFinish = true }
         var active: Account? = null
-        val first = MeshCoordinator(store, native::call, { active = it }, { active })
+        val first = fixtureMeshCoordinator(store, native::call, { active = it }, { active })
         assertTrue(runCatching { first.advance("proceed", attempt) }.isFailure)
         assertNull(active)
         val exact = JSONObject(store.record.journal!!).getJSONObject("finish").toString()
         assertEquals(listOf(exact), native.sent)
-        val restarted = MeshCoordinator(store, native::call, { active = it }, { active })
+        val restarted = fixtureMeshCoordinator(store, native::call, { active = it }, { active })
         assertEquals("connected", restarted.advance("resume", attempt).phase)
         assertEquals(listOf(exact, exact), native.sent)
         assertEquals(owner, active); assertNull(store.record.journal); assertNotNull(store.record.session)
@@ -129,7 +133,7 @@ class MeshOwnershipTest {
     @Test fun nativeCredentialMustCommitItsExactFinishBeforeSending() {
         val store = Store(MeshRecord(1, journal().toString())).apply { failWrite = 1 }
         val native = Native()
-        val coordinator = MeshCoordinator(store, native::call, { error("No activation") }, { null })
+        val coordinator = fixtureMeshCoordinator(store, native::call, { error("No activation") }, { null })
         assertTrue(runCatching { coordinator.credential(attempt, 1, """{"type":"public-key","id":"native"}""") }.isFailure)
         assertTrue(native.sent.isEmpty())
         assertFalse(JSONObject(store.record.journal!!).has("finish"))
@@ -139,10 +143,10 @@ class MeshOwnershipTest {
         val store = Store(MeshRecord(1, journal().toString()))
         val native = Native().apply { loseFinish = true }
         var active: Account? = null
-        val first = MeshCoordinator(store, native::call, { active = it }, { active })
+        val first = fixtureMeshCoordinator(store, native::call, { active = it }, { active })
         assertTrue(runCatching { first.credential(attempt, 1, """{"type":"public-key","id":"native"}""") }.isFailure)
         val exact = JSONObject(store.record.journal!!).getJSONObject("finish").toString()
-        val restarted = MeshCoordinator(store, native::call, { active = it }, { active })
+        val restarted = fixtureMeshCoordinator(store, native::call, { active = it }, { active })
         assertEquals("connected", restarted.advance("resume", attempt).phase)
         assertEquals(listOf(exact, exact), native.sent)
         assertEquals(1, native.operations.count { it == "meshNativeCredential" })
@@ -151,7 +155,7 @@ class MeshOwnershipTest {
 
     @Test fun passwordIsNeverWrittenToTheNativeRecoveryJournal() {
         val store = Store(MeshRecord(1, journal().toString()))
-        val coordinator = MeshCoordinator(store, Native()::call, { error("No activation") }, { null })
+        val coordinator = fixtureMeshCoordinator(store, Native()::call, { error("No activation") }, { null })
         coordinator.passkeyOptions(attempt, "fixture-password")
         assertFalse(store.record.json().toString().contains("fixture-password"))
     }
@@ -161,7 +165,7 @@ class MeshOwnershipTest {
         val store = Store(MeshRecord(4, original))
         val native = Native()
         val message = "This connection code expired. Ask for a new code."
-        val coordinator = MeshCoordinator(store, { operation, fields ->
+        val coordinator = fixtureMeshCoordinator(store, { operation, fields ->
             if (operation == "meshNativePasskeyOptions") {
                 assertEquals("fixture-password", fields.getString("password"))
                 native.response(null).apply { getJSONObject("view").put("message", message) }
@@ -183,7 +187,7 @@ class MeshOwnershipTest {
         val original = journal().toString()
         val store = Store(MeshRecord(4, original)).apply { failWrite = 1 }
         val native = Native()
-        val coordinator = MeshCoordinator(store, { operation, fields ->
+        val coordinator = fixtureMeshCoordinator(store, { operation, fields ->
             if (operation == "meshNativePasskeyOptions") native.response(null)
             else native.call(operation, fields)
         }, { error("No activation") }, { null })
@@ -201,7 +205,7 @@ class MeshOwnershipTest {
             val original = journal().put(field, if (field == "signupHandle") "pending-approval" else JSONObject()).toString()
             val store = Store(MeshRecord(4, original))
             val native = Native()
-            val coordinator = MeshCoordinator(store, { operation, fields ->
+            val coordinator = fixtureMeshCoordinator(store, { operation, fields ->
                 if (operation == "meshNativePasskeyOptions") native.response(null)
                 else native.call(operation, fields)
             }, { error("No activation") }, { null })
@@ -227,7 +231,7 @@ class MeshOwnershipTest {
             val original = journal().toString()
             val store = Store(MeshRecord(4, original))
             val native = Native()
-            val coordinator = MeshCoordinator(store, { operation, fields ->
+            val coordinator = fixtureMeshCoordinator(store, { operation, fields ->
                 if (operation == "meshNativePasskeyOptions") native.response(null).also(mutate)
                 else native.call(operation, fields)
             }, { error("No activation") }, { null })
@@ -242,7 +246,7 @@ class MeshOwnershipTest {
         val original = journal().put("nativePasskeyOptions", JSONObject().put("challenge", "original")).toString()
         val store = Store(MeshRecord(4, original))
         val native = Native()
-        val coordinator = MeshCoordinator(store, native::call, { error("No activation") }, { null })
+        val coordinator = fixtureMeshCoordinator(store, native::call, { error("No activation") }, { null })
         val prepared = coordinator.view()
         val replaced = journal().put("nativePasskeyOptions", JSONObject().put("challenge", "replacement")).toString()
         store.compareAndSet(4, replaced, null)
@@ -272,7 +276,7 @@ class MeshOwnershipTest {
             val original = journal().toString()
             val store = Store(MeshRecord(4, original))
             val native = Native()
-            val coordinator = MeshCoordinator(store, { operation, fields ->
+            val coordinator = fixtureMeshCoordinator(store, { operation, fields ->
                 if (operation == "meshNativeStep") native.response(null).also(mutate)
                 else native.call(operation, fields)
             }, { error("No activation") }, { null })
@@ -286,7 +290,7 @@ class MeshOwnershipTest {
         val original = journal().put("completion", JSONObject()).toString()
         val store = Store(MeshRecord(4, original))
         val native = Native()
-        val coordinator = MeshCoordinator(store, { operation, fields ->
+        val coordinator = fixtureMeshCoordinator(store, { operation, fields ->
             if (operation == "meshNativeStep") native.response(null)
             else native.call(operation, fields)
         }, { error("No activation") }, { null })
@@ -300,7 +304,7 @@ class MeshOwnershipTest {
         val native = Native()
         val other = journal("f".repeat(64)).toString()
         native.prepareHook = { store.compareAndSet(1, other, null) }
-        val coordinator = MeshCoordinator(store, native::call, { error("No activation") }, { null })
+        val coordinator = fixtureMeshCoordinator(store, native::call, { error("No activation") }, { null })
         assertTrue(runCatching { coordinator.credential(attempt, 1, """{"type":"public-key","id":"stale"}""") }.isFailure)
         assertTrue(native.sent.isEmpty())
         assertEquals(other, store.record.journal)
@@ -309,7 +313,7 @@ class MeshOwnershipTest {
     @Test fun aLostCompletionCommitCannotActivateAndKeepsRecoveryAuthority() {
         val store = Store(MeshRecord(1, journal().toString())).apply { failWrite = 2 }; val native = Native()
         var activations = 0
-        val coordinator = MeshCoordinator(store, native::call, { activations++ }, { null })
+        val coordinator = fixtureMeshCoordinator(store, native::call, { activations++ }, { null })
         assertTrue(runCatching { coordinator.advance("proceed", attempt) }.isFailure)
         assertEquals(0, activations)
         assertTrue(JSONObject(store.record.journal!!).has("finish"))
@@ -321,7 +325,7 @@ class MeshOwnershipTest {
         val store = Store(MeshRecord(1, journal().toString())); val native = Native()
         val replacement = journal("f".repeat(64)).toString()
         native.prepareHook = { store.compareAndSet(1, replacement, null) }
-        val stale = MeshCoordinator(store, native::call, { error("No activation") }, { null })
+        val stale = fixtureMeshCoordinator(store, native::call, { error("No activation") }, { null })
         assertTrue(runCatching { stale.advance("proceed", attempt) }.isFailure)
         assertTrue(native.sent.isEmpty()); assertEquals(replacement, store.record.journal)
         assertTrue(runCatching { stale.advance("discard", attempt) }.isFailure)
@@ -332,7 +336,7 @@ class MeshOwnershipTest {
         val saved = journal().put("finish", JSONObject().put("signature", "same")).put("completed", true)
         val store = Store(MeshRecord(8, saved.toString(), session().toString())); val native = Native()
         var verified = 0
-        val coordinator = MeshCoordinator(store, native::call, { assertEquals(owner, it); verified++ }, { owner })
+        val coordinator = fixtureMeshCoordinator(store, native::call, { assertEquals(owner, it); verified++ }, { owner })
         assertEquals("connected", coordinator.advance("resume", attempt).phase)
         assertTrue(native.sent.isEmpty()); assertNull(store.record.journal)
         assertEquals(1, verified)
@@ -419,7 +423,7 @@ class MeshOwnershipTest {
             val store = Store(MeshRecord(5, rejectedFinishJournal().toString()))
             val native = RejectionNative(store).apply { this.reason = reason }
             var active: Account? = null
-            val coordinator = MeshCoordinator(store, native::call, { active = it }, { active })
+            val coordinator = fixtureMeshCoordinator(store, native::call, { active = it }, { active })
             val result = coordinator.advance("resume", attempt)
             assertTrue(result.passkeyReset)
             assertFalse(result.needsFinishRetry)
@@ -444,7 +448,7 @@ class MeshOwnershipTest {
         val original = rejectedFinishJournal().toString()
         val store = Store(MeshRecord(5, original))
         val native = RejectionNative(store).apply { loseReply = true }
-        val coordinator = MeshCoordinator(store, native::call, { error("No activation yet") }, { null })
+        val coordinator = fixtureMeshCoordinator(store, native::call, { error("No activation yet") }, { null })
         assertTrue(runCatching { coordinator.advance("resume", attempt) }.isFailure)
         assertEquals(original, store.record.journal)
         assertEquals(0, native.validations)
@@ -460,7 +464,7 @@ class MeshOwnershipTest {
         val original = rejectedFinishJournal().toString()
         val store = Store(MeshRecord(5, original)).apply { failWrite = 1 }
         val native = RejectionNative(store)
-        val coordinator = MeshCoordinator(store, native::call, { error("No activation") }, { null })
+        val coordinator = fixtureMeshCoordinator(store, native::call, { error("No activation") }, { null })
         assertTrue(runCatching { coordinator.advance("resume", attempt) }.isFailure)
         assertEquals(original, store.record.journal)
         assertEquals(1, native.validations)
@@ -483,7 +487,7 @@ class MeshOwnershipTest {
             val original = rejectedFinishJournal().toString()
             val store = Store(MeshRecord(5, original))
             val native = RejectionNative(store).apply { corrupt = mutate }
-            val coordinator = MeshCoordinator(store, native::call, { error("No activation") }, { null })
+            val coordinator = fixtureMeshCoordinator(store, native::call, { error("No activation") }, { null })
             assertTrue(runCatching { coordinator.advance("resume", attempt) }.isFailure)
             assertEquals(original, store.record.journal)
             assertEquals(5L, store.record.revision)
@@ -496,7 +500,7 @@ class MeshOwnershipTest {
             val original = rejectedFinishJournal().toString()
             val store = Store(MeshRecord(5, original))
             val native = RejectionNative(store).apply { genericFailure = !emptyResult }
-            val coordinator = MeshCoordinator(store, { operation, fields ->
+            val coordinator = fixtureMeshCoordinator(store, { operation, fields ->
                 if (operation == "meshNativeStep" && emptyResult) Native().response(null)
                 else native.call(operation, fields)
             }, { error("No activation") }, { null })
@@ -514,7 +518,7 @@ class MeshOwnershipTest {
                 reason = if (terminal == "unavailable") "account_unavailable" else "account_changed"
                 expire = terminal == "expired"
             }
-            val coordinator = MeshCoordinator(store, native::call, { error("No activation") }, { null })
+            val coordinator = fixtureMeshCoordinator(store, native::call, { error("No activation") }, { null })
             val result = coordinator.advance(if (terminal == "discard") "discard" else "resume", attempt)
             assertEquals("empty", result.phase)
             assertFalse(result.pending)
@@ -531,7 +535,7 @@ class MeshOwnershipTest {
             val original = rejectedFinishJournal().toString()
             val store = Store(MeshRecord(5, original))
             val native = RejectionNative(store).apply { reason = "claim_expired"; loseReply = true }
-            val coordinator = MeshCoordinator(store, native::call, { error("Expired claim cannot activate") }, { null })
+            val coordinator = fixtureMeshCoordinator(store, native::call, { error("Expired claim cannot activate") }, { null })
             assertTrue(runCatching { coordinator.advance("resume", attempt) }.isFailure)
             assertEquals(original, store.record.journal)
             assertEquals(0, native.validations)
@@ -554,7 +558,7 @@ class MeshOwnershipTest {
         val original = rejectedFinishJournal().toString()
         val store = Store(MeshRecord(5, original))
         val native = RejectionNative(store).apply { reason = "claim_expired"; loseReply = true }
-        val coordinator = MeshCoordinator(store, native::call, { error("No activation") }, { null })
+        val coordinator = fixtureMeshCoordinator(store, native::call, { error("No activation") }, { null })
         assertTrue(runCatching { coordinator.advance("resume", attempt) }.isFailure)
         assertEquals(original, store.record.journal)
         store.failWrite = 1
@@ -595,7 +599,7 @@ class MeshOwnershipTest {
                     }
                 }
             }
-            val coordinator = MeshCoordinator(store, { operation, fields ->
+            val coordinator = fixtureMeshCoordinator(store, { operation, fields ->
                 if (operation == "meshNativeStep" && field == "generic_used") error("Used")
                 if (operation == "meshNativeStep" && field == "generic_expired") error("Expired")
                 native.call(operation, fields)
@@ -1061,7 +1065,7 @@ class MeshOwnershipTest {
         val exact = journal().put("finish", JSONObject().put("signature", "same")).put("completed", true)
             .put("completion", JSONObject().put("kind", "session").put("id", sessionId).put("userId", owner.userId)).toString()
         val store = Store(MeshRecord(9, exact, session().toString())); val native = Native()
-        val coordinator = MeshCoordinator(store, native::call, { error("Canceled authority must never activate") }, { null })
+        val coordinator = fixtureMeshCoordinator(store, native::call, { error("Canceled authority must never activate") }, { null })
         assertEquals("empty", coordinator.advance("discard", attempt).phase)
         assertNull(store.record.journal); assertNull(store.record.session)
         assertEquals(11L, store.record.revision)
@@ -1069,7 +1073,7 @@ class MeshOwnershipTest {
 
         val other = session().put("serverAddress", JSONObject().put("pin", "another-protected-server")).toString()
         val conflict = Store(MeshRecord(14, exact, other)); val anotherNative = Native()
-        val refused = MeshCoordinator(conflict, anotherNative::call, { error("No activation") }, { null })
+        val refused = fixtureMeshCoordinator(conflict, anotherNative::call, { error("No activation") }, { null })
         assertTrue(runCatching { refused.advance("discard", attempt) }.isFailure)
         assertEquals(other, conflict.record.session)
         assertTrue(JSONObject(conflict.record.journal!!).getBoolean("discardRequested"))

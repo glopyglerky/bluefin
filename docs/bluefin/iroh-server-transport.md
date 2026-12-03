@@ -1,7 +1,7 @@
 # Built-in Iroh media transport
 
 The transport is disabled by default and can be enabled with trusted process
-configuration. It uses a server-only, licensed Iroh 1.4.1 extension enforcing a
+configuration. It uses a licensed Iroh 1.4.2 extension enforcing an opt-in
 fixed network path. Noq rejects changed-address packets before processing their
 application frames. A network change requires a new connection and fresh
 admission; clients cannot retain the previous address's network exemptions.
@@ -48,14 +48,16 @@ Internet accessibility and other host platforms are not acceptance claims.
 
 ## Protocol and authority
 
-The selected graph uses Iroh **1.4.1**, its explicit **tls-ring** provider and
+The selected graph uses Iroh **1.4.2**, its explicit **tls-ring** provider and
 Noq **1.4.0**. The root selects the same licensed modified `noq-proto` path as
 the native transport; there is no second protocol implementation or renamed
-version. The server-only Iroh copy is `vendor/iroh-server-1.4.1`; its provenance,
-licenses, API and update obligations are in `BLUEFIN-SERVER-PATCH.txt`.
+version. The shared Iroh copy is `vendor/iroh-server-1.4.2`; its current source
+and security update are recorded in `BLUEFIN-SECURITY-UPDATE.txt`. The original
+API and update obligations remain in `BLUEFIN-SERVER-PATCH.txt`.
 Its `fixed_path()` builder policy disables ordinary migration, handshake
 migration, multipath and QNT coherently, including replacement server configs.
-No independent client graph or reviewed Noq bytes are changed.
+The native and browser clients select this same Iroh source. The reviewed Noq
+bytes remain unchanged.
 
 ALPN is `bluefin/http/1`. Each pinned connection carries one bidirectional
 stream, one HTTP/1.1 GET or HEAD request with `Host: bluefin`, followed by client

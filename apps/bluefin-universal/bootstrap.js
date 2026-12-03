@@ -46,13 +46,17 @@
       const expected=new URL('./media-worker.js',document.baseURI).href;
       if (navigator.serviceWorker.controller?.scriptURL===expected) return;
       await bounded(navigator.serviceWorker.register(expected),5000,'The encrypted media bridge could not start.');
+      const updating='Close all Bluefin tabs and windows, then reopen Bluefin to finish updating and resume playback.';
+      // A newer page must not force an update over another page's live grants.
+      if (navigator.serviceWorker.controller && navigator.serviceWorker.controller.scriptURL!==expected)
+        throw Error(updating);
       await bounded(new Promise(resolve=>{
         const changed=()=>{if(navigator.serviceWorker.controller?.scriptURL===expected){
           navigator.serviceWorker.removeEventListener('controllerchange',changed);resolve();
         }};
         navigator.serviceWorker.addEventListener('controllerchange',changed);changed();
         setTimeout(()=>navigator.serviceWorker.removeEventListener('controllerchange',changed),5000);
-      }),5000,'The encrypted media bridge did not activate. Reload and resume this connection.');
+      }),5000,updating);
     }
   });
 })();

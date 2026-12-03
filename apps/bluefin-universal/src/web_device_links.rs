@@ -146,6 +146,8 @@ struct Owner {
     remember: bool,
     host: Option<DeviceLinkHost>,
     resources: crate::web_peer_audio::Resources,
+    protocols: crate::mesh_protocols::Manager,
+    protocols_suspended: bool,
 }
 impl Owner {
     async fn open(remember: bool) -> Result<Self> {
@@ -179,6 +181,8 @@ impl Owner {
             remember,
             host: None,
             resources: Default::default(),
+            protocols: Default::default(),
+            protocols_suspended: false,
         };
         if fresh {
             owner.commit(owner.profile.clone()).await?;
@@ -206,10 +210,16 @@ impl Owner {
         };
         let mut status = host.status().map_err(failure)?;
         if let Some(peer) = status.peer {
+            let address = host.peer_address().map_err(failure)?;
             host.seal(None).map_err(failure)?;
-            if !self.profile.peers.contains(&peer) {
-                let mut next = self.profile.clone();
-                next.remember(peer)?;
+            let mut next = self.profile.clone();
+            let mut changed = !next.peers.contains(&peer);
+            next.remember(peer)?;
+            if let Some(address) = address {
+                changed |=
+                    next.remember_route(peer, address.relay_urls, address.direct_addresses)?;
+            }
+            if changed {
                 self.commit(next).await?;
             }
             status = self
@@ -233,6 +243,9 @@ impl Owner {
         let mut value = self.profile.public();
         value["remembered"] = self.remember.into();
         value["resources"] = self.resources.view()?;
+        value["protocols"] = serde_json::to_value(self.protocols.snapshot())
+            .map_err(|_| "The mesh status could not be displayed.")?;
+        value["protocolsSuspended"] = self.protocols_suspended.into();
         if let Some(host) = &self.host {
             let status = host.status().map_err(failure)?;
             value["hostState"] =
@@ -247,16 +260,11 @@ impl Owner {
         }
         Ok(value)
     }
-    async fn issue(&mut self) -> Result<()> {
+    async fn issue(&mut self, lifetime_seconds: u64) -> Result<()> {
         self.reconcile().await?;
         ensure_current()?;
         if self.host.is_some() {
             return Ok(());
-        }
-        if self.resources.busy() {
-            return Err(
-                "Stop sharing or playing the peer song before creating another device code.".into(),
-            );
         }
         if self.profile.pending.is_some() {
             return Err("Finish the saved claim before creating another code.".into());
@@ -271,7 +279,7 @@ impl Owner {
         next.issue = Some(*uuid::Uuid::new_v4().as_bytes());
         self.commit(next).await?;
         ensure_current()?;
-        match DeviceLinkHost::issue(&identity, relay_urls).await {
+        match DeviceLinkHost::issue_with_lifetime(&identity, relay_urls, lifetime_seconds).await {
             Ok(host) => {
                 if let Err(error) = ensure_current() {
                     host.retire().await;
@@ -296,9 +304,6 @@ impl Owner {
     }
     async fn begin(&mut self, code: String) -> Result<()> {
         ensure_current()?;
-        if self.resources.busy() {
-            return Err("Stop the shared song before linking another device.".into());
-        }
         if self.host.is_some() || self.profile.issue.is_some() {
             return Err(
                 "Close this device's displayed code before scanning another device.".into(),
@@ -345,7 +350,8 @@ impl Owner {
             Phase::Confirming => ClaimAction::Confirm,
             Phase::Acknowledging => ClaimAction::Acknowledge,
         };
-        let policy = RelayPolicy::allowlist(relays().await?).map_err(failure)?;
+        let admitted_relays = relays().await?;
+        let policy = RelayPolicy::allowlist(admitted_relays.clone()).map_err(failure)?;
         ensure_current()?;
         let identity = DeviceIdentity::from_seed(self.profile.seed).map_err(failure)?;
         let (state, peer) = claim(
@@ -372,6 +378,18 @@ impl Owner {
             | (Phase::Acknowledging, ClaimState::Pending) => return Ok(()),
             (Phase::Confirming, ClaimState::Confirmed) => {
                 next.remember(peer)?;
+                let relay_hints = pending
+                    .invitation
+                    .relay_urls
+                    .iter()
+                    .filter(|relay| admitted_relays.contains(relay))
+                    .cloned()
+                    .collect();
+                next.remember_route(
+                    peer,
+                    relay_hints,
+                    pending.invitation.direct_addresses.clone(),
+                )?;
                 next.pending
                     .as_mut()
                     .ok_or("The saved claim changed.")?
@@ -386,7 +404,11 @@ impl Owner {
     async fn execute(&mut self, command: Command) -> Result<Value> {
         match command {
             Command::Status => self.reconcile().await?,
-            Command::Issue => self.issue().await?,
+            Command::Issue { lifetime_seconds } => {
+                let lifetime = mesh_connect::connect_window_seconds(lifetime_seconds.as_ref())
+                    .map_err(|_| "Choose a connection code duration between 30 seconds and 2 hours.")?;
+                self.issue(lifetime).await?;
+            }
             Command::Retire => self.retire().await?,
             Command::Claim { code } => self.begin(code).await?,
             Command::Resume => self.advance().await?,
@@ -408,15 +430,33 @@ impl Owner {
             }
             Command::PeerPreview { code } => return self.resources.preview(&self.profile, &code),
             Command::PeerOpen { code } => {
-                if self.host.is_some() || self.profile.pending.is_some() {
-                    return Err("Finish the device link before opening a song grant.".into());
-                }
                 return self
                     .resources
                     .open(&self.profile, relays().await?, &code)
                     .await;
             }
             Command::PeerRevoke { id } => self.resources.revoke(&id).await?,
+            Command::Protocols { command } => {
+                if self.protocols_suspended {
+                    return Err("Resume the application before changing network resources.".into());
+                }
+                let relay_urls = relays().await?;
+                ensure_current()?;
+                if let Some(next) = self
+                    .protocols
+                    .execute(command, &self.profile, relay_urls)
+                    .await?
+                {
+                    self.commit(next).await?;
+                }
+            }
+            Command::ProtocolsSuspend => {
+                // Actual application backgrounding retires workers while the
+                // protected owner and the user's saved pause choice survive.
+                self.protocols_suspended = true;
+                self.protocols.shutdown().await;
+            }
+            Command::ProtocolsResume => self.protocols_suspended = false,
             Command::Forget { id } => {
                 if self.profile.pending.is_some() || self.host.is_some() {
                     return Err("Finish the active device operation before removing a link.".into());
@@ -425,16 +465,25 @@ impl Owner {
                     return Err("Invalid linked device.".into());
                 }
                 let mut next = self.profile.clone();
-                let before = next.peers.len();
-                next.peers
-                    .retain(|peer| crate::device_link_journal::hex(&peer.endpoint_id) != id);
-                if next.peers.len() == before {
-                    return Err("The linked device was not found.".into());
-                }
+                let peer = next
+                    .peers
+                    .iter()
+                    .find(|peer| crate::device_link_journal::hex(&peer.endpoint_id) == id)
+                    .copied()
+                    .ok_or("The linked device was not found.")?;
+                next.forget(peer.endpoint_id);
+                self.protocols.forget(peer.endpoint_id).await?;
                 self.resources.forget(&id).await?;
                 self.commit(next).await?;
             }
         }
+        if !self.protocols_suspended {
+            match relays().await {
+                Ok(relay_urls) => self.protocols.poll(&self.profile, relay_urls).await,
+                Err(error) => self.protocols.unavailable(error),
+            }
+        }
+        ensure_current()?;
         self.view()
     }
 }
@@ -442,18 +491,36 @@ impl Owner {
 #[serde(tag = "operation", rename_all = "camelCase", deny_unknown_fields)]
 enum Command {
     Status,
-    Issue,
+    Issue {
+        #[serde(rename = "lifetimeSeconds")]
+        lifetime_seconds: Option<Value>,
+    },
     Retire,
-    Claim { code: String },
+    Claim {
+        code: String,
+    },
     Resume,
     ClearExpired,
-    Forget { id: String },
-    PeerPreview { code: String },
-    PeerOpen { code: String },
-    PeerRevoke { id: String },
+    Forget {
+        id: String,
+    },
+    PeerPreview {
+        code: String,
+    },
+    PeerOpen {
+        code: String,
+    },
+    PeerRevoke {
+        id: String,
+    },
+    Protocols {
+        command: crate::mesh_protocols::Command,
+    },
+    ProtocolsSuspend,
+    ProtocolsResume,
 }
 pub async fn dispatch(input: &str, remember: bool) -> Result<Value> {
-    if input.len() > 12288 {
+    if input.len() > 65536 {
         return Err("Device request size limit.".into());
     }
     let command: Command = serde_json::from_str(input).map_err(|_| "Invalid device operation.")?;
@@ -484,9 +551,6 @@ pub async fn share_file(peer: String, file: JsValue, remember: bool) -> Result<V
     let result = async {
         if owner.remember != remember {
             return Err("Keep the current device storage choice until this page closes.".into());
-        }
-        if owner.host.is_some() || owner.profile.pending.is_some() {
-            return Err("Finish the device link before sharing a song.".into());
         }
         owner
             .resources
@@ -548,6 +612,7 @@ pub async fn page_exit() {
     }
     if let Some(mut owner) = OWNER.with(|value| value.borrow_mut().take()) {
         owner.resources.retire().await;
+        owner.protocols.shutdown().await;
         let _ = owner.retire().await;
         if let Some(host) = owner.host.take() {
             host.retire().await;

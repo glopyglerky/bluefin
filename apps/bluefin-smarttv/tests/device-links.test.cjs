@@ -8,7 +8,7 @@ class Element{
  setAttribute(k,v){this.attributes[k]=v;}querySelectorAll(selector){const tags=selector.split(',').map(x=>x.toUpperCase());return this.children.flatMap(c=>[...(tags.includes(c.tagName)?[c]:[]),...c.querySelectorAll(selector)]);}
 }
 function fixture(){
- const calls=[],timers=new Map();let index=0,reply,qrCalls=[],state={schema:1,remembered:true,issuing:false,peers:[],pending:null,resources:{shared:null,playing:null}};
+ const calls=[],timers=new Map();let index=0,reply,qrCalls=[],state={schema:1,remembered:true,issuing:false,peers:[],pending:null,resources:{shared:[],playing:null}};
  const context=vm.createContext({URL,Date,Map,Set,Uint8Array,location:new URL('file:///apps/bluefin/index.html'),navigator:{},
   setTimeout(fn){const id=++index;timers.set(id,fn);return id;},clearTimeout(id){timers.delete(id);},
   document:{createElement:tag=>new Element(tag)},});
@@ -85,9 +85,9 @@ test('leaving during an in-flight issue hides presentation and retires that exac
 });
 test('panel navigation preserves the saved claim and explicit shared resource while retiring only the invitation',async()=>{
  const t=fixture(),shared={id:'c'.repeat(32),recipient:'a'.repeat(64),item:{id:'d'.repeat(64),title:'Owned song',byteLength:512},code:'BFM1-EXACT',expiresAtUnixMs:Date.now()+60000};
- t.set({...t.state,pending:{phase:'acknowledging',expiresAtUnixMs:Date.now()+60000},resources:{shared,playing:null}});
+ t.set({...t.state,pending:{phase:'acknowledging',expiresAtUnixMs:Date.now()+60000},resources:{shared:[shared],playing:null}});
  await t.owner.act('status');await t.owner.leave();
- assert.equal(t.owner.snapshot().pending.phase,'acknowledging');assert.equal(t.owner.snapshot().resources.shared.id,shared.id);
+ assert.equal(t.owner.snapshot().pending.phase,'acknowledging');assert.equal(t.owner.snapshot().resources.shared[0].id,shared.id);
  assert.deepEqual(t.calls.filter(x=>x.request).map(x=>x.request.operation),['status','retire']);
  assert.equal(t.timers.size,0);await t.owner.open();await t.owner.act('status');
  assert.equal(t.calls.some(x=>['issue','resume','peerRevoke','peerClose'].includes(x.request?.operation)),false);
@@ -131,11 +131,11 @@ test('peer removal remote focus is keyed to the exact fingerprint across status 
 test('a failed background revoke cannot be cleared by panel navigation without retrying the same resource cleanup',async()=>{
  const t=fixture(),shared={id:'c'.repeat(32),recipient:'a'.repeat(64),item:{id:'d'.repeat(64),title:'Owned song',byteLength:512},code:'BFM1-EXACT',expiresAtUnixMs:Date.now()+60000};
  let allowed=false;
- t.set({...t.state,resources:{shared,playing:null}});
+ t.set({...t.state,resources:{shared:[shared],playing:null}});
  t.reply(request=>{
   if(request.operation==='peerRevoke'){
    if(!allowed)throw Error('Resource retirement pending');
-   t.set({...t.state,resources:{shared:null,playing:null}});
+   t.set({...t.state,resources:{shared:[],playing:null}});
   }
   return JSON.stringify(t.state);
  });
@@ -143,7 +143,36 @@ test('a failed background revoke cannot be cleared by panel navigation without r
  await t.owner.resume();await assert.rejects(t.owner.leave(),/Resource retirement/);
  assert.equal(t.calls.some(x=>x.request?.operation==='issue'),false);
  allowed=true;await t.owner.leave();await t.owner.open();await t.owner.act('status');
- assert.equal(t.owner.snapshot().resources.shared,null);
+ assert.equal(t.owner.snapshot().resources.shared.length,0);
  assert.equal(t.calls.filter(x=>x.request?.operation==='peerRevoke').length,3);
  await t.owner.destroy();
+});
+
+test('several peer shares remain individually manageable while another file can be selected',async()=>{
+ const t=fixture(),peers=['a','b'].map(value=>({id:value.repeat(64),certificate:'e'.repeat(64),label:'Device '+value}));
+ const grants=peers.map((peer,index)=>({id:String(index+1).repeat(32),recipient:peer.id,
+  item:{id:'d'.repeat(64),title:'Song '+index,byteLength:512},code:'BFM1-GRANT'+index,expiresAtUnixMs:Date.now()+60000}));
+ t.set({...t.state,peers,resources:{shared:grants,playing:null}});
+ t.reply(request=>{
+  if(request.operation==='peerRevoke')t.set({...t.state,resources:{...t.state.resources,
+   shared:t.state.resources.shared.filter(grant=>grant.id!==request.id)}});
+  return JSON.stringify(t.state);
+ });
+ await t.owner.act('status');
+ const controls=t.owner.view().querySelectorAll('button');
+ assert.equal(controls.filter(button=>button.textContent==='Stop sharing').length,2);
+ assert(controls.some(button=>button.textContent==='Share selected song'));
+ await controls.find(button=>button.textContent==='Stop sharing').onclick();
+ assert.equal(t.owner.snapshot().resources.shared.length,1);
+ assert.equal(t.owner.snapshot().resources.shared[0].recipient,peers[1].id);
+ assert.equal(t.calls.filter(call=>call.request?.operation==='peerRevoke').length,1);
+ await t.owner.destroy();
+});
+
+test('shared resource lists reject duplicate grants and excessive entries',()=>{
+ const t=fixture(),grant={id:'c'.repeat(32),recipient:'a'.repeat(64),
+  item:{id:'d'.repeat(64),title:'Song',byteLength:512},code:'BFM1-GRANT',expiresAtUnixMs:Date.now()+60000};
+ for(const shared of [[grant,grant],Array.from({length:65},(_,index)=>({...grant,id:index.toString(16).padStart(32,'0')}))]){
+  assert.throws(()=>t.context.BluefinTVDeviceLinks.validate({...t.state,resources:{shared,playing:null}}),/Invalid shared song grant/);
+ }
 });

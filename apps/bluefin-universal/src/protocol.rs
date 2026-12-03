@@ -4,6 +4,101 @@ use url::Url;
 use uuid::Uuid;
 
 pub type Result<T> = std::result::Result<T, String>;
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ArtworkError {
+    Unauthorized,
+    Denied,
+    Missing,
+    Invalid,
+    Retryable(String),
+}
+impl ArtworkError {
+    pub(crate) fn status(status: u16) -> Option<Self> {
+        match status {
+            200..=299 => None,
+            401 => Some(Self::Unauthorized),
+            403 => Some(Self::Denied),
+            404 => Some(Self::Missing),
+            400 | 413 | 415 | 422 => Some(Self::Invalid),
+            _ => Some(Self::Retryable("Artwork is unavailable".into())),
+        }
+    }
+}
+impl From<String> for ArtworkError {
+    fn from(message: String) -> Self {
+        Self::Retryable(message)
+    }
+}
+impl From<&str> for ArtworkError {
+    fn from(message: &str) -> Self {
+        Self::Retryable(message.into())
+    }
+}
+impl std::fmt::Display for ArtworkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unauthorized => f.write_str("Artwork session is not authorized"),
+            Self::Denied => f.write_str("Artwork is not authorized"),
+            Self::Missing => f.write_str("Artwork is missing"),
+            Self::Invalid => f.write_str("Artwork format or size is unsupported"),
+            Self::Retryable(message) => f.write_str(message),
+        }
+    }
+}
+#[cfg(test)]
+#[test]
+fn artwork_status_keeps_denial_and_missing_separate_from_transient_failure() {
+    assert_eq!(ArtworkError::status(200), None);
+    assert_eq!(ArtworkError::status(401), Some(ArtworkError::Unauthorized));
+    assert_eq!(ArtworkError::status(403), Some(ArtworkError::Denied));
+    assert_eq!(ArtworkError::status(404), Some(ArtworkError::Missing));
+    for status in [408, 429, 500, 503] {
+        assert!(matches!(
+            ArtworkError::status(status),
+            Some(ArtworkError::Retryable(_))
+        ));
+    }
+}
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn artwork_http_status_wins_over_image_body_headers() {
+    for (status, expected) in [
+        (401, ArtworkError::Unauthorized),
+        (403, ArtworkError::Denied),
+        (404, ArtworkError::Missing),
+    ] {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = Url::parse(&format!("http://{}/", server.server_addr())).unwrap();
+        let task = std::thread::spawn(move || {
+            let request = server.recv().unwrap();
+            assert!(
+                request
+                    .headers()
+                    .iter()
+                    .any(|header| header.field.equiv("Authorization"))
+            );
+            request
+                .respond(
+                    tiny_http::Response::from_data(vec![137, 80, 78, 71])
+                        .with_status_code(status)
+                        .with_header(
+                            tiny_http::Header::from_bytes("Content-Type", "image/png").unwrap(),
+                        ),
+                )
+                .unwrap();
+        });
+        let session = Session {
+            base,
+            token: "synthetic-token".into(),
+            user: Uuid::from_u128(1),
+        };
+        let result = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(artwork_for_cache(&session, Uuid::from_u128(2), false));
+        task.join().unwrap();
+        assert_eq!(result.unwrap_err(), expected);
+    }
+}
 pub const MAX_RESPONSE: usize = 4 * 1024 * 1024;
 
 /// Credentials live only in memory and are never Debug/Serialize.
@@ -673,10 +768,19 @@ pub fn fixture_base() -> Result<Url> {
 }
 
 /// Artwork remains on the authenticated transport and is never given a bearer URL.
-#[cfg(not(target_arch = "wasm32"))]
 pub async fn artwork(session: &Session, id: Uuid, backdrop: bool) -> Result<Vec<u8>> {
+    artwork_for_cache(session, id, backdrop)
+        .await
+        .map_err(|error| error.to_string())
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn artwork_for_cache(
+    session: &Session,
+    id: Uuid,
+    backdrop: bool,
+) -> std::result::Result<Vec<u8>, ArtworkError> {
     if crate::mesh::is_mesh(&session.token) {
-        return crate::mesh::artwork(&session.token, &id.to_string(), backdrop).await;
+        return crate::mesh::artwork_for_cache(&session.token, &id.to_string(), backdrop).await;
     }
     use futures_util::StreamExt;
     let url = api_url(
@@ -698,19 +802,21 @@ pub async fn artwork(session: &Session, id: Uuid, backdrop: bool) -> Result<Vec<
         .send()
         .await
         .map_err(|_| "Artwork connection failed")?;
-    if !response.status().is_success()
-        || response
-            .content_length()
-            .is_some_and(|length| length > 2 * 1024 * 1024)
+    if let Some(error) = ArtworkError::status(response.status().as_u16()) {
+        return Err(error);
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > 2 * 1024 * 1024)
     {
-        return Err("Artwork is unavailable".into());
+        return Err(ArtworkError::Invalid);
     }
     let mut stream = response.bytes_stream();
     let mut bytes = vec![];
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| "Artwork interrupted")?;
         if bytes.len() + chunk.len() > 2 * 1024 * 1024 {
-            return Err("Artwork exceeds bounds".into());
+            return Err(ArtworkError::Invalid);
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -724,10 +830,11 @@ export async function boundedArtwork(url, authorization, signal) {
   const timer = setTimeout(abort, 25000);
   try {
     const response = await fetch(url, {headers:{Authorization:authorization},signal:controller.signal,redirect:'error',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer'});
-    if(!response.ok || Number(response.headers.get('content-length')) > 2097152) throw Error('Artwork unavailable');
+    if(!response.ok) throw response.status;
+    if(Number(response.headers.get('content-length')) > 2097152) throw 413;
     const reader = response.body?.getReader(); if(!reader) throw Error('Artwork unavailable');
     let size=0; const chunks=[];
-    try { for(;;) { const {done,value}=await reader.read(); if(done)break; size+=value.length; if(size>2097152)throw Error('Artwork bound'); chunks.push(value); } }
+    try { for(;;) { const {done,value}=await reader.read(); if(done)break; size+=value.length; if(size>2097152)throw 413; chunks.push(value); } }
     catch(error) { await reader.cancel(); throw error; }
     const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}return bytes;
   } finally { clearTimeout(timer); signal.removeEventListener('abort',abort); }
@@ -742,9 +849,13 @@ extern "C" {
     ) -> std::result::Result<js_sys::Uint8Array, wasm_bindgen::JsValue>;
 }
 #[cfg(target_arch = "wasm32")]
-pub async fn artwork(session: &Session, id: Uuid, backdrop: bool) -> Result<Vec<u8>> {
+pub(crate) async fn artwork_for_cache(
+    session: &Session,
+    id: Uuid,
+    backdrop: bool,
+) -> std::result::Result<Vec<u8>, ArtworkError> {
     if crate::mesh::is_mesh(&session.token) {
-        return crate::mesh::artwork(&session.token, &id.to_string(), backdrop).await;
+        return crate::mesh::artwork_for_cache(&session.token, &id.to_string(), backdrop).await;
     }
     struct Guard(web_sys::AbortController);
     impl Drop for Guard {
@@ -774,5 +885,10 @@ pub async fn artwork(session: &Session, id: Uuid, backdrop: bool) -> Result<Vec<
     )
     .await
     .map(|value| value.to_vec())
-    .map_err(|_| "Artwork unavailable".into())
+    .map_err(|error| {
+        error
+            .as_f64()
+            .and_then(|status| ArtworkError::status(status as u16))
+            .unwrap_or_else(|| ArtworkError::Retryable("Artwork unavailable".into()))
+    })
 }

@@ -9,6 +9,9 @@ struct LiveGuideView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    #if os(tvOS)
+    @ScaledMetric(relativeTo: .body) private var televisionRowHeight = TVGuideProgramText.rowHeight
+    #endif
     @State private var pages: [Int: ChannelPage] = [:]
     @State private var requests: [Int: UUID] = [:]
     @State private var pageTasks: [Int: Task<Void, Never>] = [:]
@@ -33,13 +36,7 @@ struct LiveGuideView: View {
         var complete = false
         var failure: String?
     }
-    private static var initialHours: Int {
-        #if os(tvOS)
-        2
-        #else
-        6
-        #endif
-    }
+    private static let initialHours = 2
     private static func initialStart() -> Date {
         let now = Date()
         guard let hour = Calendar.current.dateInterval(of: .hour, for: now)?.start else { return now }
@@ -48,9 +45,12 @@ struct LiveGuideView: View {
     private var identity: String {
         "\(store.accountContext)|\(store.session.map(OfflineLibrary.identity) ?? "")|\(hours)|\(windowStart.timeIntervalSince1970)|\(favorites)|\(reload)"
     }
+    private var channelScope: String {
+        "\(store.accountContext)|\(store.session.map(OfflineLibrary.identity) ?? "")|\(favorites)"
+    }
     private var rowHeight: CGFloat {
         #if os(tvOS)
-        100
+        televisionRowHeight
         #else
         dynamicType.isAccessibilitySize ? 116 : 84
         #endif
@@ -62,31 +62,25 @@ struct LiveGuideView: View {
         return BluefinStyle.brand.opacity(contrast == .increased ? 0.22 : colorScheme == .dark ? 0.12 : 0.10)
     }
 
-    private var nowMarker: some View {
-        Rectangle().fill(BluefinStyle.brand).frame(width: contrast == .increased ? 5 : 4)
-            .overlay { Rectangle().strokeBorder(BluefinStyle.deepNavy, lineWidth: 0.75) }
-            .allowsHitTesting(false).accessibilityHidden(true)
-    }
-
     private var nowButton: some View {
         Button { windowStart = Self.initialStart(); reload = UUID() } label: {
-            HStack(spacing: 6) {
-                nowMarker.frame(height: 14)
-                Text("Now")
-            }
+            Label("Now", systemImage: "clock")
         }
         .accessibilityLabel("Now")
+        .accessibilityIdentifier("guideNow")
         .accessibilityHint("Show the current time in the guide.")
     }
 
     var body: some View {
         VStack(spacing: 12) {
             if store.preview || store.session == nil {
-                LibraryConnectionPrompt(title: "Live TV",
-                    message: "Connect a library with Live TV to browse its channels and program guide.")
+                LibraryConnectionPrompt(title: "Programme guide",
+                    message: "Connect a library to see its programme schedule. Free channels remain available from Live TV.")
             } else {
                 controls
-                if loadedIdentity != identity {
+                // Keep loaded channel rows mounted while their time window refreshes.
+                // A different account or channel filter must hide the previous rows.
+                if loadedChannelScope != channelScope || (total == 0 && loadedIdentity != identity) {
                     ProgressView("Loading channels")
                     Spacer()
                 } else if total == 0 {
@@ -110,8 +104,12 @@ struct LiveGuideView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(BluefinBackground())
+        #if !os(tvOS)
         .navigationTitle("Guide")
+        #endif
+        .accessibilityIdentifier("liveTVProgrammeGuide")
         .task(id: "\(identity)|\(active)") { startWindowIfNeeded() }
         .onDisappear { stopRequests() }
         .bluefinRefresh { windowStart = Self.initialStart(); reload = UUID() }
@@ -123,7 +121,7 @@ struct LiveGuideView: View {
 
     @ViewBuilder private var controls: some View {
         #if os(tvOS)
-        HStack(spacing: 20) {
+        HStack(spacing: BluefinTVLayout.controlSpacing) {
             Button { windowStart = windowStart.addingTimeInterval(-7200) } label: { Label("Earlier", systemImage: "chevron.left") }
             nowButton
             Button { windowStart = windowStart.addingTimeInterval(7200) } label: { Label("Later", systemImage: "chevron.right") }
@@ -134,51 +132,64 @@ struct LiveGuideView: View {
             if store.sports.available {
                 NavigationLink("Sports", destination: NativeSportsGuide(sports: store.sports).bluefinBackNavigation())
             }
-        }.buttonStyle(.bordered).padding(.horizontal, 32).focusSection()
+        }
+        .bluefinActionStyle()
+        .padding(.horizontal, BluefinTVLayout.contentInset)
+        .focusSection()
         #else
         VStack(spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+            HStack(spacing: 12) {
+                Menu {
                     ForEach(0..<7) { offset in
                         let day = Calendar.current.date(byAdding: .day, value: offset, to: Calendar.current.startOfDay(for: Date())) ?? Date()
-                        let selected = Calendar.current.isDate(day, inSameDayAs: windowStart)
                         Button {
                             windowStart = offset == 0 ? Self.initialStart() : day
                         } label: {
-                            VStack(spacing: 3) {
-                                Text(offset == 0 ? "Today" : day.formatted(.dateTime.weekday(.abbreviated))).font(.caption.weight(.semibold))
-                                Text(day.formatted(.dateTime.day())).font(.body.weight(.semibold))
+                            if Calendar.current.isDate(day, inSameDayAs: windowStart) {
+                                Label(day.formatted(date: .complete, time: .omitted), systemImage: "checkmark")
+                            } else {
+                                Text(day.formatted(date: .complete, time: .omitted))
                             }
-                            .frame(minWidth: 48).padding(.vertical, 8).padding(.horizontal, 7)
-                            .foregroundStyle(selected ? BluefinStyle.onPrimary : BluefinStyle.text)
-                            .background(selected ? BluefinStyle.primaryFill : BluefinStyle.secondaryBackground, in: Capsule())
-                        }.buttonStyle(.plain)
-                        .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
-                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
                     }
-                }.padding(.horizontal, 16)
-            }
-            HStack(spacing: 14) {
-                nowButton
-                Spacer()
+                } label: {
+                    Label(Calendar.current.isDateInToday(windowStart) ? "Today" :
+                          windowStart.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()),
+                          systemImage: "calendar")
+                }.accessibilityIdentifier("guideDay")
+                Spacer(minLength: 8)
                 Picker("Guide window", selection: $hours) {
+                    Text("2 hours").tag(2)
                     Text("6 hours").tag(6)
                     Text("12 hours").tag(12)
                     Text("24 hours").tag(24)
                 }.pickerStyle(.menu).fixedSize()
                 Button { favorites.toggle() } label: {
                     Image(systemName: favorites ? "star.fill" : "star")
-                }.accessibilityLabel(favorites ? "Show all channels" : "Show favorite channels")
-            }.padding(.horizontal, 18).font(.subheadline)
+                }
+                .accessibilityLabel(favorites ? "Show all channels" : "Show favorite channels")
+            }
+            HStack {
+                Button { windowStart = windowStart.addingTimeInterval(-Double(hours) * 3600) } label: {
+                    Label("Earlier", systemImage: "chevron.left")
+                }
+                Spacer()
+                nowButton
+                Spacer()
+                Button { windowStart = windowStart.addingTimeInterval(Double(hours) * 3600) } label: {
+                    Label("Later", systemImage: "chevron.right")
+                }
+            }
         }
+        .padding(.horizontal, 18).font(.subheadline)
         #endif
     }
 
     private var schedule: some View {
         GeometryReader { viewport in
             #if os(tvOS)
-            let channelWidth: CGFloat = 272
-            let halfHourWidth = max(180, (viewport.size.width - channelWidth) / 4)
+            let channelWidth: CGFloat = 238
+            let halfHourWidth = max(190, (viewport.size.width - channelWidth) / CGFloat(hours * 2))
             #else
             let channelWidth: CGFloat = dynamicType.isAccessibilitySize ? 132 : 100
             let halfHourWidth: CGFloat = dynamicType.isAccessibilitySize ? 210 : 160
@@ -186,32 +197,41 @@ struct LiveGuideView: View {
             let timelineWidth = max(viewport.size.width - channelWidth, CGFloat(hours * 2) * halfHourWidth)
             let contentWidth = channelWidth + timelineWidth
             TimelineView(.periodic(from: .now, by: 60)) { clock in
-                ScrollView(.horizontal, showsIndicators: true) {
-                    ScrollView(.vertical, showsIndicators: true) {
-                        LazyVStack(spacing: 1, pinnedViews: [.sectionHeaders]) {
-                            Section {
-                                ForEach(0..<total, id: \.self) { index in
-                                    scheduleRow(index, channelWidth: channelWidth, timelineWidth: timelineWidth,
-                                                visibleTimelineWidth: max(0, viewport.size.width - channelWidth), now: clock.date)
-                                        .onAppear { rowAppeared(index) }
+                ScrollViewReader { timeline in
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            LazyVStack(spacing: 1, pinnedViews: [.sectionHeaders]) {
+                                Section {
+                                    ForEach(0..<total, id: \.self) { index in
+                                        scheduleRow(index, channelWidth: channelWidth, timelineWidth: timelineWidth,
+                                                    visibleTimelineWidth: max(0, viewport.size.width - channelWidth), now: clock.date)
+                                            .onAppear { rowAppeared(index) }
+                                    }
+                                } header: {
+                                    timeHeader(channelWidth: channelWidth, timelineWidth: timelineWidth)
                                 }
-                            } header: {
-                                timeHeader(channelWidth: channelWidth, timelineWidth: timelineWidth)
+                            }.frame(width: contentWidth)
+                        }
+                        .frame(width: contentWidth, height: viewport.size.height)
+                        .id("guide-time-origin")
+                        .background {
+                            GeometryReader { position in
+                                Color.clear.preference(key: GuideHorizontalOffset.self,
+                                    value: position.frame(in: .named("bluefin-guide-horizontal")).minX)
                             }
-                        }.frame(width: contentWidth)
-                    }
-                    .frame(width: contentWidth, height: viewport.size.height)
-                    .background {
-                        GeometryReader { position in
-                            Color.clear.preference(key: GuideHorizontalOffset.self,
-                                value: position.frame(in: .named("bluefin-guide-horizontal")).minX)
                         }
                     }
+                    .coordinateSpace(name: "bluefin-guide-horizontal")
+                    .onPreferenceChange(GuideHorizontalOffset.self) { horizontalOffset = max(0, -$0) }
+                    .onChange(of: windowStart) { _ in timeline.scrollTo("guide-time-origin", anchor: .leading) }
+                    .onChange(of: hours) { _ in timeline.scrollTo("guide-time-origin", anchor: .leading) }
+                    .onChange(of: reload) { _ in timeline.scrollTo("guide-time-origin", anchor: .leading) }
                 }
-                .coordinateSpace(name: "bluefin-guide-horizontal")
-                .onPreferenceChange(GuideHorizontalOffset.self) { horizontalOffset = max(0, -$0) }
             }
         }
+        #if os(tvOS)
+        .padding(.horizontal, BluefinTVLayout.contentInset).padding(.bottom, 10)
+        #endif
     }
 
     private func timeHeader(channelWidth: CGFloat, timelineWidth: CGFloat) -> some View {
@@ -241,7 +261,12 @@ struct LiveGuideView: View {
                 programRow(channel, programs: page.programs[channel.Id] ?? [], width: timelineWidth,
                            visibleWidth: visibleTimelineWidth, now: now,
                            loading: !page.complete && page.failure == nil)
-            }.frame(height: rowHeight)
+            }
+            .frame(height: rowHeight)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(BluefinStyle.controlBorder.opacity(0.5)).frame(height: 1)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
         } else {
             HStack(spacing: 0) {
                 Group {
@@ -264,6 +289,18 @@ struct LiveGuideView: View {
 
     private func channelLabel(_ channel: MediaItem, width: CGFloat) -> some View {
         MediaNavigationLink(destination: .channel(channel)) {
+            #if os(tvOS)
+            HStack(spacing: 12) {
+                Artwork(item: channel, thumbnailWidth: 160, contentMode: .fit)
+                    .frame(width: 54, height: 42)
+                Text([channel.Number, channel.title].compactMap { $0 }.joined(separator: " · "))
+                    .font(.callout.weight(.medium)).lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 12)
+            .frame(width: max(0, width - 16), height: rowHeight - 16)
+            .background(BluefinStyle.background)
+            #else
             VStack(spacing: 4) {
                 Artwork(item: channel, thumbnailWidth: 160, contentMode: .fit)
                     .frame(width: min(width - 20, 90), height: 36)
@@ -272,7 +309,8 @@ struct LiveGuideView: View {
             }
             .frame(width: width, height: rowHeight)
             .background(BluefinStyle.background)
-        }.buttonStyle(.plain).accessibilityLabel("\(channel.Number ?? "") \(channel.title)")
+            #endif
+        }.guideButtonStyle().accessibilityLabel("\(channel.Number ?? "") \(channel.title)")
     }
 
     private func programRow(_ channel: MediaItem, programs: [LiveProgram], width: CGFloat, visibleWidth: CGFloat, now: Date, loading: Bool) -> some View {
@@ -294,12 +332,6 @@ struct LiveGuideView: View {
                 .offset(x: visibleStart).allowsHitTesting(false).accessibilityHidden(true)
         }
         .background(BluefinStyle.secondaryBackground)
-        .overlay(alignment: .leading) {
-            if now >= timeline.start && now < timeline.end,
-               nowPosition >= visibleStart && nowPosition <= visibleEnd {
-                nowMarker.offset(x: nowPosition)
-            }
-        }
     }
 
     @ViewBuilder private func programCell(_ segment: GuideTimeline.Segment, channel: MediaItem, width: CGFloat, now: Date, loading: Bool) -> some View {
@@ -313,7 +345,7 @@ struct LiveGuideView: View {
         } else if let program {
             Button { selectedProgram = GuideProgramSelection(channel: channel, program: program, accountContext: store.accountContext) } label: {
                 programLabel(title: title, subtitle: subtitle, width: width, active: active)
-            }.buttonStyle(.plain)
+            }.guideButtonStyle(inset: min(8, width / 2))
                 .accessibilityLabel("\(title), \(subtitle), \(segment.start.formatted(date: .omitted, time: .shortened)), \(channel.title)")
                 .accessibilityValue(active ? "On now" : "")
                 .contextMenu {
@@ -325,23 +357,31 @@ struct LiveGuideView: View {
         } else {
             Button { Task { await store.play(channel) } } label: {
                 programLabel(title: title, subtitle: subtitle, width: width, active: active)
-            }.buttonStyle(.plain).disabled(store.startingPlayback)
+            }.guideButtonStyle(inset: min(8, width / 2)).disabled(store.startingPlayback)
                 .accessibilityLabel("Watch \(title) on \(channel.title)" + (subtitle.isEmpty ? "" : ", \(subtitle)"))
         }
     }
 
-    private func programLabel(title: String, subtitle: String, width: CGFloat, active: Bool) -> some View {
+    @ViewBuilder private func programLabel(title: String, subtitle: String, width: CGFloat, active: Bool) -> some View {
+        #if os(tvOS)
+        TVGuideProgramText(title: title, subtitle: subtitle)
+            .frame(width: max(0, width - 16), height: rowHeight - 16, alignment: .leading)
+            .clipped()
+            .background(active ? BluefinStyle.accent.opacity(0.18) : Color.clear)
+        #else
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
             if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
         }
         .padding(.horizontal, 10).frame(width: max(0, width - 1), height: rowHeight, alignment: .leading)
         .clipped()
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(BluefinStyle.controlBorder.opacity(0.5)).frame(width: 1)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
         .background(active ? (reduceTransparency ? BluefinStyle.hover : BluefinStyle.accent.opacity(0.18)) : Color.clear)
-        #if os(tvOS)
-        .modifier(TVGuideFocus(active: active))
-        #endif
         .padding(.trailing, 1)
+        #endif
     }
 
     private func startWindowIfNeeded() {
@@ -353,7 +393,6 @@ struct LiveGuideView: View {
         if loadedIdentity != identity {
             stopRequests()
             generation = UUID()
-            let channelScope = "\(store.accountContext)|\(store.session.map(OfflineLibrary.identity) ?? "")|\(favorites)"
             if loadedChannelScope != channelScope {
                 pages = [:]
                 total = 0
@@ -566,23 +605,30 @@ struct GuideTimeline {
     }
 }
 
-#if os(tvOS)
-private struct TVGuideFocus: ViewModifier {
-    var active = false
-    @Environment(\.isFocused) private var focused
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    private var fill: Color {
-        if focused { return reduceTransparency ? BluefinStyle.hover : BluefinStyle.accent.opacity(0.34) }
-        if active { return reduceTransparency ? BluefinStyle.hover : BluefinStyle.accent.opacity(0.16) }
-        return .clear
+private extension View {
+    @ViewBuilder func guideButtonStyle(inset: CGFloat = 8) -> some View {
+        #if os(tvOS)
+        buttonStyle(.card).tint(BluefinStyle.brand).padding(inset)
+        #else
+        buttonStyle(.plain)
+        #endif
     }
-    func body(content: Content) -> some View {
-        content.background(
-            fill,
-            in: RoundedRectangle(cornerRadius: 8)
-        ).overlay {
-            RoundedRectangle(cornerRadius: 8).strokeBorder(BluefinStyle.accent.opacity(focused ? 1 : 0), lineWidth: 3)
+}
+
+#if os(tvOS)
+struct TVGuideProgramText: View {
+    static let rowHeight: CGFloat = 112
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+            if !subtitle.isEmpty {
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
+        .padding(.horizontal, 12)
     }
 }
 #endif

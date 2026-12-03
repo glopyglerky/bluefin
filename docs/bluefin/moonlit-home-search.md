@@ -3,8 +3,9 @@
 ## Product requirements
 
 Use the approved mist, deep-navy, and muted-lavender appearance in both system
-appearances. Retain the Bluefin fin and waves, with a static fine texture behind
-content. Media art keeps its own colors. Every client uses Bluefin product
+appearances. Retain the Bluefin fin and waves on the smooth canvas defined by
+[music and materials](music-playback-and-materials.md). The earlier texture
+requirement is superseded. Media art keeps its own colors. Every client uses Bluefin product
 branding.
 
 The primary categories, in order, are Home, Sports, TV Shows, Movies, Live TV,
@@ -12,7 +13,10 @@ and Music. Search, account controls, and collections remain accessible utilities
 Phone layouts must expose all six categories; TV controls must remain reachable
 with the remote.
 
-Home belongs to the signed-in account and its owning server. Continue watching,
+Home is useful before sign-in, with removable legal starter sources. A personal
+library becomes prominent when present. The dedicated Search/Browse screen also
+provides worldwide public discovery; a connected library is not its prerequisite.
+Connected Home data belongs to the signed-in account and its owning server. Continue watching,
 next episodes, favorites/likes, and explicit submitted searches may inform its
 shelves. Do not record typeahead text. Cold-start shelves must describe actual
 library media, without pretending to know a new user's preferences.
@@ -35,7 +39,11 @@ and reserve request capacity for navigation and playback. Missing provider artwo
 uses an honest themed placeholder. Network playback and cold remote loads require
 measurement; zero-latency claims are not an acceptance criterion.
 
-## Current server transport
+## Connected server transport
+
+The primary built-in-key flow is defined by [identity and Connect](../BLUEFIN_IDENTITY_CONNECT.md).
+The following Home/history boundary describes connected account data, not the
+whole standalone product or a requirement for a passkey ceremony.
 
 Managed QR pairing establishes an authenticated session on the account's own
 self-hosted server. Home recommendations and search history use that server's

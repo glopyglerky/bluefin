@@ -7,7 +7,10 @@ pub(crate) fn retry_transport(
     error: &mesh_connect::Error,
 ) -> bool {
     attempt == 0
-        && matches!(kind, Some("begin" | "finish" | "status"))
+        && matches!(
+            kind,
+            Some("begin" | "finish" | "status" | "device_enroll" | "device_enroll_resolve")
+        )
         && transient_transport(error)
 }
 
@@ -101,7 +104,13 @@ mod tests {
 
     #[test]
     fn only_the_same_recoverable_message_gets_one_transport_retry() {
-        for kind in ["begin", "finish", "status"] {
+        for kind in [
+            "begin",
+            "finish",
+            "status",
+            "device_enroll",
+            "device_enroll_resolve",
+        ] {
             for error in [
                 mesh_connect::Error::Network,
                 mesh_connect::Error::Timeout,

@@ -17,7 +17,7 @@ const AUDIO: &[u8] = b"first local bytes belong to only one authorized peer";
 
 async fn host(tv: &DeviceIdentity, ttl: Duration, reads: Arc<AtomicUsize>) -> PeerMediaHost {
     PeerMediaHost::start(
-        &DeviceIdentity::from_seed([1; 32]).unwrap(),
+        &DeviceIdentity::generate().unwrap(),
         "127.0.0.1:0".parse().unwrap(),
         vec![],
         Recipient::from_device(tv).unwrap(),

@@ -31,12 +31,13 @@ pub struct Snapshot {
     pub invitation: Option<ConnectInvite>,
     pub waiting_for_receipt: bool,
     pub error: String,
-    pub shared_song: Option<crate::desktop_peer_audio::SharedSong>,
+    pub shared_songs: Vec<crate::desktop_peer_audio::SharedSong>,
     pub song_preview: Option<(bluefin_contract::owned_library::OwnedTrack, Peer)>,
     pub song_output: Option<Arc<crate::desktop_peer_audio::Output>>,
+    pub protocols: crate::mesh_protocols::View,
 }
 pub enum Command {
-    Issue,
+    Issue { lifetime_seconds: u64 },
     Retire,
     Claim(String),
     Resume,
@@ -48,7 +49,9 @@ pub enum Command {
     },
     PreviewSong(String),
     PlaySong,
+    StopSong,
     RevokeSong(String),
+    Protocols(crate::mesh_protocols::Command),
 }
 struct Shared {
     snapshot: Mutex<Snapshot>,
@@ -230,6 +233,7 @@ struct Owner {
     host: Option<DeviceLinkHost>,
     auto_resume: bool,
     resources: crate::desktop_peer_audio::Resources,
+    protocols: crate::mesh_protocols::Manager,
 }
 impl Owner {
     fn open(directory: Option<std::path::PathBuf>) -> Result<Self> {
@@ -250,15 +254,17 @@ impl Owner {
             host: None,
             auto_resume: false,
             resources: Default::default(),
+            protocols: Default::default(),
         })
     }
     fn snapshot(&self) -> Result<Snapshot> {
         let mut result = Snapshot {
             loaded: true,
             peers: self.vault.profile.peers.clone(),
-            shared_song: self.resources.shared(),
+            shared_songs: self.resources.shared(),
             song_preview: self.resources.previewed(),
             song_output: self.resources.output(),
+            protocols: self.protocols.snapshot(),
             pending: self
                 .vault
                 .profile
@@ -278,6 +284,7 @@ impl Owner {
         Ok(result)
     }
     async fn reconcile(&mut self) -> Result<()> {
+        self.poll_protocols().await;
         self.resources.reconcile().await?;
         let Some(host) = self.host.as_ref() else {
             return Ok(());
@@ -285,9 +292,14 @@ impl Owner {
         let mut status = host.status().map_err(failure)?;
         if let Some(peer) = status.peer {
             host.seal(None).map_err(failure)?;
-            if !self.vault.profile.peers.contains(&peer) {
-                let mut next = self.vault.profile.clone();
-                next.remember(peer)?;
+            let mut next = self.vault.profile.clone();
+            let mut changed = !next.peers.contains(&peer);
+            next.remember(peer)?;
+            if let Some(address) = host.peer_address().map_err(failure)? {
+                changed |=
+                    next.remember_route(peer, address.relay_urls, address.direct_addresses)?;
+            }
+            if changed {
                 self.vault.commit(next)?;
             }
             status = self
@@ -307,13 +319,39 @@ impl Owner {
         }
         Ok(())
     }
-    async fn issue(&mut self) -> Result<()> {
+    async fn poll_protocols(&mut self) {
+        match policy() {
+            Ok(relays) => {
+                self.protocols
+                    .poll(&self.vault.profile, relays.clone())
+                    .await;
+                let admitted = self
+                    .protocols
+                    .snapshot()
+                    .status
+                    .map(|status| {
+                        mesh_connect::native::mesh_lan::local_interface_routes(
+                            &status.gossip_address.direct_addresses,
+                        )
+                    })
+                    .unwrap_or_default();
+                match self.protocols.poll_lan(&self.vault.profile, admitted).await {
+                    Ok(Some(next)) => match self.vault.commit(next) {
+                        Ok(()) => self.protocols.poll(&self.vault.profile, relays).await,
+                        Err(error) => self.protocols.unavailable(error),
+                    },
+                    Ok(None) => (),
+                    Err(error) => self.protocols.unavailable(error),
+                }
+            }
+            Err(error) => self.protocols.unavailable(error),
+        }
+    }
+    async fn issue(&mut self, lifetime_seconds: u64) -> Result<()> {
+        mesh_connect::connect_window_seconds(Some(&lifetime_seconds.into())).map_err(failure)?;
         self.reconcile().await?;
         if self.host.is_some() {
             return Ok(());
-        }
-        if self.resources.busy() {
-            return Err("Stop the shared song before creating a device code.".into());
         }
         if self.vault.profile.pending.is_some() {
             return Err("Resume the saved claim before creating another code.".into());
@@ -326,10 +364,11 @@ impl Owner {
         let mut next = self.vault.profile.clone();
         next.issue = Some(*uuid::Uuid::new_v4().as_bytes());
         self.vault.commit(next)?;
-        match DeviceLinkHost::issue(
+        match DeviceLinkHost::issue_with_lifetime(
             &identity,
             "0.0.0.0:0".parse().map_err(|_| "Invalid local listener.")?,
             relays,
+            lifetime_seconds,
         )
         .await
         {
@@ -352,9 +391,6 @@ impl Owner {
         self.reconcile().await
     }
     async fn begin(&mut self, code: String) -> Result<()> {
-        if self.resources.busy() {
-            return Err("Stop the shared song before claiming another device.".into());
-        }
         if self.host.is_some() || self.vault.profile.issue.is_some() {
             return Err(
                 "Close this device's displayed code before using another device's code.".into(),
@@ -406,10 +442,11 @@ impl Owner {
             Phase::Acknowledging => ClaimAction::Acknowledge,
         };
         let identity = DeviceIdentity::from_seed(self.vault.profile.seed).map_err(failure)?;
+        let admitted_relays = policy()?;
         let (state, peer) = claim(
             &pending.invitation,
             &identity,
-            RelayPolicy::allowlist(policy()?).map_err(failure)?,
+            RelayPolicy::allowlist(admitted_relays.clone()).map_err(failure)?,
             pending.request_id,
             action,
         )
@@ -430,6 +467,17 @@ impl Owner {
             | (Phase::Acknowledging, ClaimState::Pending) => return Ok(()),
             (Phase::Confirming, ClaimState::Confirmed) => {
                 next.remember(peer)?;
+                next.remember_route(
+                    peer,
+                    pending
+                        .invitation
+                        .relay_urls
+                        .iter()
+                        .filter(|relay| admitted_relays.contains(relay))
+                        .cloned()
+                        .collect(),
+                    pending.invitation.direct_addresses.clone(),
+                )?;
                 next.pending
                     .as_mut()
                     .ok_or("The saved claim changed.")?
@@ -444,7 +492,32 @@ impl Owner {
     }
     async fn execute(&mut self, command: Command, cancel: Arc<AtomicBool>) -> Result<()> {
         match command {
-            Command::Issue => self.issue().await,
+            Command::Protocols(command) => {
+                let result = match policy() {
+                    Ok(relays) => {
+                        self.protocols
+                            .execute(command, &self.vault.profile, relays)
+                            .await
+                    }
+                    Err(error) => Err(error),
+                };
+                match result {
+                    Ok(Some(next)) => {
+                        if let Err(error) = self.vault.commit(next) {
+                            self.protocols.unavailable(error);
+                            return Ok(());
+                        }
+                    }
+                    Ok(None) => (),
+                    Err(error) => {
+                        self.protocols.unavailable(error);
+                        return Ok(());
+                    }
+                }
+                self.poll_protocols().await;
+                Ok(())
+            }
+            Command::Issue { lifetime_seconds } => self.issue(lifetime_seconds).await,
             Command::Retire => self.retire().await,
             Command::Claim(code) => self.begin(code).await,
             Command::Resume => {
@@ -471,14 +544,8 @@ impl Owner {
                 Ok(())
             }
             Command::ShareSong { path, peer } => {
-                if self.host.is_some() || self.vault.profile.pending.is_some() {
-                    return Err("Finish the device link before sharing audio.".into());
-                }
                 if cancel.load(Ordering::Acquire) {
                     return Err("Audio preparation was canceled.".into());
-                }
-                if self.resources.busy() {
-                    return Err("Stop the current shared song first.".into());
                 }
                 self.resources
                     .share(
@@ -494,9 +561,6 @@ impl Owner {
             }
             Command::PreviewSong(code) => self.resources.preview(&self.vault.profile, &code),
             Command::PlaySong => {
-                if self.host.is_some() || self.vault.profile.pending.is_some() {
-                    return Err("Finish the device link before opening audio.".into());
-                }
                 if cancel.load(Ordering::Acquire) {
                     return Err("Audio preparation was canceled.".into());
                 }
@@ -505,16 +569,16 @@ impl Owner {
                     .await
             }
             Command::RevokeSong(id) => self.resources.revoke(&id).await,
+            Command::StopSong => self.resources.stop_playback().await,
             Command::Forget(id) => {
                 if self.host.is_some() || self.vault.profile.pending.is_some() {
                     return Err("Finish the active device operation before removing a link.".into());
                 }
                 let mut next = self.vault.profile.clone();
-                let before = next.peers.len();
-                next.peers.retain(|p| p.endpoint_id != id);
-                if next.peers.len() == before {
+                if !next.forget(id) {
                     return Err("The linked device was not found.".into());
                 }
+                self.protocols.forget(id).await?;
                 self.resources.forget(id).await?;
                 self.vault.commit(next)
             }
@@ -522,6 +586,7 @@ impl Owner {
     }
     async fn shutdown(&mut self) -> Result<()> {
         self.auto_resume = false;
+        self.protocols.shutdown().await;
         let audio = self.resources.shutdown().await;
         let links = self.retire().await;
         if let Some(host) = self.host.take() {
@@ -565,6 +630,7 @@ async fn run(
         }
     };
     let mut error = String::new();
+    owner.poll_protocols().await;
     publish(&shared, &owner, &error);
     shared.busy.store(false, Ordering::Release);
     let mut ticker = tokio::time::interval(Duration::from_secs(1));
@@ -584,7 +650,7 @@ async fn run(
             },
         };
         let result = if shared.cancel_audio.load(Ordering::Acquire) {
-            match owner.resources.retire().await {
+            match owner.resources.cancel_preparation().await {
                 Ok(()) => {
                     shared.cancel_audio.store(false, Ordering::Release);
                     result
@@ -691,6 +757,7 @@ mod tests {
             host: None,
             auto_resume: false,
             resources,
+            protocols: Default::default(),
         };
         let mut closing = tokio::spawn(async move {
             let result = owner.shutdown().await;
@@ -748,6 +815,7 @@ mod tests {
                 host: None,
                 auto_resume: false,
                 resources: Default::default(),
+                protocols: Default::default(),
             };
             sender.issue().await.unwrap();
             let invitation = sender.host.as_ref().unwrap().invitation().clone();
@@ -757,6 +825,7 @@ mod tests {
                 host: None,
                 auto_resume: false,
                 resources: Default::default(),
+                protocols: Default::default(),
             };
             receiver.begin(invitation.to_code().unwrap()).await.unwrap();
             let request = receiver.vault.profile.pending.as_ref().unwrap().request_id;
@@ -772,6 +841,7 @@ mod tests {
                 host: None,
                 auto_resume: false,
                 resources: Default::default(),
+                protocols: Default::default(),
             };
             assert_eq!(
                 receiver.vault.profile.pending.as_ref().unwrap().request_id,

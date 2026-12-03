@@ -24,7 +24,7 @@ portable-apple-check = ["bluefin-iroh-modern/portable-apple-check"]
 bluefin-catalog = { path = "../../../crates/bluefin-catalog", features = ["http"] }
 bluefin-sync-play = { path = "../../../crates/bluefin-sync-play", features = ["requests"] }
 bluefin-local-assist = { path = "../../../crates/local-assist" }
-bluefin-mesh-connect = { package = "mesh-connect", path = "../../../crates/mesh-connect", features = ["images", "native-account"] }
+bluefin-mesh-connect = { package = "mesh-connect", path = "../../../crates/mesh-connect", features = ["images", "native-account", "mesh-protocols"] }
 base64 = "0.22"
 bluefin-iroh-modern = { path = "../iroh-modern" }
 bluefin-contract = { path = "../../../crates/bluefin-contract" }
@@ -32,7 +32,8 @@ serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 url = "2.5.9"
-iroh = { version = "=1.4.1", optional = true, default-features = false, features = ["tls-ring"] }
+uuid = { version = "1.29.1", default-features = false }
+iroh = { version = "=1.4.2", optional = true, default-features = false, features = ["tls-ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "net", "io-util", "sync"] }
 
 getrandom = "0.3"
@@ -48,12 +49,12 @@ codegen-units = 1
 
 [patch.crates-io]
 # One reviewed Iroh source supplies relay recovery on every client platform.
-iroh = { path = "../../../vendor/iroh-server-1.4.1" }
+iroh = { path = "../../../vendor/iroh-server-1.4.2" }
 noq-proto = { path = "../iroh-modern/vendor/noq-proto-1.4.0" }
-netdev = { path = "../iroh-modern/vendor/netdev-0.46.3" }
-netwatch = { path = "../iroh-modern/vendor/netwatch-0.19.3" }
+netdev = { path = "../iroh-modern/vendor/netdev-0.47.0" }
+netwatch = { path = "../iroh-modern/vendor/netwatch-0.20.2" }
 
 [dev-dependencies]
-iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring"] }
+iroh = { version = "=1.4.2", default-features = false, features = ["tls-ring"] }
 rcgen = "0.14"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }

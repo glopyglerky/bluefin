@@ -86,9 +86,9 @@ fn public_label(value: &str) -> String {
     }
 }
 
-async fn snapshot(endpoint: &PqcEndpoint, state: &AppState) -> Option<Snapshot> {
+fn admitted_interfaces(state: &AppState) -> Option<Vec<IpData>> {
     let network = state.network.as_ref()?;
-    let admitted = {
+    Some({
         let network = network.read().ok()?;
         let policy = network.configuration();
         if !policy.auto_discovery
@@ -101,7 +101,11 @@ async fn snapshot(endpoint: &PqcEndpoint, state: &AppState) -> Option<Snapshot> 
             return None;
         }
         network.get_all_bind_interfaces(true)
-    };
+    })
+}
+
+async fn snapshot(endpoint: &PqcEndpoint, state: &AppState) -> Option<Snapshot> {
+    let admitted = admitted_interfaces(state)?;
     let direct_addresses = selected_addresses(&endpoint.direct_addresses(), &admitted);
     if direct_addresses.is_empty() {
         return None;
@@ -120,6 +124,34 @@ async fn snapshot(endpoint: &PqcEndpoint, state: &AppState) -> Option<Snapshot> 
     };
     Advertisement::new(&label, &address).ok()?;
     Some(Snapshot { label, address })
+}
+
+/// The standalone peer identity uses the same interface owner as account
+/// publication. Its browser, PQ probe and durable route fence are shared with
+/// native desktop clients; account and peer advertisements remain distinct.
+pub(crate) async fn run_peer(
+    service: std::sync::Arc<ferrofin_api::handlers::bluefin_device_links::Service>,
+    state: AppState,
+    mut stop: watch::Receiver<bool>,
+) -> Result<()> {
+    let mut timer = tokio::time::interval(REFRESH);
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut failed = false;
+    while !*stop.borrow() {
+        tokio::select! {
+            changed=stop.changed()=>{if changed.is_err(){break;}},
+            _=timer.tick()=>{
+                let admitted=admitted_interfaces(&state).map(|interfaces|selected_addresses(&service.direct_addresses(),&interfaces)).unwrap_or_default();
+                let result=service.maintain_lan(admitted).await;
+                if result.is_err() && !failed {tracing::warn!("Bluefin paired-device LAN discovery is unavailable");}
+                failed=result.is_err();
+            }
+        }
+    }
+    service
+        .maintain_lan(Vec::new())
+        .await
+        .map_err(|_| anyhow::anyhow!("paired-device discovery shutdown unavailable"))
 }
 
 /// Construct only public routing records, with each port paired to its own

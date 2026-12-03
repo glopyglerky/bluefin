@@ -5,8 +5,25 @@ import org.json.JSONObject
 /** Nonsecret presentation. Device keys and prepared requests never enter UI state. */
 data class MeshView(val revision: Long, val attemptId: String?, val phase: String,
     val message: String, val browserUrl: String? = null, val passkey: MeshPasskeyOptions? = null,
-    val needsFinishRetry: Boolean = false, val passkeyReset: Boolean = false) {
+    val needsFinishRetry: Boolean = false, val passkeyReset: Boolean = false,
+    val deviceRequest: MeshDeviceRequest? = null, val deviceEnrollment: Boolean = false) {
     val pending get() = attemptId != null
+}
+
+/** Public approval request; the seed and exact enrollment stay in protected storage. */
+data class MeshDeviceRequest(val code: String, val label: String, val expiresAt: Long, val state: String) {
+    companion object {
+        fun parse(value: JSONObject): MeshDeviceRequest {
+            val code = value.getString("code")
+            require(code.startsWith("BR2-") && code.toByteArray(Charsets.UTF_8).size <= 2_048)
+            require(value.getBoolean("automaticReturn"))
+            val label = value.getString("deviceLabel")
+            require(label.isNotBlank() && label.toByteArray(Charsets.UTF_8).size <= 128 && label.none { it.isISOControl() })
+            val state = value.getString("state")
+            require(state in setOf("waiting", "received", "persisted", "acknowledged", "expired", "cancelled"))
+            return MeshDeviceRequest(code, label, value.getLong("expiresAtUnixMs").also { require(it > 0) }, state)
+        }
+    }
 }
 
 /** Immutable encoded records prevent an adapter from mutating an observed CAS value. */
@@ -15,7 +32,7 @@ internal data class MeshRecord(val revision: Long = 0, val journal: String? = nu
         .put("journal", journal?.let(::JSONObject) ?: JSONObject.NULL)
         .put("session", session?.let(::JSONObject) ?: JSONObject.NULL)
     companion object {
-        const val MAX_BYTES = 64 * 1024
+        const val MAX_BYTES = 256 * 1024
         fun parse(encoded: String): MeshRecord {
             require(encoded.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "Protected connection state is too large." }
             val value = JSONObject(encoded)
@@ -41,7 +58,8 @@ internal interface MeshStore {
 internal class MeshCoordinator(private val store: MeshStore,
     private val request: (String, JSONObject) -> JSONObject,
     private val activate: (Account) -> Unit,
-    private val active: () -> Account?) {
+    private val active: () -> Account?,
+    private val installationSeed: () -> String = { error("Protected Bluefin identity storage is unavailable.") }) {
     @Volatile private var record = MeshRecord()
     @Volatile var storageFailed = false; private set
     init { try { record = store.load() } catch (_: Exception) { storageFailed = true } }
@@ -75,7 +93,9 @@ internal class MeshCoordinator(private val store: MeshStore,
         val value = result.getJSONObject("view")
         return MeshView(record.revision, value.optString("attemptId").takeIf { it.isNotEmpty() && it != "null" },
             value.getString("phase"), value.optString("message"), value.optString("browserUrl").takeIf { it.isNotEmpty() && it != "null" },
-            value.optJSONObject("passkey")?.let { MeshPasskeyOptions.parse(it) }, value.optBoolean("needsFinishRetry"))
+            value.optJSONObject("passkey")?.let { MeshPasskeyOptions.parse(it) }, value.optBoolean("needsFinishRetry"),
+            deviceRequest = value.optJSONObject("deviceRequest")?.let(MeshDeviceRequest::parse),
+            deviceEnrollment = value.optBoolean("deviceEnrollment"))
     }
 
     fun view(): MeshView {
@@ -93,9 +113,34 @@ internal class MeshCoordinator(private val store: MeshStore,
     fun begin(code: String, accountName: String): MeshView {
         reload()
         check(!pendingOrUnavailable && active() == null) { "Resume or disconnect the saved connection first." }
-        val created = request("meshNativeCreate", JSONObject().put("code", code).put("accountName", accountName))
+        val created = request("meshNativeCreate", identityFields().put("code", code).put("accountName", accountName))
         save(journal = created.getJSONObject("journal").toString())
         return advance("resume", null)
+    }
+
+    private fun identityFields(): JSONObject = JSONObject().put("deviceSeed", installationSeed())
+        .put("deviceLabel", "Bluefin Android")
+
+    fun requestAccess(): MeshView {
+        reload()
+        check(!pendingOrUnavailable && active() == null) { "Resume or disconnect the saved connection first." }
+        val created = request("meshNativeRequestAccess", identityFields())
+        save(journal = created.getJSONObject("journal").toString())
+        return advance("resume", null)
+    }
+
+    fun requestQr(attemptId: String, dark: Boolean): ByteArray {
+        reload()
+        val current = inspected().getJSONObject("view")
+        check(current.optString("attemptId") == attemptId && current.optString("phase") == "device_approval") {
+            "This device request is no longer current."
+        }
+        val preview = MeshDeviceRequest.parse(current.getJSONObject("deviceRequest"))
+        check(preview.expiresAt > System.currentTimeMillis()) { "This device request expired." }
+        val encoded = request("bluefinQr", JSONObject().put("text", "bluefin://connect/" + preview.code)
+            .put("appearance", if (dark) "dark" else "light")).getString("pngBase64")
+        require(encoded.length <= (1024 * 1024 + 2) / 3 * 4) { "The device request image is too large." }
+        return java.util.Base64.getDecoder().decode(encoded).also { require(it.size <= 1024 * 1024) }
     }
 
     fun advance(action: String, attemptId: String?, callback: String? = null): MeshView {
@@ -142,6 +187,9 @@ internal class MeshCoordinator(private val store: MeshStore,
                     "Invalid completed connection transition. Keep the saved attempt."
                 }
             }
+            val enrollmentRejected = verifiedEnrollmentRejection(result, previous)
+            if (previous.optBoolean("deviceEnrollment") && previous.isNull("completion") && journal == null)
+                check(enrollmentRejected) { "Keep the exact device enrollment until its outcome is verified." }
             val rejected = verifiedFinishRejection(result, previous)
             // Save each validated transition before another native effect.
             if (!previous.isNull("finish") && previous.isNull("completion") && previous.isNull("signupHandle") && !rejected) {
@@ -178,6 +226,29 @@ internal class MeshCoordinator(private val store: MeshStore,
             nextAction = "resume"
         }
         error("The connection needs another explicit retry.")
+    }
+
+    private fun verifiedEnrollmentRejection(result: JSONObject, previous: JSONObject): Boolean {
+        if (result.isNull("enrollmentRejected")) return false
+        val rejected = result.getJSONObject("enrollmentRejected")
+        check(previous.optBoolean("deviceEnrollment") && previous.isNull("completion") && record.session == null &&
+            result.isNull("journal") && result.isNull("session") && result.isNull("retiredSession") &&
+            rejected.getString("kind") == "device_enroll_rejected" &&
+            rejected.getString("requestId") == previous.getString("finishRequestId")) {
+            "The device enrollment outcome is unconfirmed. Keep its exact saved request."
+        }
+        val checked = request("meshDeviceEnrollRejectionValidate", JSONObject()
+            .put("deviceSeed", previous.getString("deviceSeed"))
+            .put("code", previous.getString("code"))
+            .put("requestId", previous.getString("finishRequestId"))
+            .put("deviceLabel", previous.getString("deviceLabel"))
+            .put("rejection", rejected))
+        val fields = setOf("kind", "requestId", "requestHash", "invitationId", "deviceFingerprint")
+        check(checked.keys().asSequence().toSet() == fields && rejected.keys().asSequence().toSet() == fields &&
+            fields.all { checked.getString(it) == rejected.getString(it) }) {
+            "The device enrollment rejection does not match its saved request."
+        }
+        return true
     }
 
     /** The shared core's no-grant outcome is checked again before its new journal is committed. */

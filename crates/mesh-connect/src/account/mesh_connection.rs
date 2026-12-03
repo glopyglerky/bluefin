@@ -104,7 +104,15 @@ async fn exchange(
     server: &ServerAddress,
     message: &Value,
 ) -> Result<Value> {
-    let generation = pool::generation();
+    exchange_at_generation(v, identity, server, message, pool::generation()).await
+}
+async fn exchange_at_generation(
+    v: &Value,
+    identity: &DeviceIdentity,
+    server: &ServerAddress,
+    message: &Value,
+    generation: u64,
+) -> Result<Value> {
     let relay_policy = policy(v)?;
     // Pairing retries retain their original request IDs and use a fresh PQ proof.
     // The process endpoint remains shared with ordinary and media requests.
@@ -122,7 +130,7 @@ async fn exchange(
 fn onboarding_retry_allowed(message: &Value) -> bool {
     matches!(
         message["body"]["type"].as_str(),
-        Some("begin" | "finish" | "status" | "device_enroll")
+        Some("begin" | "finish" | "status" | "device_enroll" | "device_enroll_resolve")
     )
 }
 async fn exchange_once(
@@ -291,24 +299,66 @@ pub(super) fn verified_finish_rejection_result(
         .ok_or_else(failure)
 }
 
+pub(super) fn verified_device_enroll_rejection_result(
+    request: &Request,
+    device_public_key: &[u8],
+    result: &Value,
+) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Rejection {
+        kind: String,
+        request_id: String,
+        request_hash: String,
+        invitation_id: String,
+        device_fingerprint: String,
+    }
+    let result: Rejection = serde_json::from_value(result.clone()).map_err(|_| failure())?;
+    if result.kind != "device_enroll_rejected" {
+        return Err(failure());
+    }
+    let response = Response::DeviceEnrollRejected {
+        request_id: bytes32(&result.request_id)?,
+        request_hash: bytes32(&result.request_hash)?,
+        invitation_id: bytes32(&result.invitation_id)?,
+        device_fingerprint: bytes32(&result.device_fingerprint)?,
+    };
+    if !response
+        .verified_device_enroll_rejection(request, device_public_key)
+        .map_err(|_| failure())?
+    {
+        return Err(failure());
+    }
+    Ok(())
+}
+
 /// Fence the current request generation and stop endpoints and proxies.
 pub fn close_resources() -> Result<()> {
     // Fence old request generations before a late result can recreate an owner.
     let closed = runtime()?
         .block_on(pool::close_all())
         .map_err(pool::Failure::message);
+    let approvals = super::mesh_approval_return::close_resources();
     let proxies = super::mesh_proxy::stop_all();
     closed?;
+    approvals?;
     proxies
 }
-fn device_enroll(v: &Value) -> Result<Value> {
-    let device = identity(v)?;
+fn device_enrollment_request(v: &Value) -> Result<(Request, ServerAddress)> {
     // An expired capsule can still correlate an exact receipt after a lost reply.
     let invite = crate::ConnectInvite::parse(text(v, "code")?)
         .map_err(|_| err("This is not a valid Bluefin connection code."))?;
     invite
         .require_service("bluefin/connect/1")
         .map_err(|_| failure())?;
+    if !matches!(
+        invite.intent,
+        crate::InviteIntent::DeviceConnect | crate::InviteIntent::DeviceApproval
+    ) {
+        return Err(err(
+            "Create a new Bluefin Connect code for this device. An older sign-in code cannot enroll a device key.",
+        ));
+    }
     let server = invite.server_address();
     let request_id = bytes32(text(v, "requestId")?)?;
     let request = Request::DeviceEnroll {
@@ -317,10 +367,59 @@ fn device_enroll(v: &Value) -> Result<Value> {
         device_label: text(v, "deviceLabel")?.into(),
     };
     request.validate().map_err(|_| failure())?;
-    let message = serde_json::to_value(Envelope::new(request)).map_err(|_| failure())?;
-    let value = runtime()?.block_on(exchange(v, &device, &server, &message))?;
-    let response: Envelope<Response> = serde_json::from_value(value).map_err(|_| failure())?;
-    response.require_version().map_err(|_| failure())?;
+    Ok((request, server))
+}
+
+fn device_enroll(v: &Value, resolve_only: bool) -> Result<Value> {
+    let device = identity(v)?;
+    let (request, server) = device_enrollment_request(v)?;
+    let request_id = request.request_id();
+    let response = runtime()?.block_on(async {
+        // Resolution belongs to this same admitted operation, even if account
+        // resources retire while the original reply is in flight.
+        let generation = pool::generation();
+        tokio::time::timeout(Duration::from_secs(45), async {
+            let message = enrollment_message(&request, resolve_only)?;
+            let value = exchange_at_generation(v, &device, &server, &message, generation).await?;
+            let mut response: Envelope<Response> =
+                serde_json::from_value(value).map_err(|_| failure())?;
+            response.require_version().map_err(|_| failure())?;
+            if !resolve_only
+                && matches!(&response.body, Response::Error { request_id: reply,
+                    code: crate::protocol::FailureCode::Used } if *reply == request_id)
+            {
+                // Used alone is not proof that no active grant exists. Resolve
+                // exactly this saved request; never resolve a transport failure.
+                let message = enrollment_message(&request, true)?;
+                let value = exchange_at_generation(v, &device, &server, &message, generation).await?;
+                response = serde_json::from_value(value).map_err(|_| failure())?;
+                response.require_version().map_err(|_| failure())?;
+            }
+            Ok::<_, String>(response)
+        })
+        .await
+        .map_err(|_| err("The server did not answer in time. Your connection is saved; resume when it is reachable."))?
+    })?;
+    if response
+        .body
+        .verified_device_enroll_rejection(&request, &device.public_key())
+        .map_err(|_| failure())?
+    {
+        let Response::DeviceEnrollRejected {
+            request_id,
+            request_hash,
+            invitation_id,
+            device_fingerprint,
+        } = response.body
+        else {
+            return Err(failure());
+        };
+        return Ok(
+            json!({"kind":"device_enroll_rejected","requestId":hex(&request_id),
+            "requestHash":hex(&request_hash),"invitationId":hex(&invitation_id),
+            "deviceFingerprint":hex(&device_fingerprint)}),
+        );
+    }
     match response.body {
         Response::FinishResult {
             request_id: reply,
@@ -340,13 +439,19 @@ fn device_enroll(v: &Value) -> Result<Value> {
             }
             Ok(json!({"kind":"session","session":session,"serverAddress":server}))
         }
-        Response::Error {
-            request_id: reply,
-            code: crate::protocol::FailureCode::Used,
-        } if reply == request_id => Ok(json!({"kind":"unavailable"})),
         _ => Err(err(
-            "The device approval could not be confirmed. Resume or check the connected devices on your server.",
+            "The device connection could not be confirmed. Resume or check the connected devices on your server.",
         )),
+    }
+}
+
+fn enrollment_message(request: &Request, resolve: bool) -> Result<Value> {
+    if resolve {
+        let resolution = crate::protocol::DeviceEnrollResolutionRequest::new(request.clone())
+            .map_err(|_| failure())?;
+        serde_json::to_value(Envelope::new(resolution)).map_err(|_| failure())
+    } else {
+        serde_json::to_value(Envelope::new(request)).map_err(|_| failure())
     }
 }
 
@@ -367,7 +472,18 @@ pub fn call(v: &Value, operation: &str) -> Result<Value> {
                 "beginRequestId":hex(&random()?),"finishRequestId":hex(&random()?)}),
             )
         }
-        "meshDeviceEnroll" => device_enroll(v),
+        "meshDeviceEnroll" => device_enroll(v, false),
+        "meshDeviceEnrollResolve" => device_enroll(v, true),
+        "meshDeviceEnrollRejectionValidate" => {
+            let device = identity(v)?;
+            let (request, _) = device_enrollment_request(v)?;
+            verified_device_enroll_rejection_result(
+                &request,
+                &device.public_key(),
+                &v["rejection"],
+            )?;
+            Ok(v["rejection"].clone())
+        }
         "meshBegin" => {
             let device = identity(v)?;
             let invite = super::mesh_onboarding::parse(text(v, "code")?)?;
@@ -570,14 +686,15 @@ pub fn call(v: &Value, operation: &str) -> Result<Value> {
         }
         "meshWarmConnection" => {
             let config = Config::from_request(v)?;
-            let result = runtime()?.block_on(fetch_bounded(
+            // A cold warmup includes QUIC and the pinned PQ handshake. Give it
+            // the ordinary read budget instead of cancelling a valid handshake.
+            let result = runtime()?.block_on(fetch_checked(
                 &config,
                 "GET",
                 "/System/Ping",
                 &[],
                 None,
                 false,
-                Duration::from_secs(10),
             ));
             let endpoint_id = hex(&config.server.endpoint_id);
             Ok(match result {
@@ -597,7 +714,10 @@ pub fn call(v: &Value, operation: &str) -> Result<Value> {
             // Its Tunnel guard retires it on completion; background must not.
             let retired = runtime()?
                 .block_on(pool::suspend_idle())
-                .map_err(pool::Failure::message)?;
+                .map_err(pool::Failure::message);
+            let approvals = super::mesh_approval_return::close_resources();
+            let retired = retired?;
+            approvals?;
             Ok(json!({"retired":retired}))
         }
         "meshCloseResources" => {
@@ -737,11 +857,14 @@ fn request_payload(
         return Err(err("This mesh request is too large."));
     }
     let mut request = json!({"method":method,"path":path,"headers":headers,"body":[]});
-    if !media && method == "PUT" && path == "/sports/api/v1/preferences" {
+    if !media
+        && ((method == "PUT" && path == "/sports/api/v1/preferences")
+            || (method == "POST" && path == crate::protocol::DEVICE_CONTROL_PATH))
+    {
         let value: Value =
-            serde_json::from_slice(&bytes).map_err(|_| err("Invalid sports preferences"))?;
+            serde_json::from_slice(&bytes).map_err(|_| err("Invalid compact control request"))?;
         if !value.is_object() {
-            return Err(err("Invalid sports preferences"));
+            return Err(err("Invalid compact control request"));
         }
         request["json_body"] = value;
     } else {
@@ -855,6 +978,14 @@ async fn fetch_attempt(
     request: &Value,
     media: bool,
 ) -> std::result::Result<HttpResponse, pool::Failure> {
+    let response_limit = if media {
+        RESPONSE_MAX
+    } else {
+        response_limit(
+            request["method"].as_str().unwrap_or(""),
+            request["path"].as_str().unwrap_or(""),
+        )
+    };
     let mut lease = channel(config, true).await?;
     let connection = lease.channel();
     connection
@@ -893,7 +1024,7 @@ async fn fetch_attempt(
             Some("response_chunk") => {
                 let chunk: Vec<u8> = serde_json::from_value(frame["body"]["bytes"].clone())
                     .map_err(|_| MeshError::InvalidMessage)?;
-                if chunk.len() > 8192 || bytes.len() + chunk.len() > RESPONSE_MAX {
+                if chunk.len() > 8192 || bytes.len().saturating_add(chunk.len()) > response_limit {
                     return Err(MeshError::TooLarge.into());
                 }
                 bytes.extend(chunk);
@@ -913,8 +1044,18 @@ async fn fetch_attempt(
 fn request_body_limit(method: &str, path: &str) -> usize {
     if method == "PUT" && path == "/sports/api/v1/preferences" {
         60_000
+    } else if method == "POST" && path == crate::protocol::DEVICE_CONTROL_PATH {
+        crate::protocol::DEVICE_CONTROL_MAX_BYTES
     } else {
         8192
+    }
+}
+
+pub(super) fn response_limit(method: &str, path: &str) -> usize {
+    if matches!(method, "GET" | "POST") && path == crate::protocol::DEVICE_CONTROL_PATH {
+        crate::protocol::DEVICE_CONTROL_RESPONSE_MAX_BYTES
+    } else {
+        RESPONSE_MAX
     }
 }
 /// Fetch a bounded JSON response over the pinned account session.
@@ -999,8 +1140,50 @@ pub(super) async fn revoke(v: &Value) -> Result<Value> {
 
 #[cfg(test)]
 mod sports_preference_body_tests {
-    use super::{request_body_limit, request_payload};
+    use super::{request_body_limit, request_payload, response_limit};
     use serde_json::json;
+    #[test]
+    fn installation_imports_fit_one_frame_only_on_the_exact_admin_route() {
+        use crate::protocol::{
+            DEVICE_CONTROL_MAX_BYTES, DEVICE_CONTROL_PATH, DEVICE_CONTROL_RESPONSE_MAX_BYTES,
+            MAX_FRAME_BYTES,
+        };
+        use base64_022::{Engine as _, engine::general_purpose::STANDARD};
+        let body = serde_json::to_vec(&json!({"action":"protocols","command":{"action":"import","label":"Owned sample","data":STANDARD.encode(vec![0x61;32*1024])}})).unwrap();
+        let request =
+            request_payload("POST", DEVICE_CONTROL_PATH, &[], Some(body.clone()), false).unwrap();
+        assert!(request["json_body"].is_object());
+        let envelope = json!({"version":1,"body":{"type":"control","session_id":"a".repeat(64),"binding":vec![1;32],"request":request}});
+        assert!(serde_json::to_vec(&envelope).unwrap().len() < MAX_FRAME_BYTES);
+        assert_eq!(
+            request_body_limit("POST", DEVICE_CONTROL_PATH),
+            DEVICE_CONTROL_MAX_BYTES
+        );
+        assert_eq!(
+            response_limit("POST", DEVICE_CONTROL_PATH),
+            DEVICE_CONTROL_RESPONSE_MAX_BYTES
+        );
+        for (method, path) in [
+            ("PUT", DEVICE_CONTROL_PATH),
+            ("POST", "/Bluefin/Connect/Devices/"),
+            ("POST", "/Bluefin/Connect/Devices?admin=true"),
+            ("POST", "/Items"),
+        ] {
+            assert_eq!(request_body_limit(method, path), 8192);
+            assert!(request_payload(method, path, &[], Some(body.clone()), false).is_err());
+            assert_eq!(response_limit(method, path), super::RESPONSE_MAX);
+        }
+        assert!(
+            request_payload(
+                "POST",
+                DEVICE_CONTROL_PATH,
+                &[],
+                Some(vec![b' '; DEVICE_CONTROL_MAX_BYTES + 1]),
+                false
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn larger_body_requires_the_exact_preference_cas_route() {
         assert_eq!(

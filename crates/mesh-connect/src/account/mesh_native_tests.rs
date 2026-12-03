@@ -12,6 +12,8 @@ fn paired() -> Journal {
     };
     Journal {
         version: 1,
+        device_enrollment: false,
+        approval_return: None,
         device_seed: "1".repeat(64),
         device_id: format!("mesh-{}", "e".repeat(64)),
         device_label: None,
@@ -662,4 +664,271 @@ fn begin_retries_keep_the_persisted_platform_label_and_legacy_journals_keep_thei
         }
         assert_eq!(requests[0], requests[1]);
     }
+}
+
+fn device_invite(intent: InviteIntent) -> ConnectInvite {
+    ConnectInvite {
+        authority_id: [1; 32],
+        authority_generation: 1,
+        authority_epoch: [2; 32],
+        endpoint_id: [1; 32],
+        server_certificate_sha256: [3; 32],
+        invitation_id: [4; 32],
+        secret: [5; 32],
+        expires_at_unix_ms: mesh_onboarding::now_ms().unwrap() + 300_000,
+        service: "bluefin/connect/1".into(),
+        intent,
+        account_hint: if matches!(
+            intent,
+            InviteIntent::DeviceConnect | InviteIntent::DeviceApproval
+        ) {
+            Some([1; 32])
+        } else {
+            None
+        },
+        relay_urls: vec![],
+        direct_addresses: vec!["127.0.0.1:12345".parse().unwrap()],
+    }
+}
+fn enrollment() -> Journal {
+    let invite = device_invite(InviteIntent::DeviceConnect);
+    let created = call(
+        &json!({"code":invite.to_code().unwrap(),"deviceSeed":"4d".repeat(32),
+        "deviceLabel":"Bluefin test","relayAllowlist":[]}),
+        "meshNativeCreate",
+    )
+    .unwrap();
+    Journal::read(&created["journal"]).unwrap()
+}
+fn enrollment_session(saved: &Journal) -> Value {
+    json!({"kind":"session","id":"4".repeat(64),"userId":"11111111111141118111111111111111",
+        "username":"fixture","expiresAtUnixMs":mesh_onboarding::now_ms().unwrap()+60_000,
+        "server":saved.enrollment_invite().unwrap().server_address(),
+        "apiOrigin":"https://nas.example","authentication":"mldsa65-device"})
+}
+
+#[test]
+fn installation_key_is_reused_while_enrollment_ids_are_new() {
+    let first = enrollment();
+    let second = call(
+        &json!({"code":first.code,"deviceSeed":first.device_seed,
+        "deviceLabel":"Bluefin test"}),
+        "meshNativeCreate",
+    )
+    .unwrap();
+    let second = Journal::read(&second["journal"]).unwrap();
+    assert_eq!(first.device_seed, second.device_seed);
+    assert_eq!(first.device_id, second.device_id);
+    assert_ne!(first.begin_request_id, second.begin_request_id);
+    assert_ne!(first.finish_request_id, second.finish_request_id);
+    assert_ne!(first.revoke_request_id, second.revoke_request_id);
+    assert!(first.begin.is_none());
+    assert!(first.finish.is_none());
+    assert!(first.device_enrollment);
+}
+
+#[test]
+fn fresh_login_and_signup_never_start_a_native_credential_ceremony() {
+    for intent in [InviteIntent::Login, InviteIntent::Signup] {
+        let code = device_invite(intent).to_code().unwrap();
+        let error = call(
+            &json!({"code":code,"accountName":"fixture",
+            "deviceSeed":"4d".repeat(32)}),
+            "meshNativeCreate",
+        )
+        .unwrap_err();
+        assert!(error.contains("fresh Bluefin Connect code"));
+    }
+}
+
+#[test]
+fn production_legacy_journal_without_finish_is_kept_until_explicit_discard() {
+    let old = serde_json::to_value(paired()).unwrap();
+    for operation in [
+        "meshNativeInspect",
+        "meshNativeStep",
+        "meshNativePasskeyOptions",
+        "meshNativeCredential",
+    ] {
+        let result = call(
+            &json!({"journal":old,"action":"resume","credential":{}}),
+            operation,
+        )
+        .unwrap();
+        assert_eq!(result["journal"], old);
+        assert_eq!(result["view"]["phase"], "legacy");
+        assert!(result["view"]["passkey"].is_null());
+        assert_eq!(result["again"], false);
+    }
+    let discarded = call(&json!({"journal":old,"action":"discard"}), "meshNativeStep").unwrap();
+    assert!(discarded["journal"].is_null());
+}
+
+#[test]
+fn lost_device_enrollment_response_replays_exact_key_code_label_and_id() {
+    let saved = enrollment();
+    let original = serde_json::to_value(&saved).unwrap();
+    let mut calls = Vec::new();
+    for _ in 0..2 {
+        let restored = Journal::read(&original).unwrap();
+        assert!(
+            advance(restored, "resume", u64::MAX, |operation, fields| {
+                assert_eq!(operation, "meshDeviceEnroll");
+                calls.push(fields);
+                Err("Synthetic lost reply".into())
+            })
+            .is_err()
+        );
+    }
+    assert_eq!(calls[0], calls[1]);
+    assert_eq!(calls[0]["requestId"], original["beginRequestId"]);
+    assert_eq!(calls[0]["code"], original["code"]);
+    assert_eq!(calls[0]["deviceLabel"], "Bluefin test");
+    assert_eq!(serde_json::to_value(&saved).unwrap(), original);
+}
+
+#[test]
+fn device_discard_is_saved_before_resolution_and_never_mints_a_new_grant() {
+    let saved = enrollment();
+    let pending = advance(saved, "discard", 1, |_, _| {
+        panic!("Commit discard before effects")
+    })
+    .unwrap();
+    assert_eq!(pending["journal"]["discardRequested"], true);
+    let saved = Journal::read(&pending["journal"]).unwrap();
+    assert!(
+        advance(saved, "resume", 1, |operation, _| {
+            assert_eq!(operation, "meshDeviceEnrollResolve");
+            Err("Resolution lost".into())
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn device_rejection_must_pass_the_exact_shared_verifier_before_erasure() {
+    let mut saved = enrollment();
+    saved.discard_requested = true;
+    let original = serde_json::to_value(&saved).unwrap();
+    let mut operations = Vec::new();
+    assert!(
+        advance(saved.clone(), "resume", 1, |operation, fields| {
+            operations.push(operation.to_owned());
+            match operation {
+                "meshDeviceEnrollResolve" => {
+                    Ok(json!({"kind":"device_enroll_rejected","requestId":"9".repeat(64)}))
+                }
+                "meshDeviceEnrollRejectionValidate" => {
+                    assert_eq!(fields["requestId"], original["beginRequestId"]);
+                    assert_eq!(fields["code"], original["code"]);
+                    assert_eq!(fields["deviceSeed"], original["deviceSeed"]);
+                    Err("Wrong exact-request binding".into())
+                }
+                _ => panic!("Unexpected effect"),
+            }
+        })
+        .is_err()
+    );
+    assert_eq!(
+        operations,
+        vec![
+            "meshDeviceEnrollResolve",
+            "meshDeviceEnrollRejectionValidate"
+        ]
+    );
+    assert_eq!(serde_json::to_value(&saved).unwrap(), original);
+}
+
+#[test]
+fn a_resolved_prior_grant_is_committed_then_revoked_before_discard() {
+    let mut saved = enrollment();
+    saved.discard_requested = true;
+    let session = enrollment_session(&saved);
+    let committed = advance(saved, "resume", 1, |operation, _| {
+        assert_eq!(operation, "meshDeviceEnrollResolve");
+        Ok(json!({"kind":"session","session":session}))
+    })
+    .unwrap();
+    assert_eq!(committed["journal"]["completion"]["id"], "4".repeat(64));
+    let revoked = advance(
+        Journal::read(&committed["journal"]).unwrap(),
+        "resume",
+        1,
+        |operation, fields| {
+            assert_eq!(operation, "meshRevoke");
+            assert_eq!(fields["mesh"]["sessionId"], "4".repeat(64));
+            Ok(Value::Null)
+        },
+    )
+    .unwrap();
+    assert!(revoked["journal"].is_null());
+}
+
+#[test]
+fn returned_approval_is_journaled_before_receiver_ack_and_enrollment() {
+    let mut saved = enrollment();
+    let now = mesh_onboarding::now_ms().unwrap();
+    let mut listener = device_invite(InviteIntent::Login);
+    listener.service = crate::approval_request::RETURN_SERVICE.into();
+    listener.expires_at_unix_ms = now + crate::DEFAULT_CONNECT_WINDOW_SECONDS * 1_000;
+    let request = crate::DeviceApprovalRequest::new(
+        installation_fingerprint(&saved.device_seed).unwrap(),
+        "Bluefin test".into(),
+        now,
+    )
+    .unwrap()
+    .with_return(listener)
+    .unwrap();
+    let mut grant = device_invite(InviteIntent::DeviceApproval);
+    grant.expires_at_unix_ms = request.expires_at_unix_ms;
+    let delivery = crate::approval_return::Delivery {
+        request_hash: request.request_hash().unwrap(),
+        delivery_id: [7; 32],
+        approval_hash: crate::approval_return::approval_hash(&grant).unwrap(),
+        code: grant.to_code().unwrap(),
+        recipient_fingerprint: request.recipient_fingerprint,
+        sender_endpoint_id: [8; 32],
+        sender_certificate_sha256: [9; 32],
+    };
+    saved.device_enrollment = false;
+    saved.code = None;
+    saved.invitation_expires = request.expires_at_unix_ms;
+    saved.approval_return = Some(ReturnJournal {
+        request_code: request.to_code().unwrap(),
+        return_nonce: "6".repeat(64),
+        delivery: None,
+    });
+    let pending = advance(saved, "resume", now, |operation, fields| {
+        assert_eq!(operation, "meshApprovalReturnListen");
+        assert!(fields.get("savedDelivery").is_none());
+        Ok(json!({"state":"received","delivery":delivery}))
+    })
+    .unwrap();
+    assert_eq!(
+        pending["journal"]["approvalReturn"]["delivery"],
+        json!(delivery)
+    );
+    assert_eq!(pending["journal"]["code"], delivery.code);
+    assert_eq!(pending["journal"]["deviceEnrollment"], true);
+    let mut calls = Vec::new();
+    assert!(
+        advance(
+            Journal::read(&pending["journal"]).unwrap(),
+            "resume",
+            now,
+            |operation, fields| {
+                calls.push(operation.to_owned());
+                if operation == "meshApprovalReturnListen" {
+                    assert_eq!(fields["savedDelivery"], json!(delivery));
+                    Ok(json!({"state":"persisted","delivery":delivery}))
+                } else {
+                    assert_eq!(operation, "meshDeviceEnroll");
+                    assert_eq!(fields["requestId"], pending["journal"]["beginRequestId"]);
+                    Err("Transport lost after durable acknowledgement".into())
+                }
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(calls, vec!["meshApprovalReturnListen", "meshDeviceEnroll"]);
 }

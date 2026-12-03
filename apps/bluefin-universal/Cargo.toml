@@ -22,7 +22,7 @@ tv-web-host = []
 bluefin-catalog = { path = "../../crates/bluefin-catalog", features = ["feeds"] }
 bluefin-contract = { path = "../../crates/bluefin-contract" }
 bluefin-sync-play = { path = "../../crates/bluefin-sync-play" }
-mesh-connect = { path = "../../crates/mesh-connect", default-features = false, features = ["images"] }
+mesh-connect = { path = "../../crates/mesh-connect", default-features = false, features = ["images", "mesh-protocols"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["serde", "v4", "js"] }
@@ -35,7 +35,7 @@ image = { version = "=0.25.10", optional = true, default-features = false, featu
 eframe = { version = "=0.33.3", optional = true, default-features = false, features = ["default_fonts", "wgpu"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-mesh-connect = { path = "../../crates/mesh-connect", default-features = false, features = ["images", "native-account"] }
+mesh-connect = { path = "../../crates/mesh-connect", default-features = false, features = ["images", "native-account", "lan-discovery"] }
 bluefin-catalog = { path = "../../crates/bluefin-catalog", features = ["http"] }
 eframe = { version = "=0.33.3", optional = true, default-features = false, features = ["glow", "x11", "wayland"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["json", "stream", "rustls-tls", "blocking"] }
@@ -53,6 +53,7 @@ version = "=0.6.2"
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Networking_WindowsWebServices", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.191"
 zbus = { version = "=6.3.0", default-features = false, features = ["tokio", "proxy"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -72,10 +73,10 @@ required-features = ["ui"]
 
 [patch.crates-io]
 # One reviewed Iroh source supplies relay recovery on every client platform.
-iroh = { path = "../../vendor/iroh-server-1.4.1" }
+iroh = { path = "../../vendor/iroh-server-1.4.2" }
 noq-proto = { path = "../bluefin-apple/iroh-modern/vendor/noq-proto-1.4.0" }
-netdev = { path = "../bluefin-apple/iroh-modern/vendor/netdev-0.46.3" }
-netwatch = { path = "../bluefin-apple/iroh-modern/vendor/netwatch-0.19.3" }
+netdev = { path = "../bluefin-apple/iroh-modern/vendor/netdev-0.47.0" }
+netwatch = { path = "../bluefin-apple/iroh-modern/vendor/netwatch-0.20.2" }
 
 [profile.dev]
 debug = 0

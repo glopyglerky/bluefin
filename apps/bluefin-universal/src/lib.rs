@@ -1,4 +1,4 @@
-//! Shared desktop and browser application. No server connectors or administration.
+//! Shared desktop and browser application with captured account and peer owners.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod bridge;
 pub mod catalog;
@@ -6,6 +6,8 @@ pub mod catalog;
 mod desktop_account_vault;
 #[cfg(all(not(target_arch = "wasm32"), feature = "ui"))]
 mod desktop_book_reader;
+#[cfg(all(not(target_arch = "wasm32"), feature = "ui"))]
+mod desktop_connected_device;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desktop_device_links;
 #[cfg(all(not(target_arch = "wasm32"), feature = "ui"))]
@@ -29,7 +31,8 @@ pub mod mesh;
 mod mesh_finish;
 #[cfg(any(target_arch = "wasm32", test))]
 mod mesh_passkey;
-#[cfg(target_arch = "wasm32")]
+pub mod mesh_protocols;
+#[cfg(any(target_arch = "wasm32", test))]
 mod mesh_recovery;
 #[cfg(any(target_arch = "wasm32", test))]
 mod mesh_response;
@@ -61,10 +64,16 @@ mod public_transport;
 pub mod service;
 pub mod state;
 pub mod sync_play;
+#[cfg(any(feature = "tv-web-host", feature = "vega-device-links", test))]
+mod tv_account;
+#[cfg(any(all(target_arch = "wasm32", feature = "tv-web-host"), test))]
+mod tv_account_owner;
 #[cfg(all(target_arch = "wasm32", feature = "tv-web-host"))]
 mod tv_web_client;
 #[cfg(feature = "ui")]
 pub mod ui;
+#[cfg(all(target_os = "linux", feature = "vega-device-links"))]
+mod vega_account;
 #[cfg(all(target_os = "linux", feature = "vega-device-links"))]
 mod vega_device_links;
 #[cfg(all(target_arch = "wasm32", not(feature = "tv-web-host")))]
@@ -77,6 +86,8 @@ mod web_device_links;
 mod web_input;
 #[cfg(target_arch = "wasm32")]
 mod web_peer_audio;
+#[cfg(any(target_arch = "wasm32", feature = "vega-device-links", test))]
+mod web_request;
 
 #[cfg(all(target_arch = "wasm32", feature = "ui"))]
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = startBluefinCanvas)]

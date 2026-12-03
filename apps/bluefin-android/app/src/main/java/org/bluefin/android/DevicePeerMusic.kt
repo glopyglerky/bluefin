@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal const val peerAudioMaximumBytes = 2L * 1024 * 1024 * 1024
 internal const val peerAudioRangeBytes = 60 * 1024
 internal const val peerAudioCodeBytes = 8192
+internal const val peerAudioMaximumShares = 64
 private const val maximumJsonInteger = 9_007_199_254_740_991L
 private fun peerInteger(value: JSONObject, key: String, range: LongRange): Long {
     val number = value.get(key)
@@ -108,6 +109,7 @@ internal interface DevicePeerMusicPort {
     fun read(handle: String, offset: Long, count: Int): ByteArray
     fun close(handle: String)
     fun revoke(offer: PeerMusicOffer)
+    fun revokePeer(seed: String, peer: DeviceLinkPeer)
 }
 
 /** App-private roots and the relay allowlist are injected by CoreClient, never by a song code. */
@@ -133,6 +135,9 @@ internal class NativeDevicePeerMusicPort(private val call: (String, JSONObject) 
     }
     override fun close(handle: String) { call("peerMediaClose", JSONObject().put("handle", handle)) }
     override fun revoke(offer: PeerMusicOffer) { call("peerMediaRevoke", JSONObject().put("grantId", offer.grant())) }
+    override fun revokePeer(seed: String, peer: DeviceLinkPeer) {
+        call("peerMediaRevokePeer", JSONObject().put("deviceSeed", seed).put("peer", peer.json()))
+    }
 }
 
 internal fun devicePeerMusicRequestFields(operation: String, fields: JSONObject): JSONObject {
@@ -145,6 +150,7 @@ internal fun devicePeerMusicRequestFields(operation: String, fields: JSONObject)
         "peerMediaRead" -> setOf("handle", "offset", "count")
         "peerMediaClose" -> setOf("handle")
         "peerMediaRevoke" -> setOf("grantId")
+        "peerMediaRevokePeer" -> setOf("deviceSeed", "peer")
         else -> error("Unsupported local song operation.")
     }
     require(fields.keys().asSequence().toSet() == expected) { "Shared songs cannot carry account credentials, transport overrides or caller library roots." }
@@ -157,6 +163,7 @@ internal fun devicePeerMusicRequestFields(operation: String, fields: JSONObject)
         DeviceLinkPeer.parse(fields.getJSONObject("recipient"))
         peerInteger(fields, "durationSeconds", 600L..600L)
     }
+    if (operation == "peerMediaRevokePeer") DeviceLinkPeer.parse(fields.getJSONObject("peer"))
     if (operation == "peerMediaRead") {
         val offset = peerInteger(fields, "offset", 0..peerAudioMaximumBytes)
         val count = peerInteger(fields, "count", 1L..peerAudioRangeBytes.toLong())
@@ -166,7 +173,10 @@ internal fun devicePeerMusicRequestFields(operation: String, fields: JSONObject)
 }
 
 internal data class PeerMusicSharing(val peer: DeviceLinkPeer, val offer: PeerMusicOffer, val expiresAtUnixMs: Long)
-internal data class DevicePeerMusicView(val sharing: PeerMusicSharing? = null, val reading: PeerMusicReader? = null)
+internal data class DevicePeerMusicView(val shares: List<PeerMusicSharing> = emptyList(), val reading: PeerMusicReader? = null) {
+    // Older callers that present one grant can still read it; custody belongs to the complete list.
+    val sharing: PeerMusicSharing? get() = shares.firstOrNull()
+}
 
 /** One occurrence owns its handle. Native range calls can never fall back to HTTP or an account. */
 internal class PeerMusicReader(val peer: DeviceLinkPeer, val offer: PeerMusicOffer, val handle: String,
@@ -189,27 +199,29 @@ internal class PeerMusicReader(val peer: DeviceLinkPeer, val offer: PeerMusicOff
 
 /** All mutations are called under DeviceLinkCoordinator's identity/custody mutex. */
 internal class DevicePeerMusicResources(private val port: DevicePeerMusicPort, private val clock: () -> Long) {
-    private var sharing: PeerMusicSharing? = null
+    private val shares = linkedMapOf<String, PeerMusicSharing>()
     private var reading: PeerMusicReader? = null
-    fun view() = DevicePeerMusicView(sharing, reading)
+    fun view() = DevicePeerMusicView(shares.values.toList(), reading)
     fun catalog() = port.catalog()
     fun importAudio(path: String, title: String) = port.importAudio(port.catalog(), path, title)
     fun removeAudio(id: String): ImportedAudioCatalog {
         val catalog = port.catalog()
         require(catalog.items.any { it.id == id }) { "This imported song changed. Refresh the list." }
-        sharing?.takeIf { it.offer.item.id == id }?.let { stopSharing(it.offer.grantId) }
+        stopMatching { it.offer.item.id == id }
         return port.removeAudio(catalog, id)
     }
     fun share(seed: String, peer: DeviceLinkPeer, id: String): PeerMusicSharing {
-        sharing?.takeIf { it.expiresAtUnixMs <= clock() }?.let { stopSharing(it.offer.grantId) }
-        check(sharing == null) { "Stop the current song share first." }
+        val now = clock()
+        stopMatching { it.expiresAtUnixMs <= now }
+        check(shares.size < peerAudioMaximumShares) { "Stop an active song share before creating another." }
         val catalog = port.catalog()
         val track = catalog.items.singleOrNull { it.id == id } ?: error("This imported song changed. Refresh the list.")
         val started = clock()
         val offer = port.share(seed, peer, catalog, id)
+        check(offer.grantId !in shares) { "The native core returned a song grant that is already active." }
         // Hold the exact grant before validating its presentation, so a rejected reply can still be revoked.
         val active = PeerMusicSharing(peer, offer, started + 600_000)
-        sharing = active
+        shares[offer.grantId] = active
         if (offer.item != track) {
             stopSharing(offer.grantId)
             error("The shared song does not match the selected local file.")
@@ -222,9 +234,17 @@ internal class DevicePeerMusicResources(private val port: DevicePeerMusicPort, p
         return PeerMusicReader(peer, offer, port.open(seed, offer), port).also { reading = it }
     }
     fun stopSharing(grantId: String) {
-        sharing?.takeIf { it.offer.grantId == grantId }?.let { current ->
-            port.revoke(current.offer); sharing = null
+        shares[grantId]?.let { current ->
+            port.revoke(current.offer); shares.remove(grantId)
         }
+    }
+    private fun stopMatching(matches: (PeerMusicSharing) -> Boolean) {
+        var failure: Exception? = null
+        for (active in shares.values.filter(matches)) {
+            try { stopSharing(active.offer.grantId) }
+            catch (error: Exception) { if (failure == null) failure = error }
+        }
+        failure?.let { throw it }
     }
     fun close(handle: String) {
         reading?.takeIf { it.handle == handle }?.let { current ->
@@ -232,8 +252,16 @@ internal class DevicePeerMusicResources(private val port: DevicePeerMusicPort, p
             port.close(current.handle); reading = null; current.closed.complete(Unit)
         }
     }
-    fun forget(peer: DeviceLinkPeer) {
-        sharing?.takeIf { it.peer == peer }?.let { stopSharing(it.offer.grantId) }
-        reading?.takeIf { it.peer == peer }?.let { close(it.handle) }
+    fun forget(seed: String, peer: DeviceLinkPeer) {
+        val reader = reading?.takeIf { it.peer == peer }
+        reader?.invalidate()
+        // One native fence covers every grant and reader for this installation/peer,
+        // including resources whose acquisition reply was interrupted.
+        port.revokePeer(seed, peer)
+        shares.entries.removeAll { it.value.peer == peer }
+        if (reader != null) {
+            reading = null
+            reader.closed.complete(Unit)
+        }
     }
 }

@@ -1,7 +1,6 @@
 //! Browser pairing and requests. Browser APIs are narrow platform bindings;
 //! policy, retries, device identity and authorization framing remain in Rust.
 use crate::protocol::{self, Result, Session};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use mesh_connect::{
     ConnectInvite, InviteIntent, ServerAddress,
     browser::{DeviceIdentity, PqcConnection, PqcEndpoint, RelayPolicy, now_ms},
@@ -19,10 +18,21 @@ use url::Url;
 use wasm_bindgen::prelude::*;
 use zeroize::Zeroize;
 
+#[path = "mesh_approval.rs"]
+mod approval;
+pub use approval::{deliver as deliver_approval, request_access, request_status, resume_delivery};
+
 const HANDLE_PREFIX: &str = "bluefin-mesh-v1:";
 const SERVICE: &str = "bluefin/connect/1";
 
-#[wasm_bindgen(module = "/mesh-platform.js")]
+#[cfg_attr(
+    feature = "tv-web-host",
+    wasm_bindgen(module = "/tv-account-platform.js")
+)]
+#[cfg_attr(
+    not(feature = "tv-web-host"),
+    wasm_bindgen(module = "/mesh-platform.js")
+)]
 extern "C" {
     #[wasm_bindgen(catch, js_name = loadMeshVault)]
     async fn load_vault() -> std::result::Result<JsValue, JsValue>;
@@ -37,13 +47,10 @@ extern "C" {
     async fn read_policy() -> std::result::Result<JsValue, JsValue>;
     #[wasm_bindgen(catch, js_name = selectMeshStorage)]
     async fn select_storage(remember: bool) -> std::result::Result<JsValue, JsValue>;
-    #[wasm_bindgen(catch, js_name = meshPasskey)]
-    async fn passkey(
-        options: &str,
-        expected_user_handle: &str,
-    ) -> std::result::Result<JsValue, JsValue>;
-    #[wasm_bindgen(catch, js_name = meshPasskeyPreflight)]
-    fn passkey_preflight() -> std::result::Result<(), JsValue>;
+    #[wasm_bindgen(js_name = meshRemembered)]
+    fn remembered_storage() -> bool;
+    #[wasm_bindgen(catch, js_name = loadOrCreateMeshInstallation)]
+    async fn load_or_create_installation(candidate: &str) -> std::result::Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = cancelMeshPasskey)]
     fn cancel_platform_passkey();
 }
@@ -55,7 +62,7 @@ struct Policy {
     enabled: bool,
     relays: Vec<String>,
 }
-async fn policy() -> Result<RelayPolicy> {
+async fn relay_urls() -> Result<Vec<String>> {
     let value = read_policy()
         .await
         .map_err(|_| "Browser mesh policy is unavailable.")?;
@@ -65,7 +72,12 @@ async fn policy() -> Result<RelayPolicy> {
     if value.version != 1 || !value.enabled {
         return Err("Secure browser pairing is not enabled for this installation.".into());
     }
-    RelayPolicy::allowlist(value.relays)
+    RelayPolicy::allowlist(value.relays.clone())
+        .map_err(|_| "No approved browser relay is configured.")?;
+    Ok(value.relays)
+}
+async fn policy() -> Result<RelayPolicy> {
+    RelayPolicy::allowlist(relay_urls().await?)
         .map_err(|_| "No approved browser relay is configured.".into())
 }
 
@@ -95,6 +107,14 @@ struct Descriptor {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
 enum Phase {
+    ApprovalWaiting,
+    Enrolling {
+        invite: ConnectInvite,
+        request_id: [u8; 32],
+        device_label: String,
+        #[serde(default)]
+        discard_requested: bool,
+    },
     Pairing {
         invite: ConnectInvite,
         begin_id: [u8; 32],
@@ -102,11 +122,15 @@ enum Phase {
         account_name: Option<String>,
         reply: Option<BeginReply>,
         finish: Option<Value>,
+        #[serde(default)]
+        discard_requested: bool,
     },
     Signup {
         server: ServerAddress,
         origin: String,
         handle: String,
+        #[serde(default)]
+        discard_requested: bool,
     },
     Connected {
         descriptor: Descriptor,
@@ -119,6 +143,8 @@ struct Saved {
     version: u16,
     seed: [u8; 32],
     state: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approval_return: Option<approval::ReturnJournal>,
 }
 impl Drop for Saved {
     fn drop(&mut self) {
@@ -155,6 +181,34 @@ impl Vault {
             .is_some_and(|saved| saved.version != 1 || saved.seed == [0; 32])
         {
             return Err("Invalid saved connection.".into());
+        }
+        if let Some(Saved {
+            state:
+                Phase::Enrolling {
+                    invite,
+                    request_id,
+                    device_label,
+                    ..
+                },
+            ..
+        }) = &saved
+        {
+            crate::mesh_passkey::require_device_connection(invite)?;
+            let request = Request::DeviceEnroll {
+                request_id: *request_id,
+                invitation: invite.clone(),
+                device_label: device_label.clone(),
+            };
+            request
+                .validate()
+                .map_err(|_| "Invalid saved enrollment request.")?;
+        }
+        if let Some(saved) = &saved {
+            if let Some(journal) = &saved.approval_return {
+                journal.validate(saved)?;
+            } else if matches!(saved.state, Phase::ApprovalWaiting) {
+                return Err("The saved request has no approval listener.".into());
+            }
         }
         Ok(Self {
             revision: record.revision,
@@ -221,18 +275,10 @@ fn origin(value: &str) -> Result<Url> {
         || parsed.domain().is_none()
         || parsed.origin().ascii_serialization() != value
     {
-        return Err("The paired service has no valid HTTPS passkey origin.".into());
+        return Err("The paired service has no valid HTTPS API origin.".into());
     }
     Ok(parsed)
 }
-fn page_origin() -> Result<String> {
-    web_sys::window()
-        .ok_or("Browser unavailable.")?
-        .location()
-        .origin()
-        .map_err(|_| "Browser origin unavailable.".into())
-}
-
 #[derive(Clone)]
 pub struct PairingStep {
     pub awaiting_password: bool,
@@ -240,6 +286,9 @@ pub struct PairingStep {
     pub awaiting_approval: bool,
     pub needs_begin_retry: bool,
     pub needs_finish_retry: bool,
+    pub device_enrollment: bool,
+    pub needs_fresh_code: bool,
+    pub awaiting_device_approval: bool,
 }
 pub enum Progress {
     Empty,
@@ -256,28 +305,66 @@ fn step(saved: &Saved) -> Result<PairingStep> {
         awaiting_approval: false,
         needs_begin_retry: false,
         needs_finish_retry: false,
+        device_enrollment: false,
+        needs_fresh_code: false,
+        awaiting_device_approval: false,
     };
     match &saved.state {
-        Phase::Pairing {
-            invite,
-            reply: Some(reply),
-            finish,
-            ..
-        } => {
-            result.needs_finish_retry = finish.is_some();
-            if finish.is_none()
-                && let Some(options) = &reply.native_options
-            {
-                crate::mesh_passkey::validate(options, &page_origin()?, &invite.server_address())?;
-                result.awaiting_password = options["kind"] == "account_verification";
-                result.account_name = options["username"].as_str().map(str::to_owned);
-            }
+        Phase::ApprovalWaiting => result.awaiting_device_approval = true,
+        Phase::Enrolling { .. } => {
+            result.device_enrollment = true;
+            result.needs_finish_retry = true;
         }
-        Phase::Pairing { reply: None, .. } => result.needs_begin_retry = true,
+        Phase::Pairing { finish, .. } => {
+            result.needs_finish_retry = finish.is_some();
+            result.needs_fresh_code = finish.is_none();
+        }
         Phase::Signup { .. } => result.awaiting_approval = true,
         _ => return Err("The saved connection is already complete.".into()),
     }
     Ok(result)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Installation {
+    version: u16,
+    seed: [u8; 32],
+}
+impl Drop for Installation {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+    }
+}
+async fn installation_identity() -> Result<[u8; 32]> {
+    let candidate = Installation {
+        version: 1,
+        seed: random()?,
+    };
+    let serialized = zeroize::Zeroizing::new(
+        serde_json::to_string(&candidate).map_err(|_| "Cannot encode the installation key.")?,
+    );
+    let value = load_or_create_installation(&serialized)
+        .await
+        .map_err(|_| "Bluefin could not save its installation key. No connection was sent.")?;
+    let value = zeroize::Zeroizing::new(value.as_string().ok_or("Invalid installation key.")?);
+    let saved: Installation =
+        serde_json::from_str(&value).map_err(|_| "Invalid installation key.")?;
+    if saved.version != 1 || saved.seed == [0; 32] {
+        return Err("Invalid installation key.".into());
+    }
+    DeviceIdentity::from_seed(saved.seed).map_err(|_| "Invalid installation key.")?;
+    Ok(saved.seed)
+}
+
+async fn select_connection_storage(remember: bool) -> Result<()> {
+    if remember != remembered_storage() {
+        approval::settle_storage().await?;
+    }
+    select_storage(remember)
+        .await
+        .map_err(|_| "Resume the existing connection storage owner first.")?;
+    Ok(())
 }
 
 pub fn launch_code() -> String {
@@ -300,7 +387,8 @@ fn approval_request_preview(request: mesh_connect::DeviceApprovalRequest) -> Res
         .map_err(|_| "This device request expired. Ask the device for a new one.")?;
     Ok(json!({"code":request.to_code().map_err(|_| failure())?,
         "deviceLabel":request.device_label,"expiresAtUnixMs":request.expires_at_unix_ms,
-        "intent":"device_request","service":mesh_connect::approval_request::SERVICE,"singleUse":false}))
+        "intent":"device_request","service":request.service(),"singleUse":false,
+        "automaticReturn":request.return_invitation.is_some()}))
 }
 pub fn approval_request(code: &str) -> Result<Value> {
     approval_request_preview(
@@ -403,178 +491,44 @@ fn parsed_invitation(code: &str) -> Result<ConnectInvite> {
 /// A valid capsule still requires current routing and account-owner authorization.
 pub fn check_invitation(code: &str) -> Result<()> {
     ensure_page()?;
-    parsed_invitation(code).map(|_| ())
+    let invite = parsed_invitation(code)?;
+    crate::mesh_passkey::require_device_connection(&invite)
 }
 
-/// A Finish is saved before transport. Only an expired journal without that
-/// durable marker can be retired without losing a possibly granted session.
-/// The journal revision prevents another tab's newer Finish from being erased.
-async fn retire_expired_pairing(vault: &mut Vault) -> Result<bool> {
-    ensure_page()?;
-    let Some(Saved {
-        state:
-            Phase::Pairing {
-                invite,
-                reply,
-                finish,
-                ..
-            },
-        ..
-    }) = &vault.saved
-    else {
-        return Ok(false);
-    };
-    if !crate::mesh_recovery::expired_before_finish(
-        invite.expires_at_unix_ms,
-        reply.as_ref().map(|reply| reply.expires),
-        finish.is_some(),
-        now_ms().map_err(|_| failure())?,
-    ) {
-        return Ok(false);
-    }
-    let saved = vault.saved.take();
-    if let Err(error) = vault.save().await {
-        vault.saved = saved;
-        return Err(error);
-    }
-    Ok(true)
-}
-
-pub async fn begin(code: String, account_name: String, remember: bool) -> Result<Progress> {
+/// Prepare the exact key-bound request before any enrollment transport.
+pub async fn begin(code: String, _account_name: String, remember: bool) -> Result<Progress> {
     let _operation = Operation::enter()?;
     let invite = parsed_invitation(&code)?;
-    passkey_preflight().map_err(
-        |_| "This browser cannot show native passkeys. Use an updated Bluefin app or browser.",
-    )?;
-    select_storage(remember)
-        .await
-        .map_err(|_| "Resume this tab's saved request before changing storage.")?;
-    let name = account_name.trim();
-    let account_name = if invite.intent == InviteIntent::Signup && !name.is_empty() {
-        if name.len() > 64 || name.chars().any(char::is_control) {
-            return Err("The account name is invalid.".into());
-        }
-        Some(name.to_owned())
-    } else {
-        None
-    };
-    // Check routing before a key or request is admitted, and before Begin can
-    // permanently claim the invitation at its existing authority.
+    crate::mesh_passkey::require_device_connection(&invite)?;
+    select_connection_storage(remember).await?;
     policy()
         .await?
         .permits(&invite.server_address())
         .map_err(|_| "This invitation has no browser route through an approved relay.")?;
     let mut vault = Vault::load().await?;
-    retire_expired_pairing(&mut vault).await?;
     if let Some(saved) = &vault.saved {
-        if !matches!(&saved.state, Phase::Pairing { invite: old, account_name: name, .. }
-            if old == &invite && name == &account_name)
-        {
-            return Err(
-                "Resume the saved connection or sign out before using another invitation.".into(),
-            );
+        if !matches!(&saved.state, Phase::Enrolling { invite: old, .. } if old == &invite) {
+            return Err("Resume or discard the saved connection before using another code.".into());
         }
     } else {
-        let device = DeviceIdentity::generate().map_err(|_| failure())?;
+        let seed = installation_identity().await?;
+        ensure_page()?;
         vault.saved = Some(Saved {
             version: 1,
-            seed: *device.export_seed(),
-            state: Phase::Pairing {
+            seed,
+            approval_return: None,
+            state: Phase::Enrolling {
                 invite,
-                begin_id: random()?,
-                finish_id: random()?,
-                account_name,
-                reply: None,
-                finish: None,
+                request_id: random()?,
+                device_label: "Bluefin browser".into(),
+                discard_requested: false,
             },
         });
         vault.save().await?;
     }
-    begin_saved(&mut vault).await?;
     Ok(Progress::Pairing(step(
         vault.saved.as_ref().ok_or("Missing saved request.")?,
     )?))
-}
-
-async fn begin_saved(vault: &mut Vault) -> Result<()> {
-    let saved = vault.saved.as_ref().ok_or("No saved request.")?.clone();
-    let Phase::Pairing {
-        invite,
-        begin_id,
-        account_name,
-        reply,
-        ..
-    } = &saved.state
-    else {
-        return Err("No pending connection request.".into());
-    };
-    if reply.is_some() {
-        return Ok(());
-    }
-    invite
-        .validate_at(now_ms().map_err(|_| failure())?)
-        .map_err(|_| "This invitation has expired.")?;
-    let device = DeviceIdentity::from_seed(saved.seed).map_err(|_| failure())?;
-    let request = Request::Begin {
-        request_id: *begin_id,
-        invitation: invite.clone(),
-        device_public_key: device.public_key(),
-        device_label: "Bluefin browser".into(),
-        account_name: account_name.clone(),
-    };
-    request.validate().map_err(|_| "Invalid saved request.")?;
-    let ep = endpoint(&saved, &invite.server_address()).await?;
-    let response = exchange(
-        &ep,
-        &invite.server_address(),
-        &serde_json::to_value(Envelope::new(request)).map_err(|_| failure())?,
-    )
-    .await;
-    ep.close().await;
-    let response: Envelope<Response> = serde_json::from_value(response?).map_err(|_| failure())?;
-    response.require_version().map_err(|_| failure())?;
-    let Response::BeginResult {
-        request_id,
-        challenge_id,
-        expires_at_unix_ms,
-        passkey_options,
-        device_proof_message,
-    } = response.body
-    else {
-        return Err(
-            "The invitation is unavailable. Resume the saved request or ask for a new code.".into(),
-        );
-    };
-    if request_id != *begin_id
-        || !valid_id(&challenge_id)
-        || expires_at_unix_ms <= now_ms().map_err(|_| failure())?
-        || expires_at_unix_ms > invite.expires_at_unix_ms
-        || !device_proof_message.starts_with("bluefin-mesh-device-v1:")
-        || device_proof_message.len() > 1024
-    {
-        return Err("The server returned an invalid connection challenge.".into());
-    }
-    let api_origin = passkey_options["origin"]
-        .as_str()
-        .ok_or("Missing passkey origin.")?
-        .to_owned();
-    origin(&api_origin)?;
-    let reply = BeginReply {
-        challenge: challenge_id,
-        expires: expires_at_unix_ms,
-        options: passkey_options,
-        native_options: None,
-        proof: device_proof_message,
-        origin: api_origin,
-    };
-    if let Some(Saved {
-        state: Phase::Pairing { reply: stored, .. },
-        ..
-    }) = &mut vault.saved
-    {
-        *stored = Some(reply);
-    }
-    vault.save().await
 }
 
 pub async fn resume() -> Result<Progress> {
@@ -585,15 +539,11 @@ pub async fn resume_remembered() -> Result<Progress> {
 }
 async fn resume_with_storage(remember: Option<bool>) -> Result<Progress> {
     let _operation = Operation::enter()?;
+    let generation = PAIRING_GENERATION.with(Cell::get);
     if let Some(remember) = remember {
-        select_storage(remember).await.map_err(
-            |_| "Finish this tab's current connection before restoring a remembered device.",
-        )?;
+        select_connection_storage(remember).await?;
     }
     let mut vault = Vault::load().await?;
-    if retire_expired_pairing(&mut vault).await? {
-        return Ok(Progress::Empty);
-    }
     let Some(saved) = vault.saved.clone() else {
         return Ok(Progress::Empty);
     };
@@ -606,7 +556,7 @@ async fn resume_with_storage(remember: Option<bool>) -> Result<Progress> {
                 revoke_saved(&mut vault).await?;
                 Ok(Progress::Empty)
             } else {
-                install(saved.clone(), descriptor.clone())
+                install(saved.clone(), descriptor.clone(), generation)
                     .await
                     .map(Progress::Connected)
             }
@@ -615,88 +565,8 @@ async fn resume_with_storage(remember: Option<bool>) -> Result<Progress> {
     }
 }
 
-/// Password bytes exist only for this invocation, never in the connection journal.
-struct OptionsWire(Value);
-impl Drop for OptionsWire {
-    fn drop(&mut self) {
-        if let Some(Value::String(password)) = self.0.pointer_mut("/body/password") {
-            password.zeroize();
-        }
-    }
-}
-
-async fn native_options(vault: &mut Vault, password: Option<String>) -> Result<Value> {
-    let saved = vault.saved.as_ref().ok_or("No saved connection.")?.clone();
-    let Phase::Pairing {
-        invite,
-        reply: Some(reply),
-        finish: None,
-        ..
-    } = &saved.state
-    else {
-        return Err("Resume the saved connection first.".into());
-    };
-    let request_id = random()?;
-    let mut request = mesh_connect::protocol::PasskeyOptionsRequest::new(
-        request_id,
-        reply.challenge.clone(),
-        password,
-    );
-    if request
-        .password
-        .as_ref()
-        .is_some_and(|password| password.len() > 512)
-    {
-        if let Some(password) = request.password.as_mut() {
-            password.zeroize();
-        }
-        return Err("The account password is too long.".into());
-    }
-    let valid = request.validate();
-    let wire = serde_json::to_value(Envelope::new(&request)).map(OptionsWire);
-    if let Some(password) = request.password.as_mut() {
-        password.zeroize();
-    }
-    valid.map_err(|_| failure())?;
-    let wire = wire.map_err(|_| failure())?;
-    let ep = endpoint(&saved, &invite.server_address()).await?;
-    let result = exchange(&ep, &invite.server_address(), &wire.0).await;
-    ep.close().await;
-    let response: Envelope<Response> = serde_json::from_value(result?).map_err(|_| failure())?;
-    response.require_version().map_err(|_| failure())?;
-    let options = match response.body {
-        Response::PasskeyOptionsResult {
-            request_id: actual,
-            challenge_id,
-            passkey_options,
-        } if actual == request_id && challenge_id == reply.challenge => passkey_options,
-        Response::Error {
-            request_id: actual,
-            code,
-        } if actual == request_id => {
-            return Err(match code {
-                mesh_connect::protocol::FailureCode::NativeUnavailable =>
-                    "This Bluefin server needs native passkeys enabled. Update the server and try this saved connection again.",
-                mesh_connect::protocol::FailureCode::Expired => "This connection request expired. Ask for a new code.",
-                mesh_connect::protocol::FailureCode::RetryLater => "The account is temporarily unavailable. Wait before resuming this connection.",
-                _ => "The account could not be verified. Check the account password and resume this connection.",
-            }.into());
-        }
-        _ => return Err(failure()),
-    };
-    crate::mesh_passkey::validate(&options, &page_origin()?, &invite.server_address())?;
-    if let Some(Saved {
-        state: Phase::Pairing {
-            reply: Some(stored),
-            ..
-        },
-        ..
-    }) = &mut vault.saved
-    {
-        stored.native_options = Some(options.clone());
-    }
-    vault.save().await?;
-    Ok(options)
+pub fn suspend_approval() {
+    approval::suspend();
 }
 
 pub fn cancel_passkey() {
@@ -715,233 +585,299 @@ pub async fn proceed() -> Result<Progress> {
 }
 pub async fn proceed_with_password(password: Option<String>) -> Result<Progress> {
     let _operation = Operation::enter()?;
-    let generation = PAIRING_GENERATION.with(Cell::get);
-    let mut password = zeroize::Zeroizing::new(password);
+    // Old callers may still supply this field. It cannot start credential proof.
+    let _password = zeroize::Zeroizing::new(password);
     let mut vault = Vault::load().await?;
-    if retire_expired_pairing(&mut vault).await? {
+    advance_saved(&mut vault, PAIRING_GENERATION.with(Cell::get)).await
+}
+
+fn enrollment_wire(request: &Request, resolve: bool) -> Result<Value> {
+    if resolve {
+        let resolution =
+            mesh_connect::protocol::DeviceEnrollResolutionRequest::new(request.clone())
+                .map_err(|_| failure())?;
+        serde_json::to_value(Envelope::new(resolution)).map_err(|_| failure())
+    } else {
+        serde_json::to_value(Envelope::new(request.clone())).map_err(|_| failure())
+    }
+}
+
+async fn enroll_saved(vault: &mut Vault, saved: &Saved, generation: u64) -> Result<Progress> {
+    let Phase::Enrolling {
+        invite,
+        request_id,
+        device_label,
+        discard_requested,
+    } = &saved.state
+    else {
+        return Err(failure());
+    };
+    crate::mesh_passkey::require_device_connection(invite)?;
+    let request = Request::DeviceEnroll {
+        request_id: *request_id,
+        invitation: invite.clone(),
+        device_label: device_label.clone(),
+    };
+    request.validate().map_err(|_| failure())?;
+    let server = invite.server_address();
+    let ep = endpoint(saved, &server).await?;
+    let result = async {
+        ensure_ceremony(generation)?;
+        let wire = enrollment_wire(&request, *discard_requested)?;
+        let value = exchange(&ep, &server, &wire).await?;
+        let mut response: Envelope<Response> =
+            serde_json::from_value(value).map_err(|_| failure())?;
+        response.require_version().map_err(|_| failure())?;
+        if !*discard_requested
+            && matches!(&response.body,
+            Response::Error { request_id: reply, code: mesh_connect::protocol::FailureCode::Used }
+                if reply == request_id)
+        {
+            ensure_ceremony(generation)?;
+            let value = exchange(&ep, &server, &enrollment_wire(&request, true)?).await?;
+            response = serde_json::from_value(value).map_err(|_| failure())?;
+            response.require_version().map_err(|_| failure())?;
+        }
+        Ok::<_, String>(response)
+    }
+    .await;
+    ep.close().await;
+    let response = result?;
+    let identity = DeviceIdentity::from_seed(saved.seed).map_err(|_| failure())?;
+    if response
+        .body
+        .verified_device_enroll_rejection(&request, &identity.public_key())
+        .map_err(|_| "The device cancellation receipt does not match the saved request.")?
+    {
+        vault.saved = None;
+        vault.save().await?;
+        approval::suspend();
         return Ok(Progress::Empty);
     }
-    let initial = vault.saved.as_ref().ok_or("No saved connection.")?.clone();
-    if matches!(&initial.state, Phase::Pairing { reply: None, .. }) {
-        begin_saved(&mut vault).await?;
-    }
-    // One action may recover one definitive rejection automatically. Repeated
-    // account changes return control without reopening credential sheets forever.
-    let mut reproof_attempted = false;
-    loop {
-        let saved = vault.saved.as_ref().ok_or("No saved connection.")?.clone();
-        match &saved.state {
-            Phase::Signup {
-                server,
-                origin: expected_origin,
-                handle,
-            } => {
-                let ep = endpoint(&saved, server).await?;
-                let value = exchange(
-                    &ep,
-                    server,
-                    &json!({"version":1,"body":{"type":"status","handle":handle}}),
-                )
-                .await;
-                ep.close().await;
-                let value = value?;
-                if value["version"] != 1
-                    || value["body"]["type"] != "status_result"
-                    || value["body"]["handle"] != *handle
-                {
-                    return Err(failure());
-                }
-                match value["body"]["state"].as_str() {
-                    Some("pending") => return Ok(Progress::Pairing(step(&saved)?)),
-                    Some("approved") => {
-                        return accept_descriptor(
-                            &mut vault,
-                            &saved,
-                            server,
-                            expected_origin,
-                            value["body"]["session"].clone(),
-                        )
-                        .await;
-                    }
-                    _ => {
-                        return Err(
-                            "The administrator has not approved this signup request.".into()
-                        );
-                    }
-                }
-            }
-            Phase::Connected { .. } => {
-                return Err("This connection is already complete. Resume it.".into());
-            }
-            _ => {}
+    match response.body {
+        Response::FinishResult { request_id: reply, session } if reply == *request_id => {
+            let api_origin = session["apiOrigin"].as_str().ok_or("Invalid session origin.")?.to_owned();
+            accept_descriptor(vault, saved, &server, &api_origin, session, generation).await
         }
-        let Phase::Pairing {
-            invite,
-            finish_id,
-            reply: Some(reply),
-            finish,
-            ..
-        } = &saved.state
-        else {
-            return Err(failure());
-        };
-        if finish.is_none() && reply.expires <= now_ms().map_err(|_| failure())? {
-            return Err("The passkey request has expired.".into());
-        }
-        let prepared_now = finish.is_none();
-        let wire = if let Some(wire) = finish {
-            wire.clone()
-        } else {
-            ensure_ceremony(generation)?;
-            let options = native_options(&mut vault, password.take()).await?;
-            ensure_ceremony(generation)?;
-            if options["kind"] == "account_verification" {
-                return Ok(Progress::Pairing(step(
-                    vault.saved.as_ref().ok_or("No saved connection.")?,
-                )?));
-            }
-            let expected_handle =
-                crate::mesh_passkey::validate(&options, &page_origin()?, &invite.server_address())?;
-            let text = passkey(
-                &options.to_string(),
-                &URL_SAFE_NO_PAD.encode(expected_handle),
-            )
-            .await
-            .map_err(
-                |_| "Passkey canceled or unavailable. Resume this saved connection to try again.",
-            )?;
-            ensure_ceremony(generation)?;
-            let response =
-                serde_json::from_str(&text.as_string().ok_or("Invalid passkey response.")?)
-                    .map_err(|_| "Invalid passkey response.")?;
-            crate::mesh_passkey::validate_response(
-                options["kind"].as_str().unwrap_or(""),
-                &response,
-                &expected_handle,
-            )?;
-            let device = DeviceIdentity::from_seed(saved.seed).map_err(|_| failure())?;
-            let request = Request::Finish {
-                request_id: *finish_id,
-                challenge_id: reply.challenge.clone(),
-                passkey_response: response,
-                device_signature: device.sign(reply.proof.as_bytes()).map_err(|_| failure())?,
-            };
-            request.validate().map_err(|_| failure())?;
-            let wire = serde_json::to_value(Envelope::new(request)).map_err(|_| failure())?;
-            if let Some(Saved {
-                state: Phase::Pairing { finish, .. },
-                ..
-            }) = &mut vault.saved
-            {
-                *finish = Some(wire.clone());
-            }
-            // Exact signed Finish is protected before transmission. A lost response
-            // retries these bytes; it never regenerates an ML-DSA signature.
-            vault.save().await?;
-            ensure_ceremony(generation)?;
-            wire
-        };
-        let ep = endpoint(&saved, &invite.server_address()).await?;
-        if prepared_now && let Err(error) = ensure_ceremony(generation) {
-            ep.close().await;
-            return Err(error);
-        }
-        let value = exchange(&ep, &invite.server_address(), &wire).await;
-        ep.close().await;
-        let response: Envelope<Response> = serde_json::from_value(value?).map_err(|_| failure())?;
-        response.require_version().map_err(|_| failure())?;
-        if let Some(rejected) =
-            crate::mesh_finish::verify(&wire, finish_id, &reply.challenge, &response.body)?
+        Response::Error { request_id: reply, code: mesh_connect::protocol::FailureCode::Used }
+            if reply == *request_id =>
         {
-            let Some(Saved {
-                state:
-                    Phase::Pairing {
-                        finish_id: stored_id,
-                        reply: Some(stored_reply),
-                        finish: stored_finish,
-                        ..
-                    },
-                ..
-            }) = &mut vault.saved
-            else {
+            Err("This code has no matching connection receipt. The exact saved request and key are retained. Check connected devices on your server, then resume.".into())
+        }
+        _ => Err("The device connection is unconfirmed. Resume the exact saved request.".into()),
+    }
+}
+
+async fn advance_saved(vault: &mut Vault, generation: u64) -> Result<Progress> {
+    let saved = vault.saved.as_ref().ok_or("No saved connection.")?.clone();
+    match &saved.state {
+        Phase::ApprovalWaiting => return Ok(Progress::Pairing(step(&saved)?)),
+        Phase::Enrolling { .. } => return enroll_saved(vault, &saved, generation).await,
+        Phase::Pairing { finish: None, .. } => return Ok(Progress::Pairing(step(&saved)?)),
+        Phase::Signup {
+            server,
+            origin: expected_origin,
+            handle,
+            ..
+        } => {
+            let ep = endpoint(&saved, server).await?;
+            let value = exchange(
+                &ep,
+                server,
+                &json!({"version":1,"body":{"type":"status","handle":handle}}),
+            )
+            .await;
+            ep.close().await;
+            let value = value?;
+            if value["version"] != 1
+                || value["body"]["type"] != "status_result"
+                || value["body"]["handle"] != *handle
+            {
                 return Err(failure());
-            };
-            rejected.require_current(stored_id, &stored_reply.challenge, stored_finish)?;
-            if rejected.terminal() {
-                let expired = rejected.expired();
-                vault.saved = None;
-                vault.save().await?;
-                return Ok(if expired {
-                    Progress::ClaimExpired
-                } else {
-                    Progress::AccountUnavailable
-                });
             }
-            // Allocation and all correlation checks happen before mutation. A failed
-            // CAS retains the durable old Finish, whose tombstone is safe to replay.
-            let fresh_id = random()?;
-            rejected.rotate(
-                stored_id,
-                &stored_reply.challenge,
-                stored_finish,
-                &mut stored_reply.native_options,
-                fresh_id,
-            )?;
-            vault.save().await?;
-            if retire_expired_pairing(&mut vault).await? {
+            return match value["body"]["state"].as_str() {
+                Some("pending") => Ok(Progress::Pairing(step(&saved)?)),
+                Some("approved") => {
+                    accept_descriptor(
+                        vault,
+                        &saved,
+                        server,
+                        expected_origin,
+                        value["body"]["session"].clone(),
+                        generation,
+                    )
+                    .await
+                }
+                Some("denied") => {
+                    vault.saved = None;
+                    vault.save().await?;
+                    Ok(Progress::Empty)
+                }
+                _ => Err("The signup outcome is unconfirmed. Resume the saved request.".into()),
+            };
+        }
+        Phase::Connected {
+            descriptor,
+            logout_id,
+        } => {
+            if logout_id.is_some() {
+                revoke_saved(vault).await?;
                 return Ok(Progress::Empty);
             }
-            // Persist a received outcome even if the view closed; never start fresh
-            // options, account proof or a credential sheet after cancellation.
-            ensure_ceremony(generation)?;
-            if reproof_attempted {
-                native_options(&mut vault, None).await?;
-                ensure_ceremony(generation)?;
-                return Ok(Progress::Pairing(step(
-                    vault.saved.as_ref().ok_or("No saved connection.")?,
-                )?));
-            }
-            reproof_attempted = true;
-            password.zeroize(); // A changed account must ask for fresh proof in Connect.
-            continue;
+            return install(saved.clone(), descriptor.clone(), generation)
+                .await
+                .map(Progress::Connected);
         }
-        let Response::FinishResult {
-            request_id,
-            session,
-        } = response.body
-        else {
-            return Err("The saved connection has not completed. Resume it to retry.".into());
-        };
-        if request_id != *finish_id {
-            return Err(failure());
-        }
-        if session["kind"] == "signup" {
-            let handle = session["handle"]
-                .as_str()
-                .filter(|value| valid_id(value))
-                .ok_or("Invalid signup handle.")?
-                .to_owned();
-            if let Some(stored) = &mut vault.saved {
-                stored.state = Phase::Signup {
-                    server: invite.server_address(),
-                    origin: reply.origin.clone(),
-                    handle,
-                };
-            }
-            vault.save().await?;
-            return Ok(Progress::Pairing(step(
-                vault.saved.as_ref().ok_or("Missing saved request.")?,
-            )?));
-        }
-        return accept_descriptor(
-            &mut vault,
-            &saved,
-            &invite.server_address(),
-            &reply.origin,
-            session,
-        )
-        .await;
+        Phase::Pairing { .. } => {}
     }
+    let Phase::Pairing {
+        invite,
+        finish_id,
+        reply: Some(reply),
+        finish: Some(wire),
+        discard_requested,
+        ..
+    } = &saved.state
+    else {
+        return Err(failure());
+    };
+    // Only an already-persisted legacy Finish can reach transport. No options,
+    // password exchange, RP matching or browser credential API occurs here.
+    let ep = endpoint(&saved, &invite.server_address()).await?;
+    let result = exchange(&ep, &invite.server_address(), wire).await;
+    ep.close().await;
+    let response: Envelope<Response> = serde_json::from_value(result?).map_err(|_| failure())?;
+    response.require_version().map_err(|_| failure())?;
+    if let Some(rejected) =
+        crate::mesh_finish::verify(wire, finish_id, &reply.challenge, &response.body)?
+    {
+        let Some(Saved {
+            state:
+                Phase::Pairing {
+                    finish_id: stored_id,
+                    reply: Some(stored_reply),
+                    finish: stored_finish,
+                    ..
+                },
+            ..
+        }) = &mut vault.saved
+        else {
+            return Err(failure());
+        };
+        rejected.require_current(stored_id, &stored_reply.challenge, stored_finish)?;
+        if rejected.terminal() || *discard_requested {
+            let expired = rejected.expired();
+            vault.saved = None;
+            vault.save().await?;
+            return Ok(if *discard_requested {
+                Progress::Empty
+            } else if expired {
+                Progress::ClaimExpired
+            } else {
+                Progress::AccountUnavailable
+            });
+        }
+        rejected.rotate(
+            stored_id,
+            &stored_reply.challenge,
+            stored_finish,
+            &mut stored_reply.native_options,
+            random()?,
+        )?;
+        vault.save().await?;
+        return Ok(Progress::Pairing(step(
+            vault.saved.as_ref().ok_or("Missing saved request.")?,
+        )?));
+    }
+    let Response::FinishResult {
+        request_id,
+        session,
+    } = response.body
+    else {
+        return Err("The saved connection has not completed. Resume it to retry.".into());
+    };
+    if request_id != *finish_id {
+        return Err(failure());
+    }
+    if session["kind"] == "signup" {
+        let handle = session["handle"]
+            .as_str()
+            .filter(|v| valid_id(v))
+            .ok_or("Invalid signup handle.")?
+            .to_owned();
+        if let Some(stored) = &mut vault.saved {
+            stored.state = Phase::Signup {
+                server: invite.server_address(),
+                origin: reply.origin.clone(),
+                handle,
+                discard_requested: *discard_requested,
+            };
+        }
+        vault.save().await?;
+        return Ok(Progress::Pairing(step(
+            vault.saved.as_ref().ok_or("Missing saved request.")?,
+        )?));
+    }
+    accept_descriptor(
+        vault,
+        &saved,
+        &invite.server_address(),
+        &reply.origin,
+        session,
+        generation,
+    )
+    .await
+}
+
+/// Explicit retirement preserves every request which may already have a grant.
+pub async fn discard() -> Result<Progress> {
+    discard_expected(None).await
+}
+/// Installed TV retirement has already fenced its page owner and serialized
+/// behind the pending transition. Check its captured session before modifying
+/// the durable journal; a replacement account is never retired by an old handle.
+#[cfg(feature = "tv-web-host")]
+pub(crate) async fn discard_tv(expected: Option<&str>) -> Result<Progress> {
+    discard_expected(expected).await
+}
+async fn discard_expected(expected: Option<&str>) -> Result<Progress> {
+    let _operation = Operation::enter()?;
+    let mut vault = Vault::load().await?;
+    if let Some(expected) = expected {
+        if let Some(saved) = vault.saved.as_ref() {
+            if !matches!(&saved.state, Phase::Connected{descriptor,..} if format!("{HANDLE_PREFIX}{}",descriptor.id)==expected)
+            {
+                return Err("The saved account changed before this TV signed out.".into());
+            }
+        }
+    }
+    let Some(saved) = &mut vault.saved else {
+        return Ok(Progress::Empty);
+    };
+    match &mut saved.state {
+        Phase::ApprovalWaiting | Phase::Pairing { finish: None, .. } => {
+            approval::suspend();
+            vault.saved = None;
+            vault.save().await?;
+            return Ok(Progress::Empty);
+        }
+        Phase::Pairing {
+            discard_requested, ..
+        }
+        | Phase::Enrolling {
+            discard_requested, ..
+        }
+        | Phase::Signup {
+            discard_requested, ..
+        } => *discard_requested = true,
+        Phase::Connected { logout_id, .. } => {
+            if logout_id.is_none() {
+                *logout_id = Some(random()?);
+            }
+        }
+    }
+    vault.save().await?;
+    advance_saved(&mut vault, PAIRING_GENERATION.with(Cell::get)).await
 }
 
 async fn accept_descriptor(
@@ -950,6 +886,7 @@ async fn accept_descriptor(
     expected: &ServerAddress,
     expected_origin: &str,
     value: Value,
+    generation: u64,
 ) -> Result<Progress> {
     let descriptor: Descriptor =
         serde_json::from_value(value).map_err(|_| "Invalid device session.")?;
@@ -961,15 +898,34 @@ async fn accept_descriptor(
     {
         return Err("The session belongs to another peer.".into());
     }
+    let discarding = matches!(
+        &saved.state,
+        Phase::Enrolling {
+            discard_requested: true,
+            ..
+        } | Phase::Pairing {
+            discard_requested: true,
+            ..
+        } | Phase::Signup {
+            discard_requested: true,
+            ..
+        }
+    );
     let mut connected = saved.clone();
     connected.state = Phase::Connected {
         descriptor: descriptor.clone(),
-        logout_id: None,
+        logout_id: if discarding { Some(random()?) } else { None },
     };
     vault.saved = Some(connected.clone());
     vault.save().await?;
+    if discarding {
+        revoke_saved(vault).await?;
+        return Ok(Progress::Empty);
+    }
+    // Save even when the view closes, but never adopt it into a retired owner.
+    ensure_ceremony(generation)?;
     // The spent invitation and its secret are absent from the saved session.
-    install(connected, descriptor)
+    install(connected, descriptor, generation)
         .await
         .map(Progress::Connected)
 }
@@ -999,12 +955,12 @@ struct Connected {
     closing: Cell<bool>,
     active: Cell<usize>,
 }
-async fn install(saved: Saved, descriptor: Descriptor) -> Result<Session> {
-    ensure_page()?;
+async fn install(saved: Saved, descriptor: Descriptor, generation: u64) -> Result<Session> {
+    ensure_ceremony(generation)?;
     validate_descriptor(&descriptor)?;
     install_media_bridge();
     let endpoint = endpoint(&saved, &descriptor.server).await?;
-    if let Err(error) = ensure_page() {
+    if let Err(error) = ensure_ceremony(generation) {
         endpoint.close().await;
         return Err(error);
     }
@@ -1040,7 +996,7 @@ async fn install(saved: Saved, descriptor: Descriptor) -> Result<Session> {
         stop_recovery(&old);
         old.endpoint.close().await;
     }
-    if let Err(error) = ensure_owner(&connected) {
+    if let Err(error) = ensure_ceremony(generation).and_then(|_| ensure_owner(&connected)) {
         retire_local(&token, &connected).await;
         return Err(error);
     }
@@ -1274,10 +1230,17 @@ pub async fn request(
         return Err("Paired origin mismatch.".into());
     }
     let url = protocol::api_url(base, path, query)?;
+    let device_control =
+        url.path() == mesh_connect::protocol::DEVICE_CONTROL_PATH && url.query().is_none();
+    let body_limit = if device_control && method == "POST" {
+        mesh_connect::protocol::DEVICE_CONTROL_MAX_BYTES
+    } else {
+        8192
+    };
     let body = body
         .map(|value| serde_json::to_vec(&value).map_err(|_| failure()))
         .transpose()?;
-    if body.as_ref().is_some_and(|bytes| bytes.len() > 8192) {
+    if body.as_ref().is_some_and(|bytes| bytes.len() > body_limit) {
         return Err("The mesh request exceeds its size limit.".into());
     }
     let mut headers = vec![];
@@ -1291,7 +1254,11 @@ pub async fn request(
         &headers,
         body.unwrap_or_default(),
         false,
-        protocol::MAX_RESPONSE,
+        if device_control && matches!(method, "GET" | "POST") {
+            mesh_connect::protocol::DEVICE_CONTROL_RESPONSE_MAX_BYTES
+        } else {
+            protocol::MAX_RESPONSE
+        },
     )
     .await?;
     ensure_page()?;
@@ -1314,6 +1281,15 @@ pub async fn request(
 /// Artwork uses the same device proof and peer pin; no bearer or image URL
 /// leaves the Rust transport boundary.
 pub(crate) async fn artwork(handle: &str, item: &str, backdrop: bool) -> Result<Vec<u8>> {
+    artwork_for_cache(handle, item, backdrop)
+        .await
+        .map_err(|error| error.to_string())
+}
+pub(crate) async fn artwork_for_cache(
+    handle: &str,
+    item: &str,
+    backdrop: bool,
+) -> std::result::Result<Vec<u8>, protocol::ArtworkError> {
     let item = uuid::Uuid::parse_str(item).map_err(|_| "Invalid artwork item.")?;
     if item.is_nil() {
         return Err("Invalid artwork item.".into());
@@ -1346,13 +1322,16 @@ pub(crate) async fn artwork(handle: &str, item: &str, backdrop: bool) -> Result<
         2 * 1024 * 1024,
     )
     .await?;
+    if let Some(error) = protocol::ArtworkError::status(status) {
+        return Err(error);
+    }
     let allowed = headers.iter().any(|(name, value)| {
         name.eq_ignore_ascii_case("content-type")
             && ["image/jpeg", "image/png", "image/webp"]
                 .contains(&value.split(';').next().unwrap_or("").trim())
     });
     if status != 200 || !allowed {
-        return Err("Artwork is unavailable.".into());
+        return Err(protocol::ArtworkError::Invalid);
     }
     Ok(bytes)
 }
@@ -1473,12 +1452,22 @@ async fn open_request_once(
     if path.len() > 8192 {
         return Err(Local("Resource path limit.".into()));
     }
-    let request = if !media && method == "PUT" && url.path() == "/sports/api/v1/preferences" {
-        if body.len() > bluefin_contract::sports::MAX_BODY_BYTES {
-            return Err(Local("Sports preferences limit.".into()));
+    let compact_limit = if !media && method == "PUT" && url.path() == "/sports/api/v1/preferences" {
+        Some(bluefin_contract::sports::MAX_BODY_BYTES)
+    } else if !media && method == "POST" && path == mesh_connect::protocol::DEVICE_CONTROL_PATH {
+        Some(mesh_connect::protocol::DEVICE_CONTROL_MAX_BYTES)
+    } else {
+        None
+    };
+    let request = if let Some(limit) = compact_limit {
+        if body.len() > limit {
+            return Err(Local("Control request size limit.".into()));
         }
         let value: Value = serde_json::from_slice(body)
-            .map_err(|_| Local("Invalid Sports preferences.".into()))?;
+            .map_err(|_| Local("Invalid compact control request.".into()))?;
+        if !value.is_object() {
+            return Err(Local("Invalid compact control request.".into()));
+        }
         json!({"method":method,"path":path,"headers":headers,"json_body":value})
     } else {
         json!({"method":method,"path":path,"headers":headers,"body":body})
@@ -1712,6 +1701,7 @@ async fn revoke_saved(vault: &mut Vault) -> Result<()> {
 /// Page retirement fences every request synchronously. Browsers can suspend a
 /// page before asynchronous work finishes, so this never claims remote revoke.
 pub(crate) fn retire_page() {
+    approval::suspend();
     cancel_passkey();
     PAGE_RETIRED.with(|retired| retired.set(true));
     let remembered = mesh_remembered();
@@ -1874,7 +1864,14 @@ impl Drop for MediaStream {
     }
 }
 
-#[wasm_bindgen(module = "/mesh-platform.js")]
+#[cfg_attr(
+    feature = "tv-web-host",
+    wasm_bindgen(module = "/tv-account-platform.js")
+)]
+#[cfg_attr(
+    not(feature = "tv-web-host"),
+    wasm_bindgen(module = "/mesh-platform.js")
+)]
 extern "C" {
     #[wasm_bindgen(js_name = notifyMeshRetiring)]
     fn notify_mesh_retiring(handle: &str);
@@ -1950,7 +1947,7 @@ fn install_media_bridge() {
     // One callback belongs to this document, which also owns its Wasm instance.
     callback.forget();
 }
-async fn open_media(
+pub(crate) async fn open_media(
     handle: String,
     method: String,
     raw_url: String,
@@ -1964,17 +1961,19 @@ async fn open_media(
         return Err("Invalid media request.".into());
     }
     let url = Url::parse(&raw_url).map_err(|_| "Invalid media URL.")?;
+    let session = connected(&handle)?;
     let path = url.path().to_ascii_lowercase();
     if !["/videos/", "/audio/", "/items/", "/livetv/"]
         .iter()
         .any(|prefix| path.starts_with(prefix))
+        && !(cfg!(feature = "tv-web-host")
+            && tv_media_url(&url, &protocol::server(&session.descriptor.api_origin)?))
         || url
             .query_pairs()
             .any(|(name, _)| protocol::credential(&name))
     {
         return Err("Unsupported paired media route.".into());
     }
-    let session = connected(&handle)?;
     let permit = Permit::acquire(session.clone())?;
     ensure_current(&session).await?;
     let headers = if range.is_empty() {
@@ -1998,6 +1997,17 @@ async fn open_media(
     })
 }
 
+fn tv_media_url(url: &Url, base: &Url) -> bool {
+    let Some(path) = url.path().strip_prefix(base.path()) else {
+        return false;
+    };
+    let parts = path.split('/').collect::<Vec<_>>();
+    matches!(parts.as_slice(), ["Bluefin","TV","v1","media",grant,resource]
+        if grant.len()==64 && grant.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && !resource.is_empty() && resource.len()<=10 && resource.bytes().all(|b| b.is_ascii_digit())
+        && resource.parse::<u32>().is_ok() && url.query().is_none())
+}
+
 /// A code for another device of the current account. This is deliberately not
 /// labelled as granting another person access to the account or its resources.
 pub struct IssuedInvite {
@@ -2016,7 +2026,7 @@ impl IssuedInvite {
         appearance: mesh_connect::QrAppearance,
         format: &str,
     ) -> Result<Self> {
-        Self::from_response_for(value, appearance, format, InviteIntent::Login)
+        Self::from_response_for(value, appearance, format, InviteIntent::DeviceConnect)
     }
     pub fn approved_response_with_appearance(
         value: Value,
@@ -2043,13 +2053,15 @@ impl IssuedInvite {
                 != if intent == InviteIntent::DeviceApproval {
                     "device_approval"
                 } else {
-                    "login"
+                    "device_connect"
                 }
-            || (intent == InviteIntent::DeviceApproval
-                && invite
-                    .expires_at_unix_ms
-                    .saturating_sub(now_ms().map_err(|_| failure())?)
-                    > mesh_connect::approval_request::MAX_LIFETIME_MS)
+            || (matches!(
+                intent,
+                InviteIntent::DeviceApproval | InviteIntent::DeviceConnect
+            ) && invite
+                .expires_at_unix_ms
+                .saturating_sub(now_ms().map_err(|_| failure())?)
+                > mesh_connect::approval_request::MAX_LIFETIME_MS)
         {
             return Err("The returned invitation has the wrong purpose.".into());
         }
@@ -2121,7 +2133,14 @@ pub fn qr_image(
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
-#[wasm_bindgen(module = "/mesh-platform.js")]
+#[cfg_attr(
+    feature = "tv-web-host",
+    wasm_bindgen(module = "/tv-account-platform.js")
+)]
+#[cfg_attr(
+    not(feature = "tv-web-host"),
+    wasm_bindgen(module = "/mesh-platform.js")
+)]
 extern "C" {
     #[wasm_bindgen(catch, js_name = copyMeshCode)]
     pub async fn copy_code(value: &str) -> std::result::Result<JsValue, JsValue>;

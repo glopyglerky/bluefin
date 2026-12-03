@@ -1,0 +1,50 @@
+Bluefin Iroh 1.4.2 security update, 2026-12-01
+
+Canonical upstream: https://github.com/n0-computer/iroh
+Published version: iroh 1.4.2
+Registry archive: https://static.crates.io/crates/iroh/iroh-1.4.2.crate
+Archive SHA256: 2e1545c340dba72e088caa87937c917f59c6f68b108153750f21e18cef8ddb0e
+Published VCS revision: 2131f266da11d37700e7afb6b6b59925cdaa7037
+Published path_in_vcs: iroh
+License: MIT OR Apache-2.0, with the retained BSD-3-Clause source notice.
+The exact upstream license texts and copyright notices are retained.
+
+This is a modified copy of the complete published 1.4.2 source. It is not an
+upstream release. Cargo.toml.orig and .cargo_vcs_info.json retain the published
+inputs. The earlier BLUEFIN-SERVER-PATCH.txt and BLUEFIN-RELAY-RECOVERY.txt are
+historical modification records; their descriptions of the original 1.4.1
+selection are superseded by this update.
+
+Upstream 1.4.2 changes in src/socket/transports/relay/actor.rs and relay.rs
+are retained, including their regressions. Closing a relay connection has a
+one-second deadline while route queries remain serviced. Failed-dial backoff
+continues receiving inbox controls and the inactivity deadline. Empty relay
+datagrams are discarded before QUIC segment processing. The selected
+iroh-relay 1.4.2 separately contains the corrected datagram/frame admission,
+bounded write/flush, and ping/pong backpressure implementation.
+
+Bluefin changes ported from the previously selected source are:
+- src/endpoint/quic.rs, src/socket.rs, and
+  src/socket/remote_map/remote_state.rs: existing opt-in fixed-path policy and
+  per-connection selected-path repair, with their original security limits.
+- src/socket.rs and src/socket/transports/relay/actor.rs: the existing explicit
+  network-change wakeup and cancellation of obsolete pending dials.
+- src/socket/transports/relay/actor/retry_signal.rs: the unchanged coalescing,
+  cancellation-aware retry signal. It does not replace live endpoint identity.
+
+The actor merge keeps upstream inbox/inactivity handling together with the
+local network-change branch; it keeps upstream bounded graceful close as a
+separate phase. It does not enable fixed-path policy on ordinary mesh clients,
+change peer pins, grant permissions, replay application requests, or alter Noq.
+
+The normalized manifest pins companion iroh-base, iroh-dns, and iroh-relay
+to 1.4.2; netwatch/portmapper to 0.20.2; and iroh-metrics to 1.0.3. This keeps
+the qualification on the selected security release rather than 1.5 features.
+Each active application lock also selects n0-dns-resolver 0.1.1, n0-watcher
+1.0.1, tokio 1.54.1, and ctutils 0.4.8. Source provenance and exact lock deltas
+are recorded with the release evidence; passing a source gate alone does not
+qualify installed devices or third-party relays.
+
+Port and qualification author: GPT-6 Astra Pro, ChatGPT workspace using
+standalone Omnidia Forge. The original patch authorship remains in the two
+historical records. No upstream publication or independent review is claimed.

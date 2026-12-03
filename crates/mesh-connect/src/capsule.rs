@@ -20,6 +20,9 @@ pub enum InviteIntent {
     Login,
     Signup,
     DeviceApproval,
+    /// Explicit owner-issued capability to enroll one installation key.
+    /// Legacy login invitations are never interpreted as this permission.
+    DeviceConnect,
 }
 
 /// Public address retained after an invitation has been consumed.
@@ -206,7 +209,10 @@ impl ConnectInviteV1 {
             || self.secret == [0; 32]
             || self.expires_at_unix_ms == 0
             || self.account_hint == Some([0; 32])
-            || (self.intent == InviteIntent::DeviceApproval && self.account_hint.is_none())
+            || (matches!(
+                self.intent,
+                InviteIntent::DeviceApproval | InviteIntent::DeviceConnect
+            ) && self.account_hint.is_none())
         {
             return Err(Error::InvalidFields);
         }
@@ -245,6 +251,7 @@ impl ConnectInviteV1 {
             InviteIntent::Login => 0,
             InviteIntent::Signup => 1,
             InviteIntent::DeviceApproval => 2,
+            InviteIntent::DeviceConnect => 3,
         });
         match self.account_hint {
             Some(hint) => {
@@ -317,6 +324,7 @@ impl ConnectInviteV1 {
             0 => InviteIntent::Login,
             1 => InviteIntent::Signup,
             2 => InviteIntent::DeviceApproval,
+            3 => InviteIntent::DeviceConnect,
             _ => return Err(Error::InvalidFields),
         };
         let account_hint = match r.byte()? {

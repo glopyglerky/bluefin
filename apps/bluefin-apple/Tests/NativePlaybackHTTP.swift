@@ -11,6 +11,7 @@ final class NativePlaybackHTTP: @unchecked Sendable {
         let bytes: Data
         var status = "200 OK"
         var type = "application/json"
+        var extra = ""
     }
     let token = "native-test-only-token"
     let queue = DispatchQueue(label: "bluefin.tests.loopback")
@@ -134,7 +135,7 @@ final class NativePlaybackHTTP: @unchecked Sendable {
         }
         if intercept?(request, { [weak self, weak connection] response in
             guard let self, let connection else { return }
-            self.send(response.bytes, status: response.status, type: response.type, connection: connection)
+            self.send(response.bytes, status: response.status, type: response.type, extra: response.extra, connection: connection)
         }) == true { return }
         let path = request.path.components(separatedBy: "?")[0]
         let parts = path.split(separator: "/").map(String.init)

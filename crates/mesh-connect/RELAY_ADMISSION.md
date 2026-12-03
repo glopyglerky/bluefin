@@ -1,9 +1,12 @@
 # Private relay admission integration
 
-This component implements the admission decision for Iroh 1.4.1's HTTP
+This component implements the admission decision for Iroh 1.4.2's HTTP
 access hook. It does not deploy a relay or complete remote pairing on its own.
-Account authorization remains the existing one-use invitation, pinned hybrid
-PQ TLS, ML-DSA device possession and passkey transaction.
+The account owner authorizes enrollment separately from the relay lease.
+Current Bluefin Connect uses a one-use invitation and proof of the device's
+installation key over the pinned hybrid PQ connection. The version 1 Login
+and Signup transaction has its own passkey checks.
+[Native account lifecycle](NATIVE_ACCOUNT.md)
 
 The registry is bound to one independently configured canonical HTTPS relay.
 It stores at most 1024 endpoint leases, at most two live guest endpoints per
@@ -89,3 +92,9 @@ Inspected on 2026-11-27 from the pinned Cargo source:
 This is an original adapter; no upstream source was copied. This bounded study
 does not claim coverage of relay Git history, all CI, academic literature, or
 an independently evaluated remote relay session.
+
+The 2026-12-01 security update selects `iroh-relay` 1.4.2 from revision
+`2131f266da11d37700e7afb6b6b59925cdaa7037`. The original admission contract
+above is unchanged; relay frame validation, ping backpressure and write/flush
+deadlines now use that corrected source. Local contract tests do not establish
+the version or policy of a separately deployed relay.

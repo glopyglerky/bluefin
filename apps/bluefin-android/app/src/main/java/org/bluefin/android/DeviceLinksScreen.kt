@@ -67,7 +67,7 @@ internal class DeviceLinkUi(private val coordinator: DeviceLinkCoordinator) {
         } finally { if (attached) busy = false }
     }
     suspend fun refresh() = change(false) { coordinator.refresh() }
-    suspend fun showCode() = change { coordinator.showCode() }
+    suspend fun showCode(lifetime: DeviceLinkCodeLifetime) = change { coordinator.showCode(lifetime) }
     suspend fun resume() = change { coordinator.resume() }
     suspend fun closeCode() = change { coordinator.closeCode() }
     suspend fun receive(code: String) = change { coordinator.receive(code) }
@@ -158,6 +158,11 @@ private class DeviceLinkTakePicture : ActivityResultContracts.TakePicture() {
 
 @Composable internal fun DeviceLinksScreen(core: CoreClient, television: Boolean, issueRequest: Long,
     inbox: MeshIntentInbox?, issueHandled: (Long) -> Unit, account: () -> Unit, done: () -> Unit) {
+    var connectedLibrary by remember(core) { mutableStateOf(false) }
+    if (connectedLibrary) {
+        ConnectedLibraryDevicesScreen(core, television) { connectedLibrary = false }
+        return
+    }
     val context = LocalContext.current
     val host = context as? MainActivity
     var storageRetry by remember { mutableIntStateOf(0) }
@@ -169,6 +174,7 @@ private class DeviceLinkTakePicture : ActivityResultContracts.TakePicture() {
             Text("Protected device links could not be opened. Retry after device storage is available.")
             Button(onClick = { storageRetry++ }) { Text("Retry protected storage") }
             TextButton(onClick = account) { Text("Connect a library account") }
+            if (core.account?.meshSessionId != null) TextButton(onClick = { connectedLibrary = true }) { Text("Connected library device") }
             TextButton(onClick = done) { Text("Done") }
         }
         return
@@ -182,6 +188,7 @@ private class DeviceLinkTakePicture : ActivityResultContracts.TakePicture() {
     val appearanceOwner = remember { Any() }
     var peerToForget by remember { mutableStateOf<DeviceLinkPeer?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var codeLifetime by rememberSaveable { mutableStateOf(DeviceLinkCodeLifetime.ThirtyMinutes) }
     DisposableEffect(state, host) {
         host?.passkeyAppearanceOwner = appearanceOwner
         onDispose {
@@ -203,7 +210,7 @@ private class DeviceLinkTakePicture : ActivityResultContracts.TakePicture() {
     }
     LaunchedEffect(state, issueRequest) {
         if (issueRequest > 0) {
-            try { state.showCode() } finally { issueHandled(issueRequest) }
+            try { state.showCode(codeLifetime) } finally { issueHandled(issueRequest) }
         }
     }
 
@@ -328,7 +335,7 @@ private class DeviceLinkTakePicture : ActivityResultContracts.TakePicture() {
             Text("Bluefin Connect", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
             TextButton(onClick = done) { Text("Done") }
         }
-        Text("Link two Bluefin devices directly. Each code can connect one device and expires after three minutes.")
+        Text("Link two Bluefin devices directly. Each code can connect one device.")
         if (state.busy || importing) LinearProgressIndicator(Modifier.fillMaxWidth())
         state.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         memory.notice?.let { notice ->
@@ -341,7 +348,10 @@ private class DeviceLinkTakePicture : ActivityResultContracts.TakePicture() {
             Text("Scan this code from Bluefin on your other device.")
             OutlinedButton(onClick = { scope.launch { state.closeCode() } }, enabled = !state.busy) { Text("Close code") }
         } else {
-            DeviceLinkLogo({ scope.launch { state.showCode() } },
+            if (view?.pending != true) {
+                DeviceLinkLifetimePicker(codeLifetime, { codeLifetime = it }, !state.busy && !importing)
+            }
+            DeviceLinkLogo({ scope.launch { state.showCode(codeLifetime) } },
                 Modifier.align(Alignment.CenterHorizontally).widthIn(max = if (television) 520.dp else 420.dp)
                     .fillMaxWidth().height(if (television) 280.dp else 220.dp),
                 enabled = view != null && !state.busy && !importing)
@@ -396,7 +406,14 @@ private class DeviceLinkTakePicture : ActivityResultContracts.TakePicture() {
             }
         }
         Text("A device link identifies this peer. Library and media access are granted separately.")
+        DeviceMeshProtocolsPanel(coordinator, view, television, state.busy || importing) { state.refresh() }
         DevicePeerMusicPanel(core, coordinator, view, television, state.busy || importing) { state.refresh() }
+
+        if (core.account?.meshSessionId != null) {
+            HorizontalDivider()
+            Text("Manage the connected library’s own device links and sharing permissions. Administrator access is required.")
+            OutlinedButton(onClick = { connectedLibrary = true }, enabled = !state.busy && !importing) { Text("Connected library device") }
+        }
 
         OutlinedButton(onClick = account, enabled = !state.busy && !importing) { Text("Connect a library account") }
         Spacer(Modifier.height(24.dp))
@@ -404,7 +421,7 @@ private class DeviceLinkTakePicture : ActivityResultContracts.TakePicture() {
     peerToForget?.let { peer ->
         AlertDialog(onDismissRequest = { peerToForget = null },
             title = { Text("Remove this saved device?") },
-            text = { Text(peer.label + " will need a new code to link again. Any song share or shared playback with this device will stop first.") },
+            text = { Text(peer.label + " will need a new code to link again. Its file grants, song shares and active downloads will stop, and it will be removed from your notification groups.") },
             confirmButton = { TextButton(onClick = { peerToForget = null; scope.launch { state.forget(peer) } }) { Text("Remove device") } },
             dismissButton = { TextButton(onClick = { peerToForget = null }) { Text("Keep device") } })
     }
@@ -433,4 +450,27 @@ private class DeviceLinkTakePicture : ActivityResultContracts.TakePicture() {
     }
     PasskeyQrImage(bitmap, problem, dark, television, title = "Connect devices",
         description = "Scan this one-use Bluefin device connection QR code")
+}
+
+
+@Composable
+internal fun DeviceLinkLifetimePicker(
+    selected: DeviceLinkCodeLifetime,
+    onSelected: (DeviceLinkCodeLifetime) -> Unit,
+    enabled: Boolean
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { expanded = true }, enabled = enabled) {
+            Text("Codes expire after ${selected.label}")
+        }
+        DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+            DeviceLinkCodeLifetime.entries.forEach { lifetime ->
+                DropdownMenuItem(text = { Text(lifetime.label) }, onClick = {
+                    expanded = false
+                    onSelected(lifetime)
+                })
+            }
+        }
+    }
 }

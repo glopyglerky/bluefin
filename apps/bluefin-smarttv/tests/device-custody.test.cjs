@@ -3,8 +3,9 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),vm=requir
 const {webcrypto}=require('node:crypto');
 const host=fs.readFileSync(path.join(__dirname,'../../bluefin-universal/tv-device-links-platform.js'),'utf8');
 function storage(){
- const values=new Map();let held=false,opens=0;const calls=[];
- const database={transaction(_store,mode){
+ const buckets=new Map(),held=new Set();let opens=0;const calls=[];
+ function bucket(name){if(!buckets.has(name))buckets.set(name,new Map());return buckets.get(name);}
+ function database(name){const values=bucket(name);return {transaction(_store,mode){
   const copy=new Map(values),tx={error:null,aborted:false},writable=mode==='readwrite';
   let pending=0,scheduled=false;
   const finish=()=>{if(scheduled)return;scheduled=true;setImmediate(()=>{scheduled=false;if(pending||tx.aborted)return;
@@ -14,10 +15,10 @@ function storage(){
   tx.objectStore=()=>({get:key=>op(()=>copy.get(key)),add(value,key){return op(()=>{if(copy.has(key))throw Error('Exists');copy.set(key,value);});},
    put(value,key){return op(()=>copy.set(key,value));}});
   finish();return tx;
- },close(){}};
- return {values,calls,get opens(){return opens;},indexedDB:{open(){opens++;const r={result:database};queueMicrotask(()=>r.onsuccess?.());return r;}},
-  locks:{request(name,options,fn){calls.push({name,options});if(held)return Promise.resolve().then(()=>fn(null));held=true;
-   return Promise.resolve().then(()=>fn({name})).finally(()=>{held=false;});}}};
+ },close(){}};}
+ return {get values(){return bucket('bluefin-tv-device-links-v1');},bucket,calls,get opens(){return opens;},indexedDB:{open(name){opens++;const r={result:database(name)};queueMicrotask(()=>r.onsuccess?.());return r;}},
+  locks:{request(name,options,fn){calls.push({name,options});if(held.has(name))return Promise.resolve().then(()=>fn(null));held.add(name);
+   return Promise.resolve().then(()=>fn({name})).finally(()=>{held.delete(name);});}}};
 }
 function platform({store=storage(),url='file:///apps/BluefinTV1/res/wgt/index.html',kind='tizen',secure=false,base=url,crypto=webcrypto,locks=store.locks}={}){
  const app={appInfo:{id:'BluefinTV1.app',packageId:'BluefinTV1'}};
@@ -25,7 +26,7 @@ function platform({store=storage(),url='file:///apps/BluefinTV1/res/wgt/index.ht
   location:new URL(url),document:{baseURI:base},isSecureContext:secure,setTimeout,clearTimeout,
   ...(kind==='tizen'?{tizen:{application:{getCurrentApplication:()=>app}}}:{}),
   ...(kind==='webos'?{PalmSystem:{identifier:'org.bluefin.tv 321'},PalmServiceBridge:function(){}}:{})});
- vm.runInContext(host.replace(/\bexport /g,'')+'\nglobalThis.api={tvDeviceContext,tvDeviceInvitationURL,openDeviceLinkVault,loadDeviceLinkVault,saveDeviceLinkVault,releaseDeviceLinkVault,readMeshPolicy};',context);
+ vm.runInContext(host.replace(/\bexport /g,'')+'\nglobalThis.api={tvApplicationContext,tvDeviceContext,tvDeviceInvitationURL,openDeviceLinkVault,loadDeviceLinkVault,saveDeviceLinkVault,releaseDeviceLinkVault,readMeshPolicy};',context);
  return {api:context.api,context,store,app};
 }
 test('TV custody admits only the actual installed application or a trusted HTTPS origin',()=>{
@@ -89,4 +90,42 @@ test('TV packaged relay policy refuses redirects and oversized local resources',
   else await assert.rejects(p.api.readMeshPolicy(),/Invalid packaged/);
   assert.equal(requests,1);
  }
+});
+
+function accountPlatform(p){
+ let source=fs.readFileSync(path.join(__dirname,'../../bluefin-universal/tv-account-platform.js'),'utf8');
+ source=source.replace(/^import .*;$/gm,'').replace(/^export \{[^}]+\}(?: from '[^']+')?;/gm,'').replace(/\bexport /g,'');
+ p.context.tvHost=p.api;
+ return vm.runInContext('(function(){const tvApplicationContext=tvHost.tvApplicationContext,readMeshPolicy=tvHost.readMeshPolicy,retireOutput=()=>{};'+source+
+   ';return {selectMeshStorage,loadMeshVault,saveMeshVault,loadOrCreateMeshInstallation,loadMeshApprovalOutbox,saveMeshApprovalOutbox,meshAccountRevision};})()',p.context);
+}
+test('TV account custody retains its installation key through signout and refuses concurrent owners',async()=>{
+ const shared=storage(),a=platform({store:shared}),b=platform({store:shared}),account=accountPlatform(a),other=accountPlatform(b);
+ await account.selectMeshStorage(true);assert.deepEqual(JSON.parse(await account.loadMeshVault()),{revision:0,value:null});
+ assert.equal(await account.loadOrCreateMeshInstallation('fixture installation'),'fixture installation');
+ await account.saveMeshVault(0,'fixture connection');await account.saveMeshVault(1,null);
+ assert.equal(await account.loadOrCreateMeshInstallation('replacement candidate'),'fixture installation');
+ await assert.rejects(other.selectMeshStorage(true),/already open/);
+ const stored=shared.bucket('bluefin-tv-account-v1');assert.equal(stored.get('key').extractable,false);
+ assert.equal(Buffer.from(stored.get('installation').bytes).includes(Buffer.from('fixture installation')),false);
+ await assert.rejects(account.saveMeshVault(1,'stale account'),/changed/);
+});
+test('closing a standalone peer owner cannot release or invalidate the protected account owner',async()=>{
+ const p=platform(),account=accountPlatform(p);
+ await p.api.openDeviceLinkVault(true);await account.selectMeshStorage(true);
+ await p.api.saveDeviceLinkVault(0,'peer journal');await account.saveMeshVault(0,'account journal');
+ p.api.releaseDeviceLinkVault();await new Promise(setImmediate);
+ assert.deepEqual(JSON.parse(await account.loadMeshVault()),{revision:1,value:'account journal'});
+ assert.equal(p.store.values.get('record').revision,1);
+ p.app.appInfo.id='another.app';await assert.rejects(account.saveMeshVault(1,'foreign update'),/installed Bluefin/);
+});
+test('TV account corruption, missing custody APIs and insecure callers never create fallback identities',async()=>{
+ for(const options of [{url:'http://tv.invalid/index.html',kind:'none'},{kind:'none'},{crypto:{}}]){
+  const p=platform(options),account=accountPlatform(p);await assert.rejects(account.selectMeshStorage(true));assert.equal(p.store.opens,0);
+ }
+ const p=platform(),account=accountPlatform(p);await account.selectMeshStorage(true);
+ await account.loadOrCreateMeshInstallation('retained fixture');
+ const record=p.store.bucket('bluefin-tv-account-v1').get('installation');new Uint8Array(record.bytes)[0]^=1;
+ await assert.rejects(account.loadOrCreateMeshInstallation('must not replace'));
+ assert.equal(p.store.bucket('bluefin-tv-account-v1').get('installation'),record);
 });

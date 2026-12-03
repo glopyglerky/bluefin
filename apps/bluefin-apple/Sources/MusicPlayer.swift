@@ -450,6 +450,9 @@ struct MusicPlayer: View {
     @State private var favorite = false
     @State private var favoriteBusy = false
     @State private var problem: String?
+    private var atmosphereIdentity: String {
+        "\(store.accountContext)/\(playback.item.Id)/\(playback.freeLibraryItem?.artworkURL?.absoluteString ?? "")"
+    }
     private var hasQueue: Bool { playback.onNext != nil }
     private var duration: Double { max(1, Double(playback.item.RunTimeTicks ?? 0) / 10_000_000) }
     var body: some View {
@@ -468,7 +471,10 @@ struct MusicPlayer: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(NowPlayingAtmosphere(playing: playback.isPlaying))
+        .backgroundPreferenceValue(DisplayedMusicArtworkKey.self) { displayed in
+            NowPlayingAtmosphere(playing: playback.isPlaying,
+                artwork: displayed?.identity == atmosphereIdentity ? displayed?.image : nil)
+        }
         .collapseNowPlayingOnSwipe(perform: closePlayer)
         .onAppear { favorite = playback.item.UserData?.IsFavorite == true }
         .onChange(of: playback.item.Id) { _ in favorite = playback.isFavorite }
@@ -565,9 +571,10 @@ struct MusicPlayer: View {
     }
     private var cover: some View {
         Group {
-            if let item = playback.freeLibraryItem { FreeLibraryArtwork(item: item) }
-            else { Artwork(item: playback.item) }
-        }.aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).shadow(color: BluefinStyle.deepNavy.opacity(0.12), radius: 20, y: 12)
+            if let item = playback.freeLibraryItem {
+                FreeLibraryArtwork(item: item, atmosphereIdentity: atmosphereIdentity)
+            } else { Artwork(item: playback.item, atmosphereIdentity: atmosphereIdentity) }
+        }.id(atmosphereIdentity).aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)).shadow(color: BluefinStyle.deepNavy.opacity(0.12), radius: 20, y: 12)
     }
     private var controls: some View {
         VStack(alignment: .leading, spacing: 14) {

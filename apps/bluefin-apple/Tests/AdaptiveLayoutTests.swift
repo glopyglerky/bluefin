@@ -7,6 +7,21 @@ import SwiftUI
 #endif
 
 @MainActor final class AdaptiveLayoutTests: XCTestCase {
+    func testShelfOrientationPreservesNonVideoCovers() {
+        for size in [CGSize(width: 874, height: 402), CGSize(width: 768, height: 600)] {
+            let wide = BluefinNavigationLayout.usesSidebar(width: size.width, height: size.height)
+            for type in ["Movie", "Series", "Season", "Episode"] {
+                XCTAssertTrue(MediaShelfLayout.usesLandscape(type: type, wide: wide))
+            }
+            for type in ["Audio", "MusicAlbum", "MusicArtist", "Playlist", "Book", "Photo"] {
+                XCTAssertFalse(MediaShelfLayout.usesLandscape(type: type, wide: wide))
+            }
+        }
+        let portrait = BluefinNavigationLayout.usesSidebar(width: 402, height: 874)
+        XCTAssertFalse(MediaShelfLayout.usesLandscape(type: "Movie", wide: portrait))
+        XCTAssertFalse(MediaShelfLayout.usesLandscape(type: nil, wide: true))
+    }
+
     #if os(iOS)
     func testNowPlayingCollapseNeedsAnIntentionalDownwardSwipe() {
         XCTAssertTrue(NowPlayingSwipe.shouldCollapse(CGSize(width: 12, height: 68)))
@@ -372,6 +387,26 @@ import SwiftUI
     }
 
     #if os(tvOS)
+    func testTVGuideTwoLineTitleAndEpisodeFitTheTimelineRow() throws {
+        guard #available(tvOS 16.0, *) else { throw XCTSkip("Hosting size measurement requires tvOS 16") }
+        // Measure the production text without the row's fixed height or clipping.
+        // The former 100-point row cannot hold both two-line labels at TV text sizes.
+        for width in [CGFloat(220), 300, 420] {
+            for reduceMotion in [false, true] {
+                let host = UIHostingController(rootView:
+                    TVGuideProgramText(
+                        title: "A very long programme title that wraps onto a second line",
+                        subtitle: "An episode name that also needs its second line")
+                        .environment(\.accessibilityReduceMotion, reduceMotion)
+                        .environment(\.accessibilityReduceTransparency, true))
+                let fitting = host.sizeThatFits(in: CGSize(width: width - 16, height: 2000))
+                XCTAssertLessThanOrEqual(fitting.width, width - 16 + 0.5)
+                XCTAssertLessThanOrEqual(fitting.height, TVGuideProgramText.rowHeight - 16,
+                    "Title, episode and padding must fit before the native focus effect")
+            }
+        }
+    }
+
     func testTVSignInRendersAtWideAndCompactSizes() throws {
         guard #available(tvOS 16.0, *) else { throw XCTSkip("Hosting size measurement requires tvOS 16") }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -536,124 +571,6 @@ import SwiftUI
             attachment.name = "Bottom action \(fixtureKind) \(Int(size.width))x\(Int(size.height)) \(textSize) \(player.rawValue) native-\(nativeAccessory)"
             attachment.lifetime = .keepAlways
             add(attachment)
-        }
-    }
-
-    func testOverflowAndExpandedMoreKeepTheProductionFallbackPlayer() async throws {
-        guard #available(iOS 17, *) else {
-            XCTFail("The production navigation regression requires native window trait overrides")
-            return
-        }
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let oldWindow = scene.windows.first(where: \.isKeyWindow)
-        let defaults = UserDefaults.standard
-        let savedOrder = defaults.object(forKey: "bluefin.tabOrder")
-        let order = BluefinTabLayout.defaultOrder.filter { $0 != .home } + [.home]
-        defaults.set(order.map { String($0.rawValue) }.joined(separator: ","), forKey: "bluefin.tabOrder")
-        defer {
-            if let savedOrder { defaults.set(savedOrder, forKey: "bluefin.tabOrder") }
-            else { defaults.removeObject(forKey: "bluefin.tabOrder") }
-        }
-        let store = LibraryStore(); store.explore()
-        XCTAssertTrue(store.preview, "This fixture must start in an eligible guest lifetime")
-        let playback = try PlaybackController(item: .previewAudio,
-            url: XCTUnwrap(MediaItem.previewAudio.previewURL), plan: nil, session: nil)
-        defer { playback.stop() }
-        store.playback = playback
-        let textSize = DynamicTypeSize.accessibility3
-        let host = UIHostingController(rootView: LibraryTabs().environmentObject(store)
-            .dynamicTypeSize(textSize).preferredColorScheme(.dark))
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        window.traitOverrides.horizontalSizeClass = .compact
-        window.traitOverrides.verticalSizeClass = .regular
-        window.traitOverrides.preferredContentSizeCategory = UIContentSizeCategory(textSize)
-        window.traitOverrides.userInterfaceStyle = .dark
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        host.view.frame = window.bounds
-        defer { window.isHidden = true; oldWindow?.makeKey() }
-
-        let playerLabel = "Now playing, \(MediaItem.previewAudio.title)"
-        let overflowPlayer = try await waitForLibraryElement(in: window, label: playerLabel)
-        assertLibraryPlayer(overflowPlayer, in: window)
-        let back = try await waitForLibraryElement(in: window, identifier: "backToMore")
-        XCTAssertTrue(back.accessibilityActivate(), "The overflow route must retain its actual More back action")
-        _ = try await waitForLibraryElement(in: window, identifier: "editTabs")
-
-        window.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
-        window.traitOverrides.horizontalSizeClass = .regular
-        host.view.frame = window.bounds
-        host.view.setNeedsLayout()
-        let homePlayer = try await waitForLibraryElement(in: window, label: playerLabel)
-        _ = try await waitForLibraryElement(in: window, identifier: "category-\(BluefinCategory.home.rawValue)")
-        assertLibraryPlayer(homePlayer, in: window)
-        XCTAssertNil(libraryElement(in: window, identifier: "editTabs"))
-        XCTAssertEqual(host.traitCollection.horizontalSizeClass, .regular)
-        XCTAssertEqual(host.traitCollection.preferredContentSizeCategory, UIContentSizeCategory(textSize))
-        XCTAssertTrue(store.playback === playback)
-    }
-
-    private func waitForLibraryElement(in window: UIWindow, identifier: String? = nil,
-                                       label: String? = nil) async throws -> NSObject {
-        for _ in 0..<40 {
-            await Task.yield()
-            window.rootViewController?.view.layoutIfNeeded()
-            if let element = libraryElement(in: window, identifier: identifier, label: label) { return element }
-            try await Task.sleep(nanoseconds: 25_000_000)
-        }
-        return try XCTUnwrap(libraryElement(in: window, identifier: identifier, label: label),
-                            "The actual LibraryTabs hierarchy must expose \(identifier ?? label ?? "the requested element")")
-    }
-
-    private func libraryElement(in window: UIWindow, identifier: String? = nil, label: String? = nil) -> NSObject? {
-        var visited = Set<ObjectIdentifier>()
-        func find(_ object: NSObject) -> NSObject? {
-            guard visited.insert(ObjectIdentifier(object)).inserted, !object.accessibilityElementsHidden else { return nil }
-            if let view = object as? UIView, view.isHidden || view.alpha <= 0 { return nil }
-            let matches = identifier.map { (object as? UIAccessibilityIdentification)?.accessibilityIdentifier == $0 }
-                ?? label.map { object.accessibilityLabel == $0 } ?? false
-            if matches {
-                let frame = window.convert(object.accessibilityFrame, from: window.screen.coordinateSpace)
-                if frame.width > 0, frame.height > 0, window.bounds.intersects(frame) { return object }
-            }
-            for child in object.accessibilityElements ?? [] {
-                if let child = child as? NSObject, let found = find(child) { return found }
-            }
-            let count = object.accessibilityElementCount()
-            if count > 0, count != NSNotFound {
-                for index in 0..<count {
-                    if let child = object.accessibilityElement(at: index) as? NSObject,
-                       let found = find(child) { return found }
-                }
-            }
-            if let view = object as? UIView {
-                for child in view.subviews { if let found = find(child) { return found } }
-            }
-            return nil
-        }
-        return find(window)
-    }
-
-    private func assertLibraryPlayer(_ player: NSObject, in window: UIWindow,
-                                     file: StaticString = #filePath, line: UInt = #line) {
-        let frame = window.convert(player.accessibilityFrame, from: window.screen.coordinateSpace)
-        XCTAssertGreaterThanOrEqual(frame.height, 44, file: file, line: line)
-        XCTAssertTrue(window.bounds.insetBy(dx: -1, dy: -1).contains(frame), file: file, line: line)
-        func tabBar(_ view: UIView) -> CGRect? {
-            guard !view.isHidden, view.alpha > 0 else { return nil }
-            if let bar = view as? UITabBar, bar.bounds.height > 0 {
-                let rect = bar.convert(bar.bounds, to: window)
-                if rect.intersects(window.bounds) { return rect }
-            }
-            for child in view.subviews { if let frame = tabBar(child) { return frame } }
-            return nil
-        }
-        if let bar = tabBar(window) {
-            XCTAssertTrue(BottomChromeMeasurement.hasClearance(frame, bar, gap: 0),
-                          "The production player must not overlap native navigation", file: file, line: line)
-        } else {
-            XCTFail("The native navigation bar must be present", file: file, line: line)
         }
     }
 

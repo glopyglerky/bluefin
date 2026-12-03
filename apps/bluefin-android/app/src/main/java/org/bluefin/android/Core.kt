@@ -81,7 +81,8 @@ class CoreClient private constructor(private val context: Context?, store: Clean
     internal val deviceLinks: DeviceLinkCoordinator by lazy {
         val app = checkNotNull(context) { "Protected device link storage is unavailable." }
         DeviceLinkCoordinator(DeviceLinkLedger(MeshVault.deviceLinks(app)), NativeDeviceLinkPort(::deviceLinkRequest),
-            music = DevicePeerMusicResources(NativeDevicePeerMusicPort(::devicePeerMusicRequest), System::currentTimeMillis))
+            music = DevicePeerMusicResources(NativeDevicePeerMusicPort(::devicePeerMusicRequest), System::currentTimeMillis),
+            protocols = DeviceMeshProtocols(DeviceMeshPort(::deviceMeshProtocolRequest)))
     }
     // This device identity is independent of library accounts. Never use request(),
     // Account.json(), cacheRoot(), environment decoration or the account mutex here.
@@ -108,6 +109,15 @@ class CoreClient private constructor(private val context: Context?, store: Clean
         check(encoded.toByteArray(Charsets.UTF_8).size <= 65536)
         exchange?.let { return it(operation, input, null) }
         check(NativeCore.available) { "The native song sharing core is unavailable." }
+        return decodeNativeReply(operation, JSONObject(NativeCore.invoke(encoded)))
+    }
+    internal fun deviceMeshProtocolRequest(operation: String, fields: JSONObject): JSONObject {
+        val input = deviceMeshProtocolRequestFields(operation, fields, meshRelays())
+            .put("operation", operation).put("clientPlatform", "android")
+        val encoded = input.toString()
+        check(encoded.toByteArray(Charsets.UTF_8).size <= 65536)
+        exchange?.let { return it(operation, input, null) }
+        check(NativeCore.available) { "The native device mesh core is unavailable." }
         return decodeNativeReply(operation, JSONObject(NativeCore.invoke(encoded)))
     }
     @Volatile private var signOutInProgress = false
@@ -153,7 +163,12 @@ class CoreClient private constructor(private val context: Context?, store: Clean
     private val cleanup = CleanupCoordinator(store, ::request)
     @Volatile private var meshAdmission: MeshAdmission? = null
     @Volatile private var meshAdmissionFailed = false
-    private val mesh = meshStore?.let { MeshCoordinator(it, ::meshRequest, ::activateMesh, { cleanup.account }) }
+    private val installationIdentity by lazy {
+        val app = checkNotNull(context) { "Protected Bluefin identity storage is unavailable." }
+        MeshInstallationIdentity(MeshVault.installation(app)) { meshRequest("meshIdentityCreate", JSONObject()) }
+    }
+    private val mesh = meshStore?.let { MeshCoordinator(it, ::meshRequest, ::activateMesh, { cleanup.account },
+        installationSeed = { installationIdentity.seed() }) }
     init {
         // Pending sign-out remains unpublished and uses its receipt path; never
         // admit an indebted account merely to make startup cleanup possible.
@@ -619,9 +634,10 @@ class CoreClient private constructor(private val context: Context?, store: Clean
     suspend fun meshView(): MeshView = meshOwned { it.view() }
     suspend fun meshBegin(code: String, accountName: String): MeshView = meshOwned {
         check(cleanup.account == null) { "Sign out before connecting another account." }
-        context?.let { app -> NativePasskey.preflight(app) }
         it.begin(code, accountName)
     }
+    suspend fun meshRequestAccess(): MeshView = meshOwned { it.requestAccess() }
+    suspend fun meshRequestQr(attemptId: String, dark: Boolean): ByteArray = meshOwned { it.requestQr(attemptId, dark) }
     suspend fun meshResume(attemptId: String?): MeshView = meshOwned { coordinator ->
         // Only this explicit action retries a failed active restoration. A saved
         // completed journal uses its normal activate/verify path in advance().
@@ -644,10 +660,7 @@ class CoreClient private constructor(private val context: Context?, store: Clean
     suspend fun meshDiscard(attemptId: String): MeshView = meshOwned { it.advance("discard", attemptId) }
     suspend fun meshCallback(callback: String): MeshView = meshOwned { it.advance("proceed", null, callback) }
     suspend fun meshPasskeyOptions(attemptId: String, password: String?): MeshView = meshOwned {
-        context?.let { app -> NativePasskey.preflight(app) }
-        it.passkeyOptions(attemptId, password).also { view ->
-            view.passkey?.let { options -> context?.let { app -> NativePasskey.validateProfile(app, options) } }
-        }
+        it.passkeyOptions(attemptId, password)
     }
     suspend fun meshCredential(attemptId: String, revision: Long, credential: String): MeshView = meshOwned {
         it.credential(attemptId, revision, credential)

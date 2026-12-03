@@ -1366,6 +1366,9 @@ private struct AppleMusicPlayerContent: View {
     @State private var showingQueue = false
     @State private var showingLyrics = false
 
+    private var atmosphereIdentity: String {
+        "\(model.contentEpoch)/\(model.playbackRevision)/\(String(describing: queue.currentEntry?.id))"
+    }
     private var currentSong: MusicKit.Song? {
         if case let .song(song)? = queue.currentEntry?.item { return song }
         return nil
@@ -1390,8 +1393,10 @@ private struct AppleMusicPlayerContent: View {
             .padding(.horizontal, 24).padding(.bottom, 12)
             .frame(maxWidth: 1060).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background {
-            NowPlayingAtmosphere(playing: state.playbackStatus == .playing)
+        .backgroundPreferenceValue(DisplayedMusicArtworkKey.self) { displayed in
+            NowPlayingAtmosphere(playing: state.playbackStatus == .playing,
+                artwork: model.contentIsCurrent(model.contentEpoch) && displayed?.identity == atmosphereIdentity
+                    ? displayed?.image : nil)
         }
         .collapseNowPlayingOnSwipe { dismiss() }
     }
@@ -1446,9 +1451,13 @@ private struct AppleMusicPlayerContent: View {
                 let pixels = min(1_400, max(1, Int(coverSize * displayScale)))
                 if let url = artwork?.url(width: pixels, height: pixels) {
                     AsyncImage(url: url) { phase in
-                        if let image = phase.image { image.resizable().scaledToFit() }
-                        else { AppleMusicArtwork(artwork: artwork, size: coverSize) }
+                        if let image = phase.image {
+                            image.resizable().scaledToFit()
+                                .preference(key: DisplayedMusicArtworkKey.self,
+                                    value: DisplayedMusicArtwork(identity: atmosphereIdentity, image: image))
+                        } else { AppleMusicArtwork(artwork: artwork, size: coverSize) }
                     }
+                    .id(atmosphereIdentity + url.absoluteString)
                     .frame(width: coverSize, height: coverSize)
                     .clipShape(RoundedRectangle(cornerRadius: 18))
                 } else {

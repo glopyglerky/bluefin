@@ -36,7 +36,7 @@ async fn copied_version_57_device_approval_upgrade_preserves_rows_and_migration_
     ferrofin_db::init_sqlite();
     let dir = tempfile::tempdir().unwrap();
     let original = dir.path().join("schema57.sqlite");
-    let copy = dir.path().join("schema58.sqlite");
+    let copy = dir.path().join("upgraded.sqlite");
     let before = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(
@@ -92,7 +92,24 @@ async fn copied_version_57_device_approval_upgrade_preserves_rows_and_migration_
             .fetch_one(upgraded.pool())
             .await
             .unwrap(),
-        58
+        59
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT version FROM _sqlx_migrations WHERE version > 57 AND success=1 ORDER BY version"
+        )
+        .fetch_all(upgraded.pool())
+        .await
+        .unwrap(),
+        vec![58, 59]
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM BluefinDeviceLinkState")
+            .fetch_one(upgraded.pool())
+            .await
+            .unwrap(),
+        0,
+        "upgrading must not create a device identity or peer grants"
     );
     for sql in [
         "UPDATE BluefinMeshInvites SET DeviceApprovalFingerprint=zeroblob(31)",

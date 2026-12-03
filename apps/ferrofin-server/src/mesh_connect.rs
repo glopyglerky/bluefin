@@ -175,11 +175,9 @@ impl Config {
             value.relay_urls.len() <= 2,
             "at most two approved mesh relays"
         );
-        if let Some(profile) = &value.native_passkeys {
-            profile
-                .validate()
-                .context("invalid native passkey distribution profile")?;
-        }
+        // Legacy credential eligibility is evaluated by the account service.
+        // A missing/invalid optional platform profile cannot disable built-in
+        // identity-key Connect; its legacy operations report unavailable.
         if let Some(url) = &value.web_launch_url {
             bluefin_mesh_connect::launch::WebLaunchBase::parse(url)
                 .context("mesh web launch must be a credential-free HTTPS page URL")?;
@@ -193,6 +191,7 @@ impl Config {
 }
 pub(crate) struct Bound {
     endpoint: PqcEndpoint,
+    peer_identity: DeviceIdentity,
     // Reuse the existing hardened identity owner. Hold its exclusive file
     // lease until all network tasks have joined during shutdown.
     _identity_lease: std::sync::Arc<File>,
@@ -208,6 +207,9 @@ impl Bound {
             bluefin_iroh_server::open_private_identity_seed(&config.secret_seed_file)?;
         let lease = std::sync::Arc::new(lease);
         let identity = DeviceIdentity::from_seed(seed).context("mesh identity unavailable")?;
+        let peer_identity = identity
+            .standalone_peer_identity()
+            .context("standalone peer identity unavailable")?;
         let callout = if let Some(hook) = &config.relay_callout {
             ensure!(
                 config.relay_urls.len() == 1 && config.relay_urls[0] == hook.relay_url,
@@ -242,10 +244,26 @@ impl Bound {
         };
         Ok(Self {
             endpoint,
+            peer_identity,
             _identity_lease: lease,
             callout,
         })
     }
+    pub async fn device_links(
+        &self,
+        db: ferrofin_db::Database,
+        config: &Config,
+    ) -> Result<std::sync::Arc<ferrofin_api::handlers::bluefin_device_links::Service>> {
+        let bind = SocketAddr::new(config.bind_address.ip(), 0);
+        Ok(ferrofin_api::handlers::bluefin_device_links::Service::open(
+            db,
+            self.peer_identity.clone(),
+            bind,
+            config.relay_urls.clone(),
+        )
+        .await?)
+    }
+
     pub fn address(&self) -> Result<bluefin_mesh_connect::ServerAddress> {
         self.endpoint
             .server_address()
@@ -265,6 +283,49 @@ impl Bound {
     ) -> Result<ferrofin_api::mesh_transport::Receipt> {
         let (discovery_stop, discovery_signal) = tokio::sync::watch::channel(false);
         let discovery_state = state.clone();
+        let peer_owner = state.device_links().cloned();
+        let peer_stop = discovery_signal.clone();
+        let peer_lan_owner = peer_owner.clone();
+        let peer_lan_state = state.clone();
+        let peer_lan_stop = discovery_signal.clone();
+        #[cfg(unix)]
+        let local_peer_owner = peer_owner.clone();
+        #[cfg(unix)]
+        let local_stop = discovery_signal.clone();
+        #[cfg(unix)]
+        let local_state = state.clone();
+        let peers = async move {
+            if let Some(peer_owner) = peer_owner {
+                peer_owner.run(peer_stop).await;
+            }
+        };
+        let peer_discovery = async move {
+            if let Some(owner) = peer_lan_owner {
+                crate::mesh_discovery::run_peer(owner, peer_lan_state, peer_lan_stop).await
+            } else {
+                Ok(())
+            }
+        };
+        let local_control = async move {
+            #[cfg(unix)]
+            if let (Some(peer_owner), Some(path)) = (
+                local_peer_owner,
+                std::env::var_os("BLUEFIN_LOCAL_CONNECT_SOCKET"),
+            ) {
+                let media_account = std::env::var("BLUEFIN_LOCAL_CONNECT_MEDIA_ACCOUNT")
+                    .ok()
+                    .and_then(|id| uuid::Uuid::parse_str(&id).ok());
+                match ferrofin_api::handlers::bluefin_device_links::LocalControl::bind(
+                    std::path::Path::new(&path),
+                    media_account,
+                ) {
+                    Ok(control) => control.run(peer_owner, local_state, local_stop).await,
+                    Err(error) => {
+                        tracing::warn!(%error, "Local Bluefin Connect control is unavailable")
+                    }
+                }
+            }
+        };
         let transport = async {
             let result = ferrofin_api::mesh_transport::run(self.endpoint.clone(), state, app, stop)
                 .await
@@ -272,13 +333,15 @@ impl Bound {
             discovery_stop.send_replace(true);
             result
         };
-        // Both owners remain inside this lifetime. Normal shutdown waits for
-        // discovery acknowledgement before releasing the listener identity.
-        let (result, discovery) = tokio::join!(
+        // Join discovery and Connect cleanup before releasing the installation key.
+        let (result, discovery, peer_discovery, (), ()) = tokio::join!(
             transport,
-            crate::mesh_discovery::run(self.endpoint.clone(), discovery_state, discovery_signal)
+            crate::mesh_discovery::run(self.endpoint.clone(), discovery_state, discovery_signal),
+            peer_discovery,
+            peers,
+            local_control
         );
-        if discovery.is_err() {
+        if discovery.is_err() || peer_discovery.is_err() {
             tracing::warn!("Bluefin LAN discovery stopped; QR/code connection remains available");
         }
         self.close().await;

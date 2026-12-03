@@ -4,6 +4,7 @@
 use crate::{
     auth::{auth_request_context, user_authorization},
     ip_access::ResolvedClientAddress,
+    mesh_transport::MeshOrigin,
     state::AppState,
 };
 use async_trait::async_trait;
@@ -25,8 +26,9 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 /// Captures the current opened input for this viewer and returns a fully
-/// source-bound private view. The default application has no factory and does
-/// not advertise TV playback. Returning a marker beside ordinary state is invalid.
+/// source-bound private view. The default/test AppState has no factory; the
+/// production server installs its MediaEncodingRuntime through this seam.
+/// Returning a marker beside ordinary state is invalid.
 #[async_trait]
 pub trait LocalSourcePins: Send + Sync + 'static {
     /// Compare/open, authorize and rebind every source consumer to the guard.
@@ -106,6 +108,7 @@ struct PlaybackContext {
     source: String,
     play_session: String,
     client: IpAddr,
+    mesh_endpoint: Option<String>,
     playback: Arc<PlaybackView>,
     jobs: Arc<PlaybackJobs>,
     operations: RequiredOperations,
@@ -205,6 +208,71 @@ impl Backend {
             .await
             .map_err(failure)?;
         if !policy.enable_media_playback {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Ok(auth)
+    }
+    async fn reauthorize_identity(
+        &self,
+        session: &PlaybackContext,
+        transport: &Request<()>,
+    ) -> Result<AuthorizationInfo, Failure> {
+        let mesh_endpoint = transport
+            .extensions()
+            .get::<MeshOrigin>()
+            .map(MeshOrigin::remote_endpoint);
+        // Mesh requests deliberately share a nonlocal address sentinel. It is
+        // a network-policy input, never an identity or a lease ownership proof.
+        // A PQ lease cannot be borrowed by another endpoint or another transport.
+        if mesh_endpoint != session.mesh_endpoint.as_deref() {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        let auth = self.identity(&session.authorization, transport).await?;
+        // HTTPS retains its scoped media capability. Both authenticated Iroh
+        // transports additionally require the current caller's live credentials,
+        // not only the authority retained privately inside the lease.
+        if mesh_endpoint.is_some()
+            || transport
+                .extensions()
+                .get::<bluefin_iroh_server::DirectPeer>()
+                .is_some()
+        {
+            if transport
+                .headers()
+                .get_all(header::AUTHORIZATION)
+                .iter()
+                .count()
+                != 1
+            {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            let header = transport
+                .headers()
+                .get(header::AUTHORIZATION)
+                .ok_or(StatusCode::UNAUTHORIZED)?;
+            let caller = self.identity(header, transport).await?;
+            if caller.user_id() != session.viewer
+                || caller.device_id.as_deref() != Some(&session.device)
+                || caller
+                    .token
+                    .as_ref()
+                    .map(ferrofin_model::secret::Secret::expose)
+                    != auth
+                        .token
+                        .as_ref()
+                        .map(ferrofin_model::secret::Secret::expose)
+            {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+        }
+        if auth.user_id() != session.viewer || auth.device_id.as_deref() != Some(&session.device) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        if self
+            .state
+            .client_address_of(transport.extensions(), transport.headers())
+            != session.client
+        {
             return Err(StatusCode::FORBIDDEN);
         }
         Ok(auth)
@@ -378,6 +446,11 @@ impl PlaybackView {
         {
             request.extensions_mut().insert(*peer);
         }
+        // Keep the authenticated, private origin through source-bound dispatch.
+        // ResolvedClientAddress alone cannot represent an opaque PQ peer.
+        if let Some(origin) = transport.extensions().get::<MeshOrigin>() {
+            request.extensions_mut().insert(origin.clone());
+        }
         request.extensions_mut().insert(auth);
         let client = self
             .state
@@ -492,6 +565,10 @@ impl PlaybackBackend for Backend {
                 client: self
                     .state
                     .client_address_of(transport.extensions(), transport.headers()),
+                mesh_endpoint: transport
+                    .extensions()
+                    .get::<MeshOrigin>()
+                    .map(|origin| origin.remote_endpoint().to_owned()),
                 jobs: Arc::new(PlaybackJobs {
                     hls: Arc::clone(&playback.state.hls),
                     viewer,
@@ -521,45 +598,7 @@ impl PlaybackBackend for Backend {
             .playback
             .require_operations(session.operations)
             .await?;
-        let auth = self.identity(&session.authorization, transport).await?;
-        // The existing HTTPS media URL is a scoped bearer capability. Iroh
-        // additionally requires ordinary viewer Authorization on every request;
-        // that caller must be the lease's actual token/device/account, rather
-        // than borrowing the stored session's authority through the capability.
-        if transport
-            .extensions()
-            .get::<bluefin_iroh_server::DirectPeer>()
-            .is_some()
-        {
-            let header = transport
-                .headers()
-                .get(header::AUTHORIZATION)
-                .ok_or(StatusCode::UNAUTHORIZED)?;
-            let caller = self.identity(header, transport).await?;
-            if caller.user_id() != session.viewer
-                || caller.device_id.as_deref() != Some(&session.device)
-                || caller
-                    .token
-                    .as_ref()
-                    .map(ferrofin_model::secret::Secret::expose)
-                    != auth
-                        .token
-                        .as_ref()
-                        .map(ferrofin_model::secret::Secret::expose)
-            {
-                return Err(StatusCode::UNAUTHORIZED);
-            }
-        }
-        if auth.user_id() != session.viewer || auth.device_id.as_deref() != Some(&session.device) {
-            return Err(StatusCode::UNAUTHORIZED);
-        }
-        if self
-            .state
-            .client_address_of(transport.extensions(), transport.headers())
-            != session.client
-        {
-            return Err(StatusCode::FORBIDDEN);
-        }
+        let auth = self.reauthorize_identity(session, transport).await?;
         session
             .playback
             .local_source(&auth, transport, session.item, Some(&session.source))
@@ -787,6 +826,16 @@ mod permission_router_tests {
         atomic::{AtomicBool, Ordering},
     };
     const ID: Uuid = Uuid::from_u128(1);
+    const SESSIONS: [(&str, Uuid, &str); 4] = [
+        ("fixture", ID, "fixture-device"),
+        ("second-live-fixture", ID, "fixture-device"),
+        ("other-device-fixture", ID, "other-device"),
+        (
+            "other-account-fixture",
+            Uuid::from_u128(2),
+            "other-account-device",
+        ),
+    ];
     struct MutableUsers(Arc<Mutex<UserPolicy>>);
     #[async_trait]
     impl UserManager for MutableUsers {
@@ -907,19 +956,19 @@ mod permission_router_tests {
             &self,
             context: &RequestContext,
         ) -> Result<AuthorizationInfo, ServiceError> {
-            let token = ["fixture", "second-live-fixture"]
-                .into_iter()
-                .find(|token| {
-                    context
-                        .header("Authorization")
-                        .is_some_and(|h| h.contains(&format!("Token=\"{token}\"")))
-                });
-            let allowed = self.0.load(Ordering::SeqCst) && token.is_some();
+            let session = SESSIONS.into_iter().find(|(token, _, device)| {
+                context.header("Authorization").is_some_and(|h| {
+                    h.contains(&format!("Token=\"{token}\""))
+                        && h.contains(&format!("DeviceId=\"{device}\""))
+                })
+            });
+            let allowed = self.0.load(Ordering::SeqCst) && session.is_some();
             Ok(AuthorizationInfo {
                 is_authenticated: allowed,
-                user: Some(Arc::new(fake_user_entity(ID, "Synthetic viewer"))),
-                device_id: Some("fixture-device".into()),
-                token: token.map(Into::into),
+                user: session
+                    .map(|(_, user, _)| Arc::new(fake_user_entity(user, "Synthetic viewer"))),
+                device_id: session.map(|(_, _, device)| device.into()),
+                token: session.map(|(token, _, _)| token.into()),
                 ..Default::default()
             })
         }
@@ -1102,11 +1151,11 @@ mod permission_router_tests {
             let now = chrono::Utc::now();
             Ok(QueryResult::new(
                 Some(0),
-                Some(2),
-                ["fixture", "second-live-fixture"]
+                Some(i32::try_from(SESSIONS.len()).unwrap()),
+                SESSIONS
                     .into_iter()
                     .enumerate()
-                    .map(|(n, token)| DeviceEntity {
+                    .map(|(n, (token, user, device))| DeviceEntity {
                         id: i64::try_from(n + 1).unwrap(),
                         access_token: token.into(),
                         app_name: "fixture".into(),
@@ -1114,10 +1163,10 @@ mod permission_router_tests {
                         date_created: now,
                         date_last_activity: now,
                         date_modified: now,
-                        device_id: "fixture-device".into(),
+                        device_id: device.into(),
                         device_name: "fixture".into(),
                         is_active: true,
-                        user_id: ID.to_string(),
+                        user_id: user.to_string(),
                     })
                     .collect(),
             ))
@@ -1209,6 +1258,10 @@ mod permission_router_tests {
                         video_transcoding: false,
                     },
                     client: self.0.state.client_address_of(t.extensions(), t.headers()),
+                    mesh_endpoint: t
+                        .extensions()
+                        .get::<MeshOrigin>()
+                        .map(|origin| origin.remote_endpoint().to_owned()),
                     playback: Arc::new(PlaybackView::new(self.0.state.clone())),
                     jobs: Arc::new(PlaybackJobs {
                         hls: self.0.state.hls.clone(),
@@ -1252,6 +1305,51 @@ mod permission_router_tests {
             request: &Request<()>,
         ) -> Result<(), Failure> {
             self.0.authorize_owner(session, request).await
+        }
+        async fn release(&self, _: &PlaybackContext) {}
+    }
+    /// Synthetic source admission and media bytes isolate authorization. The
+    /// real lease router, mesh bridge, live identity checks and source-bound
+    /// request construction are used.
+    struct MeshBoundaryBackend(PolicyBackend);
+    #[async_trait]
+    impl PlaybackBackend for MeshBoundaryBackend {
+        type Session = PlaybackContext;
+        async fn admit(
+            &self,
+            transport: &Request<()>,
+            request: LeaseRequest,
+        ) -> Result<Admission<PlaybackContext>, Failure> {
+            self.0.admit(transport, request).await
+        }
+        async fn reauthorize(
+            &self,
+            session: &PlaybackContext,
+            transport: &Request<()>,
+        ) -> Result<(), Failure> {
+            self.0.0.reauthorize_identity(session, transport).await?;
+            Ok(())
+        }
+        async fn serve(
+            &self,
+            session: &PlaybackContext,
+            transport: &Request<()>,
+            uri: &str,
+            method: Method,
+        ) -> Result<Response, Failure> {
+            let auth = self.0.0.reauthorize_identity(session, transport).await?;
+            let request = session
+                .playback
+                .request(transport, auth, method, uri, Body::empty())?;
+            let origin = request
+                .extensions()
+                .get::<MeshOrigin>()
+                .ok_or(StatusCode::BAD_GATEWAY)?;
+            Ok((
+                [(header::CONTENT_TYPE, "application/octet-stream")],
+                origin.remote_endpoint().to_owned(),
+            )
+                .into_response())
         }
         async fn release(&self, _: &PlaybackContext) {}
     }
@@ -1305,6 +1403,143 @@ mod permission_router_tests {
             "203.0.113.5:4444".parse::<std::net::SocketAddr>().unwrap(),
         ));
         request
+    }
+    fn pq_req(
+        method: Method,
+        path: &str,
+        body: Vec<u8>,
+        token: &str,
+        endpoint: &str,
+        media: bool,
+    ) -> axum::extract::Request {
+        let (_, _, device) = SESSIONS
+            .iter()
+            .find(|(known, _, _)| *known == token)
+            .unwrap();
+        crate::mesh_transport::forwarded_test_request(
+            method.as_str(),
+            path,
+            body,
+            &super::super::bluefin_mesh_accounts::MeshAuthorization {
+                token: token.into(),
+                device_id: (*device).into(),
+            },
+            endpoint,
+            media,
+        )
+        .unwrap()
+    }
+    #[tokio::test]
+    async fn pq_tv_media_uses_the_current_account_device_token_and_captured_endpoint() {
+        let endpoint = "01".repeat(32);
+        let other_endpoint = "02".repeat(32);
+        for method in [Method::GET, Method::HEAD] {
+            for mode in 0..10 {
+                let policy = Arc::new(Mutex::new(UserPolicy {
+                    enable_remote_access: true,
+                    enable_media_playback: true,
+                    ..Default::default()
+                }));
+                let active = Arc::new(AtomicBool::new(true));
+                let state = state(policy, active.clone());
+                let backend = MeshBoundaryBackend(PolicyBackend(Backend {
+                    state: state.clone(),
+                    pins: Arc::new(NoPins),
+                }));
+                for (token, viewer, device) in SESSIONS {
+                    let live =
+                        pq_req(Method::GET, "/Items", vec![], token, &endpoint, false).map(|_| ());
+                    let identity = backend
+                        .0
+                        .0
+                        .identity(&live.headers()[header::AUTHORIZATION], &live)
+                        .await
+                        .unwrap();
+                    assert_eq!(identity.user_id(), viewer);
+                    assert_eq!(identity.device_id.as_deref(), Some(device));
+                }
+                let app = bluefin_tv_playback::server::routes(backend);
+                let mut create = pq_req(
+                    Method::POST,
+                    "/Bluefin/TV/v1/leases",
+                    serde_json::to_vec(&json!({
+                        "version": 1, "itemId": ID.simple().to_string(),
+                        "playback": { "kind": "video", "maxBitrate": 8_000_000 }
+                    }))
+                    .unwrap(),
+                    "fixture",
+                    &endpoint,
+                    false,
+                );
+                if mode == 9 {
+                    create.extensions_mut().remove::<MeshOrigin>();
+                }
+                let owner_address = state.client_address_of(create.extensions(), create.headers());
+                if mode != 9 {
+                    assert!(owner_address.is_unspecified());
+                }
+                let response = app.clone().oneshot(create).await.unwrap();
+                assert_eq!(response.status(), StatusCode::CREATED);
+                let lease: Value =
+                    serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap())
+                        .unwrap();
+                let token = match mode {
+                    1 => "second-live-fixture",
+                    2 => "other-device-fixture",
+                    3 => "other-account-fixture",
+                    _ => "fixture",
+                };
+                let mut read = pq_req(
+                    method.clone(),
+                    lease["mediaUrl"].as_str().unwrap(),
+                    vec![],
+                    token,
+                    if mode == 4 {
+                        &other_endpoint
+                    } else {
+                        &endpoint
+                    },
+                    true,
+                );
+                // All these callers share the deliberate network-policy sentinel;
+                // this equality must never admit a different PQ identity.
+                if mode != 9 {
+                    assert_eq!(
+                        state.client_address_of(read.extensions(), read.headers()),
+                        owner_address
+                    );
+                }
+                match mode {
+                    5 => {
+                        read.extensions_mut().remove::<MeshOrigin>();
+                    }
+                    6 => {
+                        read.headers_mut().remove(header::AUTHORIZATION);
+                    }
+                    7 => {
+                        let header = read.headers()[header::AUTHORIZATION].clone();
+                        read.headers_mut().append(header::AUTHORIZATION, header);
+                    }
+                    8 => active.store(false, Ordering::SeqCst),
+                    _ => (),
+                }
+                let response = app.oneshot(read).await.unwrap();
+                assert_eq!(
+                    response.status(),
+                    if mode == 0 {
+                        StatusCode::OK
+                    } else {
+                        StatusCode::UNAUTHORIZED
+                    },
+                    "{method} caller case {mode}",
+                );
+                let body = to_bytes(response.into_body(), 4096).await.unwrap();
+                if mode == 0 && method == Method::GET {
+                    // The production source-bound request kept the private origin.
+                    assert_eq!(body.as_ref(), endpoint.as_bytes());
+                }
+            }
+        }
     }
     #[tokio::test]
     async fn captured_grant_uses_fresh_actual_auth_policy_and_visibility_for_get_and_head() {

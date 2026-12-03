@@ -1,0 +1,892 @@
+{
+  "schema": "bluefin-mesh-protocol-sources/v1",
+  "date": "2026-12-01",
+  "scope": "Conservative newly selected source dependencies for the common Iroh Blobs/Gossip runtime. Host procedural macros are audit metadata. This record is not a platform link or installed-artifact receipt. Earlier inventories remain bound to their original sources.",
+  "transport": "This source snapshot used the pinned Iroh 1.4.1 owned source. The later security and native LAN update is recorded separately in mesh-network-source-update-20261201.json. No stock unauthenticated Blobs/Gossip handler is registered.",
+  "packages": [
+    {
+      "package": "atomic-polyfill",
+      "version": "1.0.3",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/embassy-rs/atomic-polyfill",
+      "archive_url": "https://static.crates.io/crates/atomic-polyfill/atomic-polyfill-1.0.3.crate",
+      "archive_sha256": "8cf2bce30dfe09ef0bfaef228b9d414faaf7e563035494d7fe092dba54b300f4",
+      "published_vcs": {
+        "git": {
+          "sha1": "48e55c166684f37af0b00fbee5a0809b1a2bae8e"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "text": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "origin": "https://static.crates.io/crates/atomic-polyfill/atomic-polyfill-1.0.3.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "8924c88b998da95624f60eeb8705eaa581586e65b686e6d3367ffb14067b8451",
+          "text": "texts/8924c88b998da95624f60eeb8705eaa581586e65b686e6d3367ffb14067b8451.txt",
+          "origin": "https://static.crates.io/crates/atomic-polyfill/atomic-polyfill-1.0.3.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "bao-tree",
+      "version": "0.17.0",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/n0-computer/bao-tree",
+      "archive_url": "https://static.crates.io/crates/bao-tree/bao-tree-0.17.0.crate",
+      "archive_sha256": "50d0e17303b78c9bb240014f3f401ecae5c0460438ace49a171e5f97e3ae57ba",
+      "published_vcs": {
+        "git": {
+          "sha1": "67691dfbd36538730c7e7402f013259205f76fcf"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab",
+          "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
+          "origin": "https://static.crates.io/crates/bao-tree/bao-tree-0.17.0.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050",
+          "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt",
+          "origin": "https://static.crates.io/crates/bao-tree/bao-tree-0.17.0.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "binary-merge",
+      "version": "0.1.2",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rklaehn/binary-merge",
+      "archive_url": "https://static.crates.io/crates/binary-merge/binary-merge-0.1.2.crate",
+      "archive_sha256": "597bb81c80a54b6a4381b23faba8d7774b144c94cbd1d6fe3f1329bd776554ab",
+      "published_vcs": {
+        "git": {
+          "sha1": "8cc484abe1efdaf72a9bb6ff19fe200a6c5afaec"
+        }
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "Cargo.toml.orig (license declaration only)",
+          "sha256": "c02f64402fda0e59e66bec9472fc6cedef2d3e9ae52467b446b6cf2ba45ec065",
+          "text": "texts/c02f64402fda0e59e66bec9472fc6cedef2d3e9ae52467b446b6cf2ba45ec065.txt",
+          "origin": "https://static.crates.io/crates/binary-merge/binary-merge-0.1.2.crate : Cargo.toml.orig"
+        }
+      ],
+      "upstream_tree": "https://api.github.com/repos/rklaehn/binary-merge/git/trees/8cc484abe1efdaf72a9bb6ff19fe200a6c5afaec?recursive=1",
+      "legal_text_status": "Published archive and complete published-revision tree contain no separate full license text. Original manifest declaration retained; no substitute copyright or generic grant inserted."
+    },
+    {
+      "package": "byteorder",
+      "version": "1.5.0",
+      "declared_license": "Unlicense OR MIT",
+      "repository": "https://github.com/BurntSushi/byteorder",
+      "archive_url": "https://static.crates.io/crates/byteorder/byteorder-1.5.0.crate",
+      "archive_sha256": "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b",
+      "published_vcs": {
+        "git": {
+          "sha1": "ec068eefa042d494475db125c4b034bd8e9e34dd"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f",
+          "text": "texts/0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f.txt",
+          "origin": "https://static.crates.io/crates/byteorder/byteorder-1.5.0.crate : LICENSE-MIT"
+        },
+        {
+          "name": "COPYING",
+          "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f",
+          "text": "texts/01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f.txt",
+          "origin": "https://static.crates.io/crates/byteorder/byteorder-1.5.0.crate : COPYING"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "critical-section",
+      "version": "1.2.0",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rust-embedded/critical-section",
+      "archive_url": "https://static.crates.io/crates/critical-section/critical-section-1.2.0.crate",
+      "archive_sha256": "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b",
+      "published_vcs": {
+        "git": {
+          "sha1": "ed0f84c5ca3697a2166ed76e656c958cd3915b00"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "text": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "origin": "https://static.crates.io/crates/critical-section/critical-section-1.2.0.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "fee6bdac4b917351332567b9fd5013c2ef3c847dd113fd6216cf28e96637a157",
+          "text": "texts/fee6bdac4b917351332567b9fd5013c2ef3c847dd113fd6216cf28e96637a157.txt",
+          "origin": "https://static.crates.io/crates/critical-section/critical-section-1.2.0.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "genawaiter",
+      "version": "0.99.1",
+      "declared_license": "MIT",
+      "repository": "https://github.com/whatisaphone/genawaiter",
+      "archive_url": "https://static.crates.io/crates/genawaiter/genawaiter-0.99.1.crate",
+      "archive_sha256": "c86bd0361bcbde39b13475e6e36cb24c329964aa2611be285289d1e4b751c1a0",
+      "published_vcs": {
+        "git": {
+          "sha1": "b7e93c2d444a5c63e94e14f6809c8dc27785c1c7"
+        }
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "Cargo.toml.orig (license declaration only)",
+          "sha256": "976e626e7931f71616d71a9affc97b297a1d55171e7c33bc5028b41c1726a6e4",
+          "text": "texts/976e626e7931f71616d71a9affc97b297a1d55171e7c33bc5028b41c1726a6e4.txt",
+          "origin": "https://static.crates.io/crates/genawaiter/genawaiter-0.99.1.crate : Cargo.toml.orig"
+        }
+      ],
+      "upstream_tree": "https://api.github.com/repos/whatisaphone/genawaiter/git/trees/b7e93c2d444a5c63e94e14f6809c8dc27785c1c7?recursive=1",
+      "legal_text_status": "Published archive and complete published-revision tree contain no separate full license text. Original manifest declaration retained; no substitute copyright or generic grant inserted."
+    },
+    {
+      "package": "genawaiter-macro",
+      "version": "0.99.1",
+      "declared_license": "MIT/Apache-2.0",
+      "repository": "https://github.com/whatisaphone/genawaiter",
+      "archive_url": "https://static.crates.io/crates/genawaiter-macro/genawaiter-macro-0.99.1.crate",
+      "archive_sha256": "0b32dfe1fdfc0bbde1f22a5da25355514b5e450c33a6af6770884c8750aedfbc",
+      "published_vcs": {
+        "git": {
+          "sha1": "f48046a9f66fbd2e535d5614fa7fe0d0b1a6a046"
+        }
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "Cargo.toml.orig (license declaration only)",
+          "sha256": "a1c63a093f4df6472cb3fd912e5e94c22b13632963b95d444ecf491572be2c5b",
+          "text": "texts/a1c63a093f4df6472cb3fd912e5e94c22b13632963b95d444ecf491572be2c5b.txt",
+          "origin": "https://static.crates.io/crates/genawaiter-macro/genawaiter-macro-0.99.1.crate : Cargo.toml.orig"
+        }
+      ],
+      "upstream_tree": "https://api.github.com/repos/whatisaphone/genawaiter/git/trees/f48046a9f66fbd2e535d5614fa7fe0d0b1a6a046?recursive=1",
+      "legal_text_status": "Published archive and complete published-revision tree contain no separate full license text. Original manifest declaration retained; no substitute copyright or generic grant inserted."
+    },
+    {
+      "package": "genawaiter-proc-macro",
+      "version": "0.99.1",
+      "declared_license": "MIT/Apache-2.0",
+      "repository": "https://github.com/whatisaphone/genawaiter",
+      "archive_url": "https://static.crates.io/crates/genawaiter-proc-macro/genawaiter-proc-macro-0.99.1.crate",
+      "archive_sha256": "784f84eebc366e15251c4a8c3acee82a6a6f427949776ecb88377362a9621738",
+      "published_vcs": {
+        "git": {
+          "sha1": "f48046a9f66fbd2e535d5614fa7fe0d0b1a6a046"
+        }
+      },
+      "host_procedural_macro": true,
+      "texts": [
+        {
+          "name": "Cargo.toml.orig (license declaration only)",
+          "sha256": "33c1b98d152f8feb7580e75b675c319587385f42c38185bd85fac3271ea9086d",
+          "text": "texts/33c1b98d152f8feb7580e75b675c319587385f42c38185bd85fac3271ea9086d.txt",
+          "origin": "https://static.crates.io/crates/genawaiter-proc-macro/genawaiter-proc-macro-0.99.1.crate : Cargo.toml.orig"
+        }
+      ],
+      "upstream_tree": "https://api.github.com/repos/whatisaphone/genawaiter/git/trees/f48046a9f66fbd2e535d5614fa7fe0d0b1a6a046?recursive=1",
+      "legal_text_status": "Published archive and complete published-revision tree contain no separate full license text. Original manifest declaration retained; no substitute copyright or generic grant inserted."
+    },
+    {
+      "package": "hash32",
+      "version": "0.2.1",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/japaric/hash32",
+      "archive_url": "https://static.crates.io/crates/hash32/hash32-0.2.1.crate",
+      "archive_sha256": "b0c35f58762feb77d74ebe43bdbc3210f09be9fe6742234d573bacc26ed92b67",
+      "published_vcs": {
+        "git": {
+          "sha1": "ab34638d0b05b984092fc41c1c1df30084ef905b"
+        }
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "text": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "origin": "https://static.crates.io/crates/hash32/hash32-0.2.1.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "c986bcdb83103d4ddf58aeb7b5302359782e54dc4eea14a0cc27c62dcbd50729",
+          "text": "texts/c986bcdb83103d4ddf58aeb7b5302359782e54dc4eea14a0cc27c62dcbd50729.txt",
+          "origin": "https://static.crates.io/crates/hash32/hash32-0.2.1.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "heapless",
+      "version": "0.7.17",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/japaric/heapless",
+      "archive_url": "https://static.crates.io/crates/heapless/heapless-0.7.17.crate",
+      "archive_sha256": "cdc6457c0eb62c71aac4bc17216026d8410337c4126773b9c5daba343f17964f",
+      "published_vcs": {
+        "git": {
+          "sha1": "0eea6da5bc159823d0564fcd6974eab299073dcf"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "text": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "origin": "https://static.crates.io/crates/heapless/heapless-0.7.17.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "035e70219855119df4273b3c5b97543ae82e0dd60c520416e759107c602f651b",
+          "text": "texts/035e70219855119df4273b3c5b97543ae82e0dd60c520416e759107c602f651b.txt",
+          "origin": "https://static.crates.io/crates/heapless/heapless-0.7.17.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "hex",
+      "version": "0.4.3",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/KokaKiwi/rust-hex",
+      "archive_url": "https://static.crates.io/crates/hex/hex-0.4.3.crate",
+      "archive_sha256": "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70",
+      "published_vcs": {
+        "git": {
+          "sha1": "b2b4370b5bf021b98ee7adc92233e8de3f2de792"
+        }
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+          "text": "texts/c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08.txt",
+          "origin": "https://static.crates.io/crates/hex/hex-0.4.3.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "f7bdb3426d045cd50efd4953026e3eb5a83d0199f458a075602611b9344da5b9",
+          "text": "texts/f7bdb3426d045cd50efd4953026e3eb5a83d0199f458a075602611b9344da5b9.txt",
+          "origin": "https://static.crates.io/crates/hex/hex-0.4.3.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "inplace-vec-builder",
+      "version": "0.1.1",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rklaehn/inplace-vec-builder",
+      "archive_url": "https://static.crates.io/crates/inplace-vec-builder/inplace-vec-builder-0.1.1.crate",
+      "archive_sha256": "cf64c2edc8226891a71f127587a2861b132d2b942310843814d5001d99a1d307",
+      "published_vcs": {
+        "git": {
+          "sha1": "af53b724809d406806322c4c386c8a99722fe816"
+        }
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "Cargo.toml.orig (license declaration only)",
+          "sha256": "5f4196808a6b06bb85ae6455ad5876acf5fee06ae4fef9c6b2702c07fb2d4520",
+          "text": "texts/5f4196808a6b06bb85ae6455ad5876acf5fee06ae4fef9c6b2702c07fb2d4520.txt",
+          "origin": "https://static.crates.io/crates/inplace-vec-builder/inplace-vec-builder-0.1.1.crate : Cargo.toml.orig"
+        }
+      ],
+      "upstream_tree": "https://api.github.com/repos/rklaehn/inplace-vec-builder/git/trees/af53b724809d406806322c4c386c8a99722fe816?recursive=1",
+      "legal_text_status": "Published archive and complete published-revision tree contain no separate full license text. Original manifest declaration retained; no substitute copyright or generic grant inserted."
+    },
+    {
+      "package": "iroh-blobs",
+      "version": "0.105.0",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/n0-computer/iroh-blobs",
+      "archive_url": "https://static.crates.io/crates/iroh-blobs/iroh-blobs-0.105.0.crate",
+      "archive_sha256": "b9ef502f80b48a0d87bc6b4212a9140ecc2915e2683cb3f2606b9241fec4349a",
+      "published_vcs": {
+        "git": {
+          "sha1": "7a7c410f31c9da90854099f4a5d5fdf20da840c3"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888",
+          "text": "texts/7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888.txt",
+          "origin": "https://static.crates.io/crates/iroh-blobs/iroh-blobs-0.105.0.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae",
+          "text": "texts/33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae.txt",
+          "origin": "https://static.crates.io/crates/iroh-blobs/iroh-blobs-0.105.0.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "iroh-gossip",
+      "version": "0.102.0",
+      "declared_license": "MIT/Apache-2.0",
+      "repository": "https://github.com/n0-computer/iroh-gossip",
+      "archive_url": "https://static.crates.io/crates/iroh-gossip/iroh-gossip-0.102.0.crate",
+      "archive_sha256": "f78267c0d936a3f51b8aa24419a7a267e42d1800ac99315f48045f2540c57922",
+      "published_vcs": {
+        "git": {
+          "sha1": "a16f016cf1397e9924ab5690d9dfa080cb0f80b3"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888",
+          "text": "texts/7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888.txt",
+          "origin": "https://static.crates.io/crates/iroh-gossip/iroh-gossip-0.102.0.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae",
+          "text": "texts/33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae.txt",
+          "origin": "https://static.crates.io/crates/iroh-gossip/iroh-gossip-0.102.0.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "iroh-io",
+      "version": "0.6.2",
+      "declared_license": "Apache-2.0 OR MIT",
+      "repository": "https://github.com/n0-computer/iroh",
+      "archive_url": "https://static.crates.io/crates/iroh-io/iroh-io-0.6.2.crate",
+      "archive_sha256": "e0a5feb781017b983ff1b155cd1faf8174da2acafd807aa482876da2d7e6577a",
+      "published_vcs": {
+        "git": {
+          "sha1": "9d72238299ef3902210431e4afcf7431dbd90243"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "text": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "origin": "https://static.crates.io/crates/iroh-io/iroh-io-0.6.2.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "ffbd1859873add30b3008191510323ba425b4d0684d488b3aeaede1f9c5972a3",
+          "text": "texts/ffbd1859873add30b3008191510323ba425b4d0684d488b3aeaede1f9c5972a3.txt",
+          "origin": "https://static.crates.io/crates/iroh-io/iroh-io-0.6.2.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "iroh-tickets",
+      "version": "1.0.0",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/n0-computer/iroh-tickets",
+      "archive_url": "https://static.crates.io/crates/iroh-tickets/iroh-tickets-1.0.0.crate",
+      "archive_sha256": "da53233419ca36bf521ed45683b7748366f9b233032891eefc2d70567a84ac54",
+      "published_vcs": {
+        "git": {
+          "sha1": "4899684e1209dea29ed28aa2314450927557b037"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc",
+          "text": "texts/7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc.txt",
+          "origin": "https://static.crates.io/crates/iroh-tickets/iroh-tickets-1.0.0.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5",
+          "text": "texts/339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5.txt",
+          "origin": "https://static.crates.io/crates/iroh-tickets/iroh-tickets-1.0.0.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "iroh-util",
+      "version": "0.7.0",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/n0-computer/iroh-util",
+      "archive_url": "https://static.crates.io/crates/iroh-util/iroh-util-0.7.0.crate",
+      "archive_sha256": "889d5cc9da2eaac9f63657237c491db17d1fe9fffdc7c0f2f0e04c49d5d45053",
+      "published_vcs": {
+        "git": {
+          "sha1": "1003b74c52254f884b6b3643b9d6a540323eda58"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab",
+          "text": "texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
+          "origin": "https://static.crates.io/crates/iroh-util/iroh-util-0.7.0.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050",
+          "text": "texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt",
+          "origin": "https://static.crates.io/crates/iroh-util/iroh-util-0.7.0.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "irpc",
+      "version": "1.0.0",
+      "declared_license": "Apache-2.0/MIT",
+      "repository": "https://github.com/n0-computer/irpc",
+      "archive_url": "https://static.crates.io/crates/irpc/irpc-1.0.0.crate",
+      "archive_sha256": "fecfcc2a6db86a2a0c1d8138fd58cd83e882e9923cb9e4faf5962ffa2b5a6f7e",
+      "published_vcs": {
+        "git": {
+          "sha1": "8b1a2c1b0a1c929f311fd6c5ecf892a827a4e0cb"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc",
+          "text": "texts/7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc.txt",
+          "origin": "https://static.crates.io/crates/irpc/irpc-1.0.0.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5",
+          "text": "texts/339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5.txt",
+          "origin": "https://static.crates.io/crates/irpc/irpc-1.0.0.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "irpc-derive",
+      "version": "1.0.0",
+      "declared_license": "Apache-2.0/MIT",
+      "repository": "https://github.com/n0-computer/irpc",
+      "archive_url": "https://static.crates.io/crates/irpc-derive/irpc-derive-1.0.0.crate",
+      "archive_sha256": "9c29e19b1a86c662125cdaa33860723dc966c4f50cad207d21ea64b4a14b51aa",
+      "published_vcs": {
+        "git": {
+          "sha1": "8b1a2c1b0a1c929f311fd6c5ecf892a827a4e0cb"
+        },
+        "path_in_vcs": "irpc-derive"
+      },
+      "host_procedural_macro": true,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc",
+          "text": "texts/7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/irpc/8b1a2c1b0a1c929f311fd6c5ecf892a827a4e0cb/LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5",
+          "text": "texts/339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5.txt",
+          "origin": "https://raw.githubusercontent.com/n0-computer/irpc/8b1a2c1b0a1c929f311fd6c5ecf892a827a4e0cb/LICENSE-MIT"
+        }
+      ],
+      "upstream_tree": "https://api.github.com/repos/n0-computer/irpc/git/trees/8b1a2c1b0a1c929f311fd6c5ecf892a827a4e0cb?recursive=1",
+      "legal_text_status": "Original license files recovered from the published source revision."
+    },
+    {
+      "package": "nested_enum_utils",
+      "version": "0.2.3",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/n0-computer/nested-enum-utils",
+      "archive_url": "https://static.crates.io/crates/nested_enum_utils/nested_enum_utils-0.2.3.crate",
+      "archive_sha256": "b1d5475271bdd36a4a2769eac1ef88df0f99428ea43e52dfd8b0ee5cb674695f",
+      "published_vcs": {
+        "git": {
+          "sha1": "ee9b61cd0a495b3d2f5674bb6ea4c9e93ce67668"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": true,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888",
+          "text": "texts/7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888.txt",
+          "origin": "https://static.crates.io/crates/nested_enum_utils/nested_enum_utils-0.2.3.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae",
+          "text": "texts/33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae.txt",
+          "origin": "https://static.crates.io/crates/nested_enum_utils/nested_enum_utils-0.2.3.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "positioned-io",
+      "version": "0.3.5",
+      "declared_license": "MIT",
+      "repository": "https://github.com/vasi/positioned-io",
+      "archive_url": "https://static.crates.io/crates/positioned-io/positioned-io-0.3.5.crate",
+      "archive_sha256": "d4ec4b80060f033312b99b6874025d9503d2af87aef2dd4c516e253fbfcdada7",
+      "published_vcs": {
+        "git": {
+          "sha1": "dbb35644320d8aeb5af11b683505ad439a9ccbfc"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "ba863c4ebbcc3f662ee8d57de983fca431f6379c64eb7814686f17868b38c87c",
+          "text": "texts/ba863c4ebbcc3f662ee8d57de983fca431f6379c64eb7814686f17868b38c87c.txt",
+          "origin": "https://static.crates.io/crates/positioned-io/positioned-io-0.3.5.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "proc-macro-error",
+      "version": "0.4.12",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://gitlab.com/CreepySkeleton/proc-macro-error",
+      "archive_url": "https://static.crates.io/crates/proc-macro-error/proc-macro-error-0.4.12.crate",
+      "archive_sha256": "18f33027081eba0a6d8aba6d1b1c3a3be58cbb12106341c2d5759fcd9b5277e7",
+      "published_vcs": {
+        "git": {
+          "sha1": "1a52e9c933f8dbd9c2e066ce86c056731d689a69"
+        }
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "bb42603d5426d2332695eb0392b4e1e193e2eb709ebe9314883f73888ca5ec24",
+          "text": "texts/bb42603d5426d2332695eb0392b4e1e193e2eb709ebe9314883f73888ca5ec24.txt",
+          "origin": "https://static.crates.io/crates/proc-macro-error/proc-macro-error-0.4.12.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "1a67f735c821efc817a896dc32de7bb72d60359fbdcab0ffe6f6eb88d833c2bb",
+          "text": "texts/1a67f735c821efc817a896dc32de7bb72d60359fbdcab0ffe6f6eb88d833c2bb.txt",
+          "origin": "https://static.crates.io/crates/proc-macro-error/proc-macro-error-0.4.12.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "proc-macro-error-attr",
+      "version": "0.4.12",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://gitlab.com/CreepySkeleton/proc-macro-error",
+      "archive_url": "https://static.crates.io/crates/proc-macro-error-attr/proc-macro-error-attr-0.4.12.crate",
+      "archive_sha256": "8a5b4b77fdb63c1eca72173d68d24501c54ab1269409f6b672c85deb18af69de",
+      "published_vcs": {
+        "git": {
+          "sha1": "1a52e9c933f8dbd9c2e066ce86c056731d689a69"
+        }
+      },
+      "host_procedural_macro": true,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "6fd0f3522047150ca7c1939f02bc4a15662a4741a89bc03ae784eefa18caa299",
+          "text": "texts/6fd0f3522047150ca7c1939f02bc4a15662a4741a89bc03ae784eefa18caa299.txt",
+          "origin": "https://static.crates.io/crates/proc-macro-error-attr/proc-macro-error-attr-0.4.12.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "544b3aed1fd723d0cadea567affdcfe0431e43e18d997a718f9d67256b814fde",
+          "text": "texts/544b3aed1fd723d0cadea567affdcfe0431e43e18d997a718f9d67256b814fde.txt",
+          "origin": "https://static.crates.io/crates/proc-macro-error-attr/proc-macro-error-attr-0.4.12.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "proc-macro-hack",
+      "version": "0.5.20+deprecated",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/dtolnay/proc-macro-hack",
+      "archive_url": "https://static.crates.io/crates/proc-macro-hack/proc-macro-hack-0.5.20+deprecated.crate",
+      "archive_sha256": "dc375e1527247fe1a97d8b7156678dfe7c1af2fc075c9a4db3690ecd2a148068",
+      "published_vcs": {
+        "git": {
+          "sha1": "fe0889cb7a67adfe070fad449066034e7a662f56"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": true,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "text": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "origin": "https://static.crates.io/crates/proc-macro-hack/proc-macro-hack-0.5.20+deprecated.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "d59d2723bbc1627b629429a9c779d5dcfde579c9723e6ded1052931c4e8efa0a",
+          "text": "texts/d59d2723bbc1627b629429a9c779d5dcfde579c9723e6ded1052931c4e8efa0a.txt",
+          "origin": "https://static.crates.io/crates/proc-macro-hack/proc-macro-hack-0.5.20+deprecated.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "range-collections",
+      "version": "0.4.6",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rklaehn/range-collections",
+      "archive_url": "https://static.crates.io/crates/range-collections/range-collections-0.4.6.crate",
+      "archive_sha256": "861706ea9c4aded7584c5cd1d241cec2ea7f5f50999f236c22b65409a1f1a0d0",
+      "published_vcs": {
+        "git": {
+          "sha1": "052a8d62f0f0a56a45a9869d22be3f5e6038d513"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-MIT.md",
+          "sha256": "0c4e32728b3b23902f3e31da1d22391825271feda8c7efb2d2474625b8dd01ba",
+          "text": "texts/0c4e32728b3b23902f3e31da1d22391825271feda8c7efb2d2474625b8dd01ba.txt",
+          "origin": "https://static.crates.io/crates/range-collections/range-collections-0.4.6.crate : LICENSE-MIT.md"
+        },
+        {
+          "name": "LICENSE-APACHE2.md",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "text": "texts/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4.txt",
+          "origin": "https://static.crates.io/crates/range-collections/range-collections-0.4.6.crate : LICENSE-APACHE2.md"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "ref-cast",
+      "version": "1.0.27",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/dtolnay/ref-cast",
+      "archive_url": "https://static.crates.io/crates/ref-cast/ref-cast-1.0.27.crate",
+      "archive_sha256": "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3",
+      "published_vcs": {
+        "git": {
+          "sha1": "971b90557fc096216a52b2672a6ab5d39523162c"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "text": "texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt",
+          "origin": "https://static.crates.io/crates/ref-cast/ref-cast-1.0.27.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "text": "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
+          "origin": "https://static.crates.io/crates/ref-cast/ref-cast-1.0.27.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "ref-cast-impl",
+      "version": "1.0.27",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/dtolnay/ref-cast",
+      "archive_url": "https://static.crates.io/crates/ref-cast-impl/ref-cast-impl-1.0.27.crate",
+      "archive_sha256": "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a",
+      "published_vcs": {
+        "git": {
+          "sha1": "971b90557fc096216a52b2672a6ab5d39523162c"
+        },
+        "path_in_vcs": "derive"
+      },
+      "host_procedural_macro": true,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+          "text": "texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt",
+          "origin": "https://static.crates.io/crates/ref-cast-impl/ref-cast-impl-1.0.27.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "text": "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
+          "origin": "https://static.crates.io/crates/ref-cast-impl/ref-cast-impl-1.0.27.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "self_cell",
+      "version": "1.3.0",
+      "declared_license": "Apache-2.0 OR GPL-2.0-only",
+      "repository": "https://github.com/Voultapher/self_cell",
+      "archive_url": "https://static.crates.io/crates/self_cell/self_cell-1.3.0.crate",
+      "archive_sha256": "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813",
+      "published_vcs": {
+        "git": {
+          "sha1": "93cb06e430e7516ac9b436029a15127782b6c2b6"
+        }
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "text": "texts/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4.txt",
+          "origin": "https://static.crates.io/crates/self_cell/self_cell-1.3.0.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-GPLv2",
+          "sha256": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505",
+          "text": "texts/f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505.txt",
+          "origin": "https://static.crates.io/crates/self_cell/self_cell-1.3.0.crate : LICENSE-GPLv2"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "spin",
+      "version": "0.9.9",
+      "declared_license": "MIT",
+      "repository": "https://github.com/mvdnes/spin-rs.git",
+      "archive_url": "https://static.crates.io/crates/spin/spin-0.9.9.crate",
+      "archive_sha256": "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e",
+      "published_vcs": {
+        "git": {
+          "sha1": "d882207a7befa5dd74981306e9c2cc2c3ef21cd7"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE",
+          "sha256": "6ac8711fb340c62ce0a4ecd463342d3fa0e8e70de697c863a2e1c0c53006003c",
+          "text": "texts/6ac8711fb340c62ce0a4ecd463342d3fa0e8e70de697c863a2e1c0c53006003c.txt",
+          "origin": "https://static.crates.io/crates/spin/spin-0.9.9.crate : LICENSE"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "syn",
+      "version": "1.0.109",
+      "declared_license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/dtolnay/syn",
+      "archive_url": "https://static.crates.io/crates/syn/syn-1.0.109.crate",
+      "archive_sha256": "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237",
+      "published_vcs": {
+        "git": {
+          "sha1": "bfa790b8e445dc67b7ab94d75adb1a92d6296c9a"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "text": "texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+          "origin": "https://static.crates.io/crates/syn/syn-1.0.109.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "text": "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
+          "origin": "https://static.crates.io/crates/syn/syn-1.0.109.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    },
+    {
+      "package": "syn-mid",
+      "version": "0.5.4",
+      "declared_license": "Apache-2.0 OR MIT",
+      "repository": "https://github.com/taiki-e/syn-mid",
+      "archive_url": "https://static.crates.io/crates/syn-mid/syn-mid-0.5.4.crate",
+      "archive_sha256": "fea305d57546cc8cd04feb14b62ec84bf17f50e3f7b12560d7bfa9265f39d9ed",
+      "published_vcs": {
+        "git": {
+          "sha1": "477d832db297bf1a56e9ba80d3c9b1a5e11e32bb"
+        },
+        "path_in_vcs": ""
+      },
+      "host_procedural_macro": false,
+      "texts": [
+        {
+          "name": "LICENSE-APACHE",
+          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+          "text": "texts/0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594.txt",
+          "origin": "https://static.crates.io/crates/syn-mid/syn-mid-0.5.4.crate : LICENSE-APACHE"
+        },
+        {
+          "name": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "text": "texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt",
+          "origin": "https://static.crates.io/crates/syn-mid/syn-mid-0.5.4.crate : LICENSE-MIT"
+        }
+      ],
+      "legal_text_status": "Original published-archive legal files retained."
+    }
+  ]
+}

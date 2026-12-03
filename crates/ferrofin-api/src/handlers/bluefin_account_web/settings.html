@@ -21,11 +21,51 @@
         <button id="logout" type="button">Sign out</button>
     </form>
     <section id="mesh" hidden>
-        <h2>Connect a Bluefin app</h2>
-        <p>Codes work once. A copied code, saved image, and screenshot all represent the same invitation.</p>
+        <h2>Bluefin Connect</h2>
+        <p>Link this Bluefin with another installation. You choose library access separately.</p>
+        <p id="peer-status" role="status"></p>
+        <label>New device codes last
+            <select id="peer-window">
+                <option value="900">15 minutes</option>
+                <option value="1800" selected>30 minutes</option>
+                <option value="3600">1 hour</option>
+                <option value="7200">2 hours</option>
+            </select>
+        </label>
+        <button id="peer-issue" type="button">Show my device code</button>
+        <form id="peer-claim">
+            <label>Code from the other Bluefin
+                <textarea id="peer-code" rows="3" maxlength="2048" autocomplete="off" spellcheck="false"></textarea>
+            </label>
+            <button>Link device</button>
+            <label>Open QR image <input id="peer-image-input" type="file" accept="image/png,image/jpeg"></label>
+        </form>
+        <div id="peer-invitation" hidden>
+            <img id="peer-qr" alt="One-time Bluefin device link QR code" width="320">
+            <label>My device code <textarea id="peer-issued-code" rows="4" readonly></textarea></label>
+            <button id="peer-copy" type="button">Copy device code</button>
+            <button id="peer-close" type="button">Close code</button>
+        </div>
+        <button id="peer-resume" type="button" hidden>Resume device link</button>
+        <button id="peer-clear" type="button" hidden>Clear expired link</button>
+        <button id="peer-cancel" type="button" hidden>Cancel unconfirmed link</button>
+        <h3>Linked devices</h3>
+        <ul id="linked-peers"></ul>
+
+        <h2>Library access</h2>
+        <p>Connect a device to your account. Bluefin creates and saves its own identity key automatically.</p>
+        <label>New codes last
+            <select id="connection-window">
+                <option value="900">15 minutes</option>
+                <option value="1800" selected>30 minutes</option>
+                <option value="3600">1 hour</option>
+                <option value="7200">2 hours</option>
+            </select>
+        </label>
+        <button id="login-code" type="button">Connect a device</button>
         <form id="device-request">
-            <p>On the app you want to connect, open Bluefin Connect and choose Request access. Import its QR image or paste its Bluefin request here.</p>
-            <label>Bluefin request code <textarea id="device-request-code" rows="3" maxlength="512" autocomplete="off" spellcheck="false"></textarea></label>
+            <p>To approve a device already showing a Bluefin request, import its QR image or paste its request here. Keep Bluefin open on that device.</p>
+            <label>Bluefin request code <textarea id="device-request-code" rows="3" maxlength="2048" autocomplete="off" spellcheck="false"></textarea></label>
             <button type="submit">Review device request</button>
             <label>Open request QR image <input id="device-request-image" type="file" accept="image/png,image/jpeg"></label>
         </form>
@@ -36,14 +76,14 @@
             <button id="approve-device" type="button">Approve device</button>
             <button id="cancel-device-request" type="button">Cancel</button>
         </div>
-        <button id="login-code" type="button">Create a code for my account</button>
-        <button id="signup-code" type="button">Invite a new account</button>
         <div id="connection" hidden>
+            <p id="connection-status" role="status"></p>
+            <div id="connection-details">
             <img id="connection-image" alt="One-time Bluefin connection QR code" width="320">
-            <p id="connection-status"></p>
             <label>Connection code <textarea id="connection-code" readonly rows="5"></textarea></label>
             <button id="copy-code" type="button">Copy code</button>
             <a id="save-image" download="bluefin-connection.png">Save QR image</a>
+            </div>
         </div>
         <h2>Signup requests</h2>
         <button id="refresh-requests" type="button">Refresh requests</button>

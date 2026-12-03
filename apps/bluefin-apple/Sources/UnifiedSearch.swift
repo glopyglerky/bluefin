@@ -453,7 +453,9 @@ struct UnifiedSearchResults: View {
     }
     var body: some View {
         List {
+            #if !os(tvOS)
             if !active { Section { SearchWelcomeHeader() } }
+            #endif
             Section {
                 scopePicker
                 Picker("Sources", selection: Binding(get: { filters.source }, set: { source in
@@ -728,11 +730,13 @@ private struct SearchExploreSection: View {
 struct PublicCatalogExploreView: View {
     @EnvironmentObject private var store: LibraryStore
     let title: String
+    let showsNavigationTitle: Bool
     @State private var query = ""
     @State private var scope: UnifiedSearchScope
 
-    init(title: String = "Search", initialScope: UnifiedSearchScope = .all) {
+    init(title: String = "Search", initialScope: UnifiedSearchScope = .all, showsNavigationTitle: Bool = true) {
         self.title = title
+        self.showsNavigationTitle = showsNavigationTitle
         _scope = State(initialValue: [.movies, .tvShows, .music].contains(initialScope) ? initialScope : .all)
     }
 
@@ -741,7 +745,9 @@ struct PublicCatalogExploreView: View {
     var body: some View {
         List {
             Group {
+                #if !os(tvOS)
                 if term.isEmpty { Section { SearchWelcomeHeader() } }
+                #endif
                 Section {
                     TextField("Movies, shows, music, books or audiobooks", text: $query)
                         .submitLabel(.search)
@@ -776,7 +782,7 @@ struct PublicCatalogExploreView: View {
         }
         .listStyle(.plain)
         .accessibilityIdentifier("publicCatalogExplore")
-        .navigationTitle(title)
+        .bluefinNavigationTitle(title, visible: showsNavigationTitle)
         .bluefinScreenSurface()
     }
 }
@@ -796,11 +802,21 @@ struct FreeMediaBrowseView: View {
         return store.publicSamples(scope: scope, enabled: enabled && freeEnabled, removed: removed)
     }
     private var isHome: Bool { scope == .all }
+    private var contentInset: CGFloat {
+        #if os(tvOS)
+        BluefinTVLayout.contentInset
+        #else
+        20
+        #endif
+    }
 
     var body: some View {
         GeometryReader { viewport in
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
+                    #if os(tvOS)
+                    if isHome { BluefinTVBrandHeading() }
+                    #endif
                     if isHome { HomePersonalSources() }
                     FreeLibraryShelves(scope: scope, featured: true, viewport: viewport.size)
                     let other = samples
@@ -812,16 +828,18 @@ struct FreeMediaBrowseView: View {
                         Label(scope == .movies ? "No free movies available" : "No free shows available",
                               systemImage: scope == .movies ? "film" : "tv")
                             .font(.headline).foregroundStyle(.secondary)
-                            .padding(.horizontal, 20)
+                            .padding(.horizontal, contentInset)
                     }
                     libraryActions
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, contentInset)
                 }
                 .padding(.bottom, 28)
             }
         }
         .background(BluefinBackground())
+        #if !os(tvOS)
         .navigationTitle(title)
+        #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -838,7 +856,7 @@ struct FreeMediaBrowseView: View {
         return VStack(alignment: .leading, spacing: 13) {
             Text(heading).font(.title2.bold())
                 .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, contentInset)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(samples) { sample in
@@ -856,10 +874,15 @@ struct FreeMediaBrowseView: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }.frame(width: width, alignment: .leading)
                         }
-                        .buttonStyle(.plain)
+                        .bluefinMediaCardStyle()
                         .accessibilityIdentifier(sample.id)
                     }
-                }.padding(.horizontal, 20)
+                }
+                .padding(.horizontal, contentInset)
+                #if os(tvOS)
+                .padding(.vertical, 20)
+                .focusSection()
+                #endif
             }
         }
     }
@@ -882,7 +905,11 @@ struct FreeMediaBrowseView: View {
                 Button("Retry library") { Task { await store.refresh() } }.disabled(store.loading)
             }
         }
+        #if os(tvOS)
+        .bluefinActionStyle()
+        #else
         .buttonStyle(.plain)
+        #endif
         .font(.body.weight(.medium))
         .foregroundStyle(BluefinStyle.text)
     }
@@ -972,13 +999,19 @@ private struct PreloadedSampleDetail: View {
                     HomeFeatureCard(title: sample.item.title, subtitle: sample.category, viewport: viewport.size) {
                         FreeSampleArtwork(sample: sample)
                     } actions: {
-                        Button { Task { await store.play(sample.item, fromBeginning: true, publicSample: true) } } label: {
-                            Label("Play", systemImage: "play.fill")
+                        Button { Task { await store.play(sample.item, publicSample: true) } } label: {
+                            Label(store.publicResumeTicks(sample.item) > 0 ? "Resume" : "Play", systemImage: "play.fill")
                         }
-                        .buttonStyle(.borderedProminent)
+                        .bluefinActionStyle(primary: true)
                         .tint(BluefinStyle.primaryFill).foregroundStyle(BluefinStyle.onPrimary)
                         .disabled(store.startingPlayback)
                         .accessibilityIdentifier("freeDetailPlay")
+                        if store.publicResumeTicks(sample.item) > 0 {
+                            Button("Start over") { Task { await store.play(sample.item, fromBeginning: true, publicSample: true) } }
+                                .disabled(store.startingPlayback)
+                            Button("Clear progress") { store.clearPublicProgress(sample.item) }
+                                .disabled(store.startingPlayback)
+                        }
                     }
                     VStack(alignment: .leading, spacing: 14) {
                         if let overview = sample.item.Overview { Text(overview).font(.body) }
@@ -2029,13 +2062,9 @@ private struct PublicCatalogMarketPicker: View {
     let name: (String) -> String
 
     var body: some View {
-        Picker("Country", selection: $country) {
-            if country == PublicCatalogRegion.initial {
-                Text("Select a country").tag(PublicCatalogRegion.initial)
-            }
-            Text("All reported regions").tag(PublicCatalogRegion.all)
-            ForEach(options, id: \.self) { Text(name($0)).tag($0) }
-        }
+        PublicCountrySelectionLink(title: "Country", unselectedTitle: "Select a country",
+                                   country: $country, options: options,
+                                   allRegionsTitle: "All reported regions", name: name)
     }
 }
 

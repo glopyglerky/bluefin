@@ -30,6 +30,8 @@ function fixture(t) {
   const lock = fs.readFileSync(path.join(__dirname, '../vega/package-lock.json'));
   assert.equal(sha(lock), TOOLS.packageLockSha256, 'The fixture must use the real reviewed lock.');
   write(repo, 'apps/bluefin-smarttv/vega/package-lock.json', lock);
+  const hlsLicense=Buffer.from('Synthetic HLS license fixture.\n');
+  write(repo, 'apps/bluefin-smarttv/vega/HLS-LICENSE.txt', hlsLicense);
   const source = new Map([
     ['apps/bluefin-smarttv/web/app.js', 'const app = () => "app";\n'],
     ['apps/bluefin-smarttv/web/public.js', 'const catalog = () => "public";\n'],
@@ -38,21 +40,33 @@ function fixture(t) {
     ['apps/bluefin-smarttv/vizio/platform.js', 'const platform = () => "vizio";\n'],
     ['apps/bluefin-universal/sports-discovery.js', 'const discovery = () => "sports";\n'],
     ['apps/bluefin-universal/media-worker.js', 'const worker = () => "media";\n'],
+    ['apps/bluefin-universal/tv-account-platform.js', "export {stopMeshOutput} from './mesh-platform.js';\n"],
+    ['apps/bluefin-universal/mesh-platform.js', 'export function stopMeshOutput() {}\n'],
   ]);
   for (const [name, value] of source) write(repo, name, value);
   const engineJs = Buffer.from('const engine = () => "device";\n');
   const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
   write(engine, 'bluefin-device-engine.js', engineJs);
   write(engine, 'bluefin_universal_bg.wasm', wasm);
+  const sourceInputs = ['tv-account-platform.js', 'mesh-platform.js'].map(name => {
+    const sourcePath = 'apps/bluefin-universal/' + name, body = Buffer.from(source.get(sourcePath));
+    return {path: sourcePath, target: 'snippets/bluefin-universal-0123456789abcdef/' + name,
+      bytes: body.length, sha256: sha(body)};
+  });
   const original = {
     schema: 1, kind: 'bluefin-tv-device-engine', feature: 'tv-web-host', wasmBindgen: '0.2.126',
-    tools: { metro: '0.83.8', babel: '7.29.13' }, format: 'classic',
+    tools: { metro: '0.83.8', babel: '7.29.13', hls: '1.7.4' }, format: 'classic',
+    packageLockSha256:sha(lock),
+    dependencies:[{name:'hls.js',version:'1.7.4',integrity:JSON.parse(lock).packages['node_modules/hls.js'].integrity,entry:'dist/hls.light.js',entrySha256:sha('fixture HLS source'),licenseSha256:sha(hlsLicense)}],
     requiredExports: ['webTVDeviceContext', 'webDeviceLinks', 'webDeviceLinkCheck', 'webDeviceLinkImage',
       'webDeviceLinkPageExit', 'webQrImage', 'webPeerAudioShare', 'webPeerAudioClose',
       'webPeerAudioCancelPending', 'webTVPeerAudioStream', 'webPeerAudioRegister',
-      'webPeerAudioClear', 'webPeerAudioRenew'],
-    inputs: [{ path: 'bluefin_universal.js', bytes: engineJs.length, sha256: sha(engineJs) }],
-    transformed: [{ path: 'bluefin_universal.js', sha256: sha(engineJs) }],
+      'webPeerAudioClear', 'webPeerAudioRenew','webTVAccount','webTVAccountStream','webTVAccountCancel'],
+    inputs: [{ path: 'bluefin_universal.js', bytes: engineJs.length, sha256: sha(engineJs) },
+      {path: sourceInputs[0].target, bytes: sourceInputs[0].bytes, sha256: sourceInputs[0].sha256}],
+    sourceInputs,
+    transformed: [{ path: 'bluefin_universal.js', sha256: sha(engineJs) },
+      ...sourceInputs.map(row => ({path: row.target, sha256: row.sha256}))],
     explicitWasmLocatorReplacements: 1,
     files: [
       { path: 'bluefin-device-engine.js', sha256: sha(engineJs), bytes: engineJs.length },
@@ -123,10 +137,43 @@ test('qualified common scripts preserve all original WASM fields and return veri
     assert.equal(engine.syntaxTransform.originalManifestSha256, sha(f.originalBody));
   }
 });
+test('qualified common scripts reject stale account exports and changed HLS provenance', t => {
+  for (const [mutate, expected] of [
+    [value => { delete value.dependencies; }, /unexpected fields/],
+    [value => { value.requiredExports = value.requiredExports.filter(name => name !== 'webTVAccountStream'); }, /Incomplete qualified engine inventory/],
+    [value => { value.tools.hls = '1.7.3'; }, /Engine tools/],
+    [value => { value.packageLockSha256 = 'a'.repeat(64); }, /engine npm lock/],
+    [value => { value.dependencies[0].integrity = 'sha512-substituted'; }, /HLS dependency/],
+    [value => { value.dependencies[0].entry = 'dist/unreviewed.js'; }, /HLS dependency/],
+    [value => { value.dependencies[0].entrySha256 = ''; }, /HLS dependency/],
+    [value => { value.dependencies[0].licenseSha256 = ''; }, /HLS dependency/],
+    [value => { value.dependencies[0].extra = true; }, /unexpected fields/],
+  ]) {
+    const f = fixture(t);mutate(f.original);f.write(f.engine, 'device-engine.json', json(f.original));
+    assert.throws(() => f.verify(), expected);
+  }
+});
 test('qualified common scripts reject a changed served source', t => {
   const f = fixture(t);
   f.write(f.repo, 'apps/bluefin-smarttv/web/app.js', 'const changed = true;\n');
   assert.throws(() => f.verify(), /source changed/);
+});
+test('qualified common scripts reject stale or substituted repository companions', t => {
+  for (const name of ['tv-account-platform.js', 'mesh-platform.js']) {
+    const f = fixture(t);
+    f.write(f.repo, 'apps/bluefin-universal/' + name, 'export const changed = true;\n');
+    assert.throws(() => f.verify(), /repository companion source changed/);
+  }
+  for (const [mutate, expected] of [
+    [value => { delete value.sourceInputs; }, /unexpected fields/],
+    [value => { value.sourceInputs[1].path = 'apps/bluefin-universal/unreviewed.js'; }, /companion path/],
+    [value => { value.sourceInputs[1].target = 'snippets/elsewhere/mesh-platform.js'; }, /companion target/],
+    [value => { value.sourceInputs[1].extra = true; }, /unexpected fields/],
+    [value => { value.inputs = value.inputs.filter(row => row.path === 'bluefin_universal.js'); }, /bound to its generated snippet/],
+  ]) {
+    const f = fixture(t); mutate(f.original); f.write(f.engine, 'device-engine.json', json(f.original));
+    assert.throws(() => f.verify(), expected);
+  }
 });
 test('qualified common scripts reject a missing served source', t => {
   const f = fixture(t);

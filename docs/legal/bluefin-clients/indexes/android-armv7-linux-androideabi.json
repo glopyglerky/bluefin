@@ -80,19 +80,6 @@
       "reference": "https://crates.io/crates/httparse/1.10.1"
     },
     {
-      "package": "iroh",
-      "version": "1.4.1",
-      "texts": [
-        "../third-party/texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt",
-        "../third-party/texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
-        "../third-party/texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt",
-        "../third-party/texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt"
-      ],
-      "reference": "https://crates.io/crates/iroh/1.4.1",
-      "source_path": "vendor/iroh-server-1.4.1",
-      "source_declaration": "../third-party/iroh-recovery-source-20261128.json"
-    },
-    {
       "package": "backon",
       "version": "1.6.0",
       "texts": [
@@ -519,15 +506,6 @@
       "reference": "https://crates.io/crates/ipnet/2.12.2"
     },
     {
-      "package": "iroh-base",
-      "version": "1.4.1",
-      "texts": [
-        "../third-party/texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
-        "../third-party/texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
-      ],
-      "reference": "https://crates.io/crates/iroh-base/1.4.1"
-    },
-    {
       "package": "data-encoding-macro",
       "version": "0.1.21",
       "texts": [
@@ -747,24 +725,6 @@
         "../third-party/texts/f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2.txt"
       ],
       "reference": "https://crates.io/crates/icu_properties_data/2.4.0"
-    },
-    {
-      "package": "iroh-dns",
-      "version": "1.4.1",
-      "texts": [
-        "../third-party/texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
-        "../third-party/texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
-      ],
-      "reference": "https://crates.io/crates/iroh-dns/1.4.1"
-    },
-    {
-      "package": "n0-dns-resolver",
-      "version": "0.1.0",
-      "texts": [
-        "../third-party/texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
-        "../third-party/texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
-      ],
-      "reference": "https://crates.io/crates/n0-dns-resolver/0.1.0"
     },
     {
       "package": "jni",
@@ -1223,15 +1183,6 @@
       "reference": "https://crates.io/crates/strum/0.28.0"
     },
     {
-      "package": "iroh-metrics",
-      "version": "1.0.2",
-      "texts": [
-        "../third-party/texts/339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5.txt",
-        "../third-party/texts/7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc.txt"
-      ],
-      "reference": "https://crates.io/crates/iroh-metrics/1.0.2"
-    },
-    {
       "package": "ryu",
       "version": "1.0.23",
       "texts": [
@@ -1239,14 +1190,6 @@
         "../third-party/texts/c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566.txt"
       ],
       "reference": "https://crates.io/crates/ryu/1.0.23"
-    },
-    {
-      "package": "iroh-relay",
-      "version": "1.4.1",
-      "texts": [
-        "../third-party/texts/bcaa9acadee6c20991d4b5eb56e226191411a3f6ceb92587b272f2ef0221ed71.txt"
-      ],
-      "reference": "https://crates.io/crates/iroh-relay/1.4.1"
     },
     {
       "package": "noq",
@@ -1528,23 +1471,6 @@
       "reference": "https://crates.io/crates/slotmap/1.1.1"
     },
     {
-      "package": "netwatch",
-      "version": "0.19.3",
-      "texts": [
-        "../third-party/texts/33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae.txt",
-        "../third-party/texts/7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888.txt"
-      ],
-      "reference": "https://github.com/glopyglerky/bluefin"
-    },
-    {
-      "package": "netdev",
-      "version": "0.46.3",
-      "texts": [
-        "../third-party/texts/766312a83b497b8b83b68df0dc3a99e87480ad9019f54d5a53a5deeb9150d635.txt"
-      ],
-      "reference": "https://github.com/glopyglerky/bluefin"
-    },
-    {
       "package": "dlopen2",
       "version": "0.8.2",
       "texts": [
@@ -1649,15 +1575,6 @@
         "../third-party/texts/d1a664187bf61b2e9711448db9656f7be12a5b6944e36ffaa94a3f215dbcabb3.txt"
       ],
       "reference": "https://crates.io/crates/netlink-packet-route/0.31.0"
-    },
-    {
-      "package": "netlink-proto",
-      "version": "0.12.2",
-      "texts": [
-        "../third-party/texts/964a53330f9cd970c1790311024281a994644f9b554ff6d37e233672287bf767.txt",
-        "../third-party/texts/9cd18ebe3dd0ef7dd60b56f70933399d0fd1d0029f0e88c8e8e8b333d1dd15c2.txt"
-      ],
-      "reference": "https://crates.io/crates/netlink-proto/0.12.2"
     },
     {
       "package": "netlink-sys",
@@ -3686,6 +3603,369 @@
         "../third-party/texts/cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.txt"
       ],
       "reference": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.8.0/"
+    },
+    {
+      "package": "atomic-polyfill",
+      "version": "1.0.3",
+      "texts": [
+        "../third-party/texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+        "../third-party/texts/8924c88b998da95624f60eeb8705eaa581586e65b686e6d3367ffb14067b8451.txt"
+      ],
+      "reference": "https://crates.io/crates/atomic-polyfill/1.0.3",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "bao-tree",
+      "version": "0.17.0",
+      "texts": [
+        "../third-party/texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
+        "../third-party/texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
+      ],
+      "reference": "https://crates.io/crates/bao-tree/0.17.0",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "binary-merge",
+      "version": "0.1.2",
+      "texts": [
+        "../third-party/texts/c02f64402fda0e59e66bec9472fc6cedef2d3e9ae52467b446b6cf2ba45ec065.txt"
+      ],
+      "reference": "https://crates.io/crates/binary-merge/0.1.2",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "byteorder",
+      "version": "1.5.0",
+      "texts": [
+        "../third-party/texts/0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f.txt",
+        "../third-party/texts/01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f.txt"
+      ],
+      "reference": "https://crates.io/crates/byteorder/1.5.0",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "critical-section",
+      "version": "1.2.0",
+      "texts": [
+        "../third-party/texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+        "../third-party/texts/fee6bdac4b917351332567b9fd5013c2ef3c847dd113fd6216cf28e96637a157.txt"
+      ],
+      "reference": "https://crates.io/crates/critical-section/1.2.0",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "genawaiter",
+      "version": "0.99.1",
+      "texts": [
+        "../third-party/texts/976e626e7931f71616d71a9affc97b297a1d55171e7c33bc5028b41c1726a6e4.txt"
+      ],
+      "reference": "https://crates.io/crates/genawaiter/0.99.1",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "genawaiter-macro",
+      "version": "0.99.1",
+      "texts": [
+        "../third-party/texts/a1c63a093f4df6472cb3fd912e5e94c22b13632963b95d444ecf491572be2c5b.txt"
+      ],
+      "reference": "https://crates.io/crates/genawaiter-macro/0.99.1",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "hash32",
+      "version": "0.2.1",
+      "texts": [
+        "../third-party/texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+        "../third-party/texts/c986bcdb83103d4ddf58aeb7b5302359782e54dc4eea14a0cc27c62dcbd50729.txt"
+      ],
+      "reference": "https://crates.io/crates/hash32/0.2.1",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "heapless",
+      "version": "0.7.17",
+      "texts": [
+        "../third-party/texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+        "../third-party/texts/035e70219855119df4273b3c5b97543ae82e0dd60c520416e759107c602f651b.txt"
+      ],
+      "reference": "https://crates.io/crates/heapless/0.7.17",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "hex",
+      "version": "0.4.3",
+      "texts": [
+        "../third-party/texts/c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08.txt",
+        "../third-party/texts/f7bdb3426d045cd50efd4953026e3eb5a83d0199f458a075602611b9344da5b9.txt"
+      ],
+      "reference": "https://crates.io/crates/hex/0.4.3",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "inplace-vec-builder",
+      "version": "0.1.1",
+      "texts": [
+        "../third-party/texts/5f4196808a6b06bb85ae6455ad5876acf5fee06ae4fef9c6b2702c07fb2d4520.txt"
+      ],
+      "reference": "https://crates.io/crates/inplace-vec-builder/0.1.1",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "iroh-blobs",
+      "version": "0.105.0",
+      "texts": [
+        "../third-party/texts/7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888.txt",
+        "../third-party/texts/33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae.txt"
+      ],
+      "reference": "https://crates.io/crates/iroh-blobs/0.105.0",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "iroh-gossip",
+      "version": "0.102.0",
+      "texts": [
+        "../third-party/texts/7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888.txt",
+        "../third-party/texts/33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae.txt"
+      ],
+      "reference": "https://crates.io/crates/iroh-gossip/0.102.0",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "iroh-io",
+      "version": "0.6.2",
+      "texts": [
+        "../third-party/texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+        "../third-party/texts/ffbd1859873add30b3008191510323ba425b4d0684d488b3aeaede1f9c5972a3.txt"
+      ],
+      "reference": "https://crates.io/crates/iroh-io/0.6.2",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "iroh-tickets",
+      "version": "1.0.0",
+      "texts": [
+        "../third-party/texts/7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc.txt",
+        "../third-party/texts/339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5.txt"
+      ],
+      "reference": "https://crates.io/crates/iroh-tickets/1.0.0",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "iroh-util",
+      "version": "0.7.0",
+      "texts": [
+        "../third-party/texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
+        "../third-party/texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
+      ],
+      "reference": "https://crates.io/crates/iroh-util/0.7.0",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "irpc",
+      "version": "1.0.0",
+      "texts": [
+        "../third-party/texts/7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc.txt",
+        "../third-party/texts/339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5.txt"
+      ],
+      "reference": "https://crates.io/crates/irpc/1.0.0",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "positioned-io",
+      "version": "0.3.5",
+      "texts": [
+        "../third-party/texts/ba863c4ebbcc3f662ee8d57de983fca431f6379c64eb7814686f17868b38c87c.txt"
+      ],
+      "reference": "https://crates.io/crates/positioned-io/0.3.5",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "proc-macro-error",
+      "version": "0.4.12",
+      "texts": [
+        "../third-party/texts/bb42603d5426d2332695eb0392b4e1e193e2eb709ebe9314883f73888ca5ec24.txt",
+        "../third-party/texts/1a67f735c821efc817a896dc32de7bb72d60359fbdcab0ffe6f6eb88d833c2bb.txt"
+      ],
+      "reference": "https://crates.io/crates/proc-macro-error/0.4.12",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "range-collections",
+      "version": "0.4.6",
+      "texts": [
+        "../third-party/texts/0c4e32728b3b23902f3e31da1d22391825271feda8c7efb2d2474625b8dd01ba.txt",
+        "../third-party/texts/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4.txt"
+      ],
+      "reference": "https://crates.io/crates/range-collections/0.4.6",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "ref-cast",
+      "version": "1.0.27",
+      "texts": [
+        "../third-party/texts/62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a.txt",
+        "../third-party/texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+      ],
+      "reference": "https://crates.io/crates/ref-cast/1.0.27",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "self_cell",
+      "version": "1.3.0",
+      "texts": [
+        "../third-party/texts/c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4.txt",
+        "../third-party/texts/f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505.txt"
+      ],
+      "reference": "https://crates.io/crates/self_cell/1.3.0",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "spin",
+      "version": "0.9.9",
+      "texts": [
+        "../third-party/texts/6ac8711fb340c62ce0a4ecd463342d3fa0e8e70de697c863a2e1c0c53006003c.txt"
+      ],
+      "reference": "https://crates.io/crates/spin/0.9.9",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "syn",
+      "version": "1.0.109",
+      "texts": [
+        "../third-party/texts/a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2.txt",
+        "../third-party/texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+      ],
+      "reference": "https://crates.io/crates/syn/1.0.109",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "syn-mid",
+      "version": "0.5.4",
+      "texts": [
+        "../third-party/texts/0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594.txt",
+        "../third-party/texts/23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3.txt"
+      ],
+      "reference": "https://crates.io/crates/syn-mid/0.5.4",
+      "scope": "Conservative common-mesh source candidate; exact target link membership is separate."
+    },
+    {
+      "package": "iroh",
+      "version": "1.4.2",
+      "texts": [
+        "../third-party/texts/7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a.txt",
+        "../third-party/texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt",
+        "../third-party/texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
+        "../third-party/texts/b402da05d9e6ecd7576bec74c20b60141a9ef96505528d772b20cc626833a785.txt",
+        "../third-party/texts/223878957c0af11c138d4f6a741ea5352cbdbbefbccb946d607af00fcc752f74.txt",
+        "../third-party/texts/314ca5ae5d9828b560f485d67eecede957ff9234a340aaa2647946f64245be97.txt"
+      ],
+      "reference": "https://crates.io/crates/iroh/1.4.2",
+      "source_declaration": "../third-party/mesh-network-source-update-20261201.json",
+      "scope": "Source update candidate; exact current target graph and artifact membership are separate.",
+      "source_path": "vendor/iroh-server-1.4.2"
+    },
+    {
+      "package": "iroh-base",
+      "version": "1.4.2",
+      "texts": [
+        "../third-party/texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt",
+        "../third-party/texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt"
+      ],
+      "reference": "https://crates.io/crates/iroh-base/1.4.2",
+      "source_declaration": "../third-party/mesh-network-source-update-20261201.json",
+      "scope": "Source update candidate; exact current target graph and artifact membership are separate."
+    },
+    {
+      "package": "iroh-dns",
+      "version": "1.4.2",
+      "texts": [
+        "../third-party/texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt",
+        "../third-party/texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt"
+      ],
+      "reference": "https://crates.io/crates/iroh-dns/1.4.2",
+      "source_declaration": "../third-party/mesh-network-source-update-20261201.json",
+      "scope": "Source update candidate; exact current target graph and artifact membership are separate."
+    },
+    {
+      "package": "iroh-metrics",
+      "version": "1.0.3",
+      "texts": [
+        "../third-party/texts/7953ad8cebf4e01199521a5faa221ef59bec5cee0a9856b179590613a8560cbc.txt",
+        "../third-party/texts/339060c99d5c80c2742cae417f765980afe6b0149a78f959bbf2a79f19ab3af5.txt"
+      ],
+      "reference": "https://crates.io/crates/iroh-metrics/1.0.3",
+      "source_declaration": "../third-party/mesh-network-source-update-20261201.json",
+      "scope": "Source update candidate; exact current target graph and artifact membership are separate."
+    },
+    {
+      "package": "iroh-relay",
+      "version": "1.4.2",
+      "texts": [
+        "../third-party/texts/bcaa9acadee6c20991d4b5eb56e226191411a3f6ceb92587b272f2ef0221ed71.txt",
+        "../third-party/texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt",
+        "../third-party/texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt"
+      ],
+      "reference": "https://crates.io/crates/iroh-relay/1.4.2",
+      "source_declaration": "../third-party/mesh-network-source-update-20261201.json",
+      "scope": "Source update candidate; exact current target graph and artifact membership are separate."
+    },
+    {
+      "package": "n0-dns-resolver",
+      "version": "0.1.1",
+      "texts": [
+        "../third-party/texts/903131e2786f073a942fbf8fae122d9e576e4dad758c6da7f9f2ba58fd8611ab.txt",
+        "../third-party/texts/f169adb8124d3b005416d8485d00777c9a7bdd9099982c52a4493f9732e6d050.txt"
+      ],
+      "reference": "https://crates.io/crates/n0-dns-resolver/0.1.1",
+      "source_declaration": "../third-party/mesh-network-source-update-20261201.json",
+      "scope": "Source update candidate; exact current target graph and artifact membership are separate."
+    },
+    {
+      "package": "netdev",
+      "version": "0.47.0",
+      "texts": [
+        "../third-party/texts/766312a83b497b8b83b68df0dc3a99e87480ad9019f54d5a53a5deeb9150d635.txt",
+        "../third-party/texts/d2221839c7b9bb4b7b66f0db0a2c5021013740630f13449e3732c3606949d3fc.txt"
+      ],
+      "reference": "https://crates.io/crates/netdev/0.47.0",
+      "source_declaration": "../third-party/mesh-network-source-update-20261201.json",
+      "scope": "Source update candidate; exact current target graph and artifact membership are separate.",
+      "source_path": "apps/bluefin-apple/iroh-modern/vendor/netdev-0.47.0"
+    },
+    {
+      "package": "netlink-proto",
+      "version": "0.13.0",
+      "texts": [
+        "../third-party/texts/964a53330f9cd970c1790311024281a994644f9b554ff6d37e233672287bf767.txt"
+      ],
+      "reference": "https://crates.io/crates/netlink-proto/0.13.0",
+      "source_declaration": "../third-party/mesh-network-source-update-20261201.json",
+      "scope": "Source update candidate; exact current target graph and artifact membership are separate."
+    },
+    {
+      "package": "netwatch",
+      "version": "0.20.2",
+      "texts": [
+        "../third-party/texts/33616ec4c88b6e00de66e6c06f1a55d80bb32a9d7939f3aa83d28e673a1adcae.txt",
+        "../third-party/texts/7986218ec4ea89de3511a843ae27fea2584a525036c220ff7b26589179f07888.txt",
+        "../third-party/texts/8e09f458bf60744d25e06208250f6ce3ad1445ca25ba9f6e9f3e35112a401a16.txt"
+      ],
+      "reference": "https://crates.io/crates/netwatch/0.20.2",
+      "source_declaration": "../third-party/mesh-network-source-update-20261201.json",
+      "scope": "Source update candidate; exact current target graph and artifact membership are separate.",
+      "source_path": "apps/bluefin-apple/iroh-modern/vendor/netwatch-0.20.2"
+    },
+    {
+      "package": "simple-dns",
+      "version": "0.13.1",
+      "texts": [
+        "../third-party/texts/c6550232507f928b83ef50f4be1e64c434da5ac2f434cdf9a2d89344af33e8fd.txt"
+      ],
+      "reference": "https://crates.io/crates/simple-dns/0.13.1",
+      "source_declaration": "../third-party/mesh-network-source-update-20261201.json",
+      "scope": "Source update candidate; exact current target graph and artifact membership are separate."
     }
-  ]
+  ],
+  "mesh_source_supplement": "../third-party/mesh-protocol-sources-20261201.json",
+  "network_source_supplement": "../third-party/mesh-network-source-update-20261201.json"
 }

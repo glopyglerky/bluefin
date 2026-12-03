@@ -86,6 +86,13 @@ to succeed on retry. Its Keychain adapter never accesses a real saved account.
 
 ## Signing profiles
 
+The current [built-in-key Connect contract](../../docs/BLUEFIN_IDENTITY_CONNECT.md)
+controls primary enrollment. The passkey ceremony and associated-domain details
+below apply to retained legacy compatibility. They are not prerequisites for
+normal device-key Connect or evidence that free-team signing is impossible.
+Qualify actual signing and installation separately. Existing prepared legacy
+Finish requests and revocation custody keep their original recovery rules.
+
 The normal `project.yml` retains SharePlay and the Apple TV Top Shelf extension.
 Signing those capabilities requires a compatible provisioning profile. A free
 Personal Team can use the separate iPhone/iPad and Apple TV development profile:

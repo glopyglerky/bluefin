@@ -18,7 +18,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 private enum class MeshVaultScope(val directory: String, val alias: String) {
     ACCOUNT("mesh-v1", "bluefin-mesh-v1"),
-    DEVICE_LINKS("device-links-v1", "bluefin-device-links-v1")
+    DEVICE_LINKS("device-links-v1", "bluefin-device-links-v1"),
+    INSTALLATION("mesh-installation-v1", "bluefin-mesh-installation-v1")
 }
 
 /** Device-only encrypted journal. File locking and revisions also fence stale processes. */
@@ -64,7 +65,7 @@ internal class MeshVault private constructor(context: Context, private val scope
             while (true) {
                 val count = input.read(buffer)
                 if (count < 0) break
-                check(out.size() + count <= 96 * 1024) { "Protected connection envelope is too large." }
+                check(out.size() + count <= MeshVaultCodec.MAX_ENVELOPE_BYTES) { "Protected connection envelope is too large." }
                 out.write(buffer, 0, count)
             }
             out.toByteArray()
@@ -103,6 +104,7 @@ internal class MeshVault private constructor(context: Context, private val scope
     companion object {
         private val processLock = Any()
         fun deviceLinks(context: Context): MeshStore = MeshVault(context, MeshVaultScope.DEVICE_LINKS, ::syncMeshDirectory)
+        fun installation(context: Context): MeshStore = MeshVault(context, MeshVaultScope.INSTALLATION, ::syncMeshDirectory)
     }
 }
 
@@ -113,9 +115,10 @@ private fun syncMeshDirectory(root: File) {
 
 /** The Android Keystore supplies the key; this codec is also exercised by host tests. */
 internal object MeshVaultCodec {
+    const val MAX_ENVELOPE_BYTES = ((MeshRecord.MAX_BYTES + 16 + 2) / 3) * 4 + 256
     private const val defaultDomain = "bluefin-mesh-v1"
     private fun aad(domain: String): ByteArray {
-        require(domain == defaultDomain || domain == "bluefin-device-links-v1")
+        require(domain in setOf(defaultDomain, "bluefin-device-links-v1", "bluefin-mesh-installation-v1"))
         return domain.toByteArray(Charsets.UTF_8)
     }
     fun seal(record: MeshRecord, key: SecretKey, domain: String = defaultDomain): String {
@@ -126,7 +129,7 @@ internal object MeshVaultCodec {
             .put("body", Base64.getEncoder().encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)))).toString()
     }
     fun open(encoded: String, key: SecretKey, domain: String = defaultDomain): MeshRecord {
-        require(encoded.toByteArray(Charsets.UTF_8).size <= 96 * 1024)
+        require(encoded.toByteArray(Charsets.UTF_8).size <= MAX_ENVELOPE_BYTES)
         val value = JSONObject(encoded)
         require(value.keys().asSequence().toSet() == setOf("version", "iv", "body") && value.get("version") == 1)
         val iv = Base64.getDecoder().decode(value.getString("iv")); require(iv.size == 12)

@@ -2,10 +2,8 @@
 //! Native and browser transports use the same bounded wire messages and transitions.
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
 
 pub const SERVICE: &str = "bluefin/device-link/2";
-pub(crate) const LIFETIME: Duration = Duration::from_secs(180);
 pub(crate) const MAX_CONNECTIONS: usize = 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

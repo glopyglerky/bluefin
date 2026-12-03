@@ -7,7 +7,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 const MAX_BYTES: usize = 128 * 1024;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,6 +15,29 @@ struct Record {
     version: u8,
     revision: u64,
     journal: Value,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Installation {
+    version: u8,
+    device_seed: String,
+}
+fn checked_seed(seed: &str) -> Result<Zeroizing<String>> {
+    if seed.len() != 64
+        || !seed
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err("The protected Bluefin installation key is invalid.".into());
+    }
+    let mut bytes = Zeroizing::new([0; 32]);
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&seed[i * 2..i * 2 + 2], 16)
+            .map_err(|_| "The protected Bluefin installation key is invalid.")?;
+    }
+    mesh_connect::native::DeviceIdentity::from_seed(*bytes)
+        .map_err(|_| "The protected Bluefin installation key is invalid.")?;
+    Ok(Zeroizing::new(seed.to_owned()))
 }
 pub(crate) trait Store {
     fn journal(&self) -> &Value;
@@ -27,6 +50,19 @@ pub(crate) struct Vault {
     committed: Option<Vec<u8>>,
     journal: Value,
 }
+#[cfg(all(target_os = "linux", feature = "vega-device-links"))]
+fn directory() -> Result<PathBuf> {
+    // Vega maps /data into this application's private durable filesystem.
+    // Never fall back to a desktop HOME/XDG path inside a native TV process.
+    let root = Path::new("/data");
+    let metadata =
+        fs::symlink_metadata(root).map_err(|_| "Vega private account storage is unavailable.")?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("Vega private account storage is unavailable.".into());
+    }
+    Ok(root.join("bluefin-native-account"))
+}
+#[cfg(not(all(target_os = "linux", feature = "vega-device-links")))]
 fn directory() -> Result<PathBuf> {
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
@@ -182,6 +218,96 @@ fn commit_file(temporary: &Path, target: &Path) -> Result<()> {
     }
 }
 impl Vault {
+    /// Installation authority survives account sign-out and journal retirement.
+    /// The existing process lease protects this independent durable record.
+    pub(crate) fn installation_seed(&mut self) -> Result<Zeroizing<String>> {
+        let path = self.directory.join("installation.bin");
+        match fs::symlink_metadata(&path) {
+            Ok(_) => return Self::read_installation(&path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("The protected Bluefin installation key is unavailable.".into()),
+        }
+        let seed = if let Some(seed) = self.journal.get("deviceSeed").and_then(Value::as_str) {
+            checked_seed(seed)?
+        } else {
+            let identity = mesh_connect::native::DeviceIdentity::generate()
+                .map_err(|_| "Bluefin could not create its installation key.")?;
+            let seed = identity.export_seed();
+            use std::fmt::Write;
+            Zeroizing::new(
+                seed.iter()
+                    .fold(String::with_capacity(64), |mut out, byte| {
+                        let _ = write!(out, "{byte:02x}");
+                        out
+                    }),
+            )
+        };
+        let mut value = Installation {
+            version: 1,
+            device_seed: seed.to_string(),
+        };
+        let serialized = serde_json::to_vec(&value);
+        value.device_seed.zeroize();
+        let plain = Zeroizing::new(serialized.map_err(|_| "Cannot encode the installation key.")?);
+        let encoded = Zeroizing::new(protect(&plain)?);
+        if encoded.len() > MAX_BYTES {
+            return Err("Installation key storage limit.".into());
+        }
+        let temporary = self
+            .directory
+            .join(format!("installation-pending-{}.tmp", uuid::Uuid::new_v4()));
+        let result = (|| {
+            let mut file = options()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)
+                .map_err(|_| "Cannot prepare the protected installation key.")?;
+            file.write_all(&encoded)
+                .and_then(|_| file.sync_all())
+                .map_err(|_| "Cannot save the protected installation key.")?;
+            drop(file);
+            if fs::symlink_metadata(&path).is_ok() {
+                return Err(
+                    "The protected installation key changed. No key was replaced.".to_owned(),
+                );
+            }
+            commit_file(&temporary, &path)?;
+            #[cfg(unix)]
+            File::open(&self.directory)
+                .and_then(|f| f.sync_all())
+                .map_err(|_| "Cannot save the installation key directory.")?;
+            let restored = Self::read_installation(&path)?;
+            if *restored != *seed {
+                return Err("The saved installation key changed.".to_owned());
+            }
+            Ok(restored)
+        })();
+        let _ = fs::remove_file(&temporary);
+        result
+    }
+    fn read_installation(path: &Path) -> Result<Zeroizing<String>> {
+        let mut file =
+            File::open(path).map_err(|_| "Cannot read the protected installation key.")?;
+        regular(path, &file)?;
+        let mut encoded = Zeroizing::new(Vec::new());
+        (&mut file)
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_end(&mut encoded)
+            .map_err(|_| "Cannot read the protected installation key.")?;
+        if encoded.len() > MAX_BYTES {
+            return Err("Installation key storage limit.".into());
+        }
+        let plain = Zeroizing::new(unprotect(&encoded)?);
+        let mut value: Installation = serde_json::from_slice(&plain)
+            .map_err(|_| "The protected installation key is invalid. It has not been replaced.")?;
+        let result = if value.version == 1 {
+            checked_seed(&value.device_seed)
+        } else {
+            Err("The protected installation key version is unsupported.".into())
+        };
+        value.device_seed.zeroize();
+        result
+    }
     pub fn has_saved() -> bool {
         let Ok(directory) = directory() else {
             return false;
@@ -509,5 +635,42 @@ mod tests {
             Vault::open_at(dir.0.clone()).unwrap().journal()["finish"],
             "saved"
         );
+    }
+    #[test]
+    fn installation_key_survives_sign_out_and_process_reopen() {
+        let dir = Fixture::new();
+        let mut first = Vault::open_at(dir.0.clone()).unwrap();
+        let seed = first.installation_seed().unwrap();
+        first
+            .commit(json!({"deviceSeed":seed.as_str(),"finish":"exact"}))
+            .unwrap();
+        first.commit(Value::Null).unwrap();
+        assert_eq!(*first.installation_seed().unwrap(), *seed);
+        drop(first);
+        let mut reopened = Vault::open_at(dir.0.clone()).unwrap();
+        assert!(reopened.journal().is_null());
+        assert_eq!(*reopened.installation_seed().unwrap(), *seed);
+    }
+    #[test]
+    fn an_existing_journal_key_is_adopted_without_replacing_its_request() {
+        let dir = Fixture::new();
+        let mut owner = Vault::open_at(dir.0.clone()).unwrap();
+        let old = json!({"deviceSeed":"4d".repeat(32),"finish":{"id":"unchanged"}});
+        owner.commit(old.clone()).unwrap();
+        assert_eq!(owner.installation_seed().unwrap().as_str(), "4d".repeat(32));
+        assert_eq!(owner.journal(), &old);
+    }
+    #[test]
+    fn a_corrupt_installation_key_never_creates_a_replacement() {
+        let dir = Fixture::new();
+        let mut owner = Vault::open_at(dir.0.clone()).unwrap();
+        let path = dir.0.join("installation.bin");
+        let original = protect(br#"{"version":1,"deviceSeed":"invalid"}"#).unwrap();
+        let mut file = options().write(true).create_new(true).open(&path).unwrap();
+        file.write_all(&original).unwrap();
+        file.sync_all().unwrap();
+        drop(file);
+        assert!(owner.installation_seed().is_err());
+        assert_eq!(fs::read(path).unwrap(), original);
     }
 }
