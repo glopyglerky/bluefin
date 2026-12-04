@@ -5951,3 +5951,20 @@ test('global search ranks the exact series and keeps its catalog and request act
  await request.listeners.click();assert(findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Request'));
  t.events.pagehide();
 });
+
+test('release year filters the combined catalogs and a requested exact series wins its tie',async()=>{
+ const series=year=>({id:{kind:'tmdbSeries',value:year===2005?4670:39367},title:'Stella',year,summary:'Comedy series'});
+ const t=setupLegacy({apiResponse:u=>{
+  if(u.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:u.searchParams.get('kind')==='series'?[series(2012),series(2005)]:[]});
+  if(u.pathname==='/Bluefin/Web/Discovery/Search')return jsonReply({results:[{id:'77777777777747778777777777777777',tmdbId:4670,title:'Stella',kind:'series',year:'2005',availability:'requested'}]});
+  if(u.searchParams.has('SearchTerm'))return jsonReply({Items:[],TotalRecordCount:0});
+ }});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ await t.ui.startSearch('Stella',{scope:'tvShows'});
+ const route=t.ui.state.route;
+ assert.equal(route.combinedWindow.at(0).year,'2005');assert.equal(route.combinedWindow.at(1).year,'2012');
+ const year=findElement(t.root,e=>e.id==='search-combined-year');year.value='2012';year.onchange();
+ assert.equal(route.combinedWindow.count(),1);assert.equal(route.combinedWindow.at(0).year,'2012');
+ assert.match(t.root.textContent,/2012.+Comedy series/);
+ t.events.pagehide();
+});

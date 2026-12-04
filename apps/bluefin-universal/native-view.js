@@ -1521,7 +1521,7 @@ function connectedDiscoveryRows(value){
  if(!Array.isArray(value?.results))throw Error('Invalid discovery response');
  return value.results.slice(0,30).filter(item=>item&&Object.hasOwn(discoveryKinds,item.kind)&&typeof item.title==='string'&&item.title.trim())
   .map(item=>({name:item.title.slice(0,256),year:typeof item.year==='string'?item.year.slice(0,20):'',
-             description:catalogText(item.overview,1800),discoveryKind:item.kind,
+             description:catalogText(item.overview,1800),discoveryKind:item.kind,availability:['requested','available','partiallyAvailable'].includes(item.availability)?item.availability:'',
              discoveryTmdbId:Number.isSafeInteger(item.tmdbId)&&item.tmdbId>0?String(item.tmdbId):null,source:discoveryKinds[item.kind],
              discoveryId:uuid(item.id)?item.id:null,
              requestActions:(Array.isArray(item.actions)?item.actions:[]).filter(action=>uuid(action?.id)&&catalogText(action.label)).slice(0,8)}));
@@ -3556,7 +3556,7 @@ function catalogResult(item){
  const card=node('article',undefined,'public-title'),open=button('',()=>openPublicTitle(item),'public-title-open');
  open.dataset.focusKey='public-title|'+(item.kind||item.category||item.source)+'|'+(item.id||item.tvmazePersonId||item.discoveryId||item.name);
  // Card descriptors include public occupations and genres; source observations are labeled separately.
- open.append(publicArt(item),node('strong',item.name),node('small',[item.description||item.year,item.source].filter(Boolean).join(' · ')));
+ open.append(publicArt(item),node('strong',item.name),node('small',[item.year,item.description,item.source].filter(Boolean).join(' · ')));
  card.append(open);if(item.credit)card.append(publicArtCredit(item));if(item.kind||item.firstLinks?.length)card.append(publicTitleActions(item));
  return card;
 }
@@ -3790,7 +3790,7 @@ function combinedResults(main,search){
    const type=item.catalogRef?.kind||item.kind||item.discoveryKind||(item.tvmazePersonId?'person':item.category)||'unknown';
    add({key,title:item.name,type,year:item.year||'',ids,ambiguous:item.identityUnavailable,source:group.title,
     focusKey:'public-title|'+(item.kind||item.category||item.source)+'|'+(item.id||item.tvmazePersonId||item.discoveryId||item.name),
-    priority:item.requestActions?.length?2:3,open:()=>openPublicTitle(item),card:()=>catalogResult(item)});
+    queued:['requested','partiallyAvailable'].includes(item.availability),priority:item.requestActions?.length?2:3,open:()=>openPublicTitle(item),card:()=>catalogResult(item)});
   }
  }
  const revision=freeLibraries?.snapshot().revision;
@@ -3812,7 +3812,12 @@ function combinedResults(main,search){
   }
  }
  const sort=route.resultSort||(route.kind==='library'?'titleAsc':'relevance');
- const works=BluefinBrowse.rankedWorks(entries,route.query,sort);
+ const ranked=BluefinBrowse.rankedWorks(entries,route.query,sort);
+ const works=route.resultYear?ranked.filter(work=>work.year===route.resultYear):ranked;
+ const years=[...new Set(ranked.map(work=>work.year).filter(year=>/^\d{4}$/.test(year)))].sort().reverse();
+ if(years.length||route.resultYear){
+  main.append(searchChoice('Release year','combined-year',route.resultYear||'',[['','All years'],...years.map(year=>[year,year])],value=>{route.resultYear=value;route.combinedWindow=null;render();}));
+ }
  if(works.length){
   main.append(searchChoice('Sort results','combined-sort',sort,[['relevance','Best match'],['titleAsc','Title A–Z'],['titleDesc','Title Z–A'],['newest','Newest first']],value=>{route.resultSort=value;route.combinedWindow=null;render();}));
   const model={known:true,total:works.length,revision:0,pending:new Map(),errors:new Map(),count:()=>works.length,contains:index=>index<works.length,at:index=>works[index],ensure(){},retry(){},scrollTop:route.combinedWindow?.scrollTop||0};
