@@ -230,7 +230,7 @@ struct LiveChannelView: View {
             loading = false
             let requestedIdentity = identity
             if loadedIdentity != requestedIdentity {
-                programmes = []
+                programmes = LiveProgram.schedule(for: channel, listings: []).filter { ($0.end ?? .distantPast) > Date() }
                 failure = nil
             }
             guard active, loadedIdentity != requestedIdentity, let session = store.session else { return }
@@ -244,7 +244,8 @@ struct LiveChannelView: View {
                 try Task.checkCancellation()
                 guard generation == token, identity == requestedIdentity,
                       store.session.map(OfflineLibrary.identity) == account else { return }
-                programmes = page.Items
+                let listings = page.Items.filter { $0.ChannelId.map { MediaItem.matchesID($0, channel.Id) } ?? true }
+                programmes = LiveProgram.schedule(for: channel, listings: listings).filter { ($0.end ?? .distantPast) > Date() }
                 loadedIdentity = requestedIdentity
             } catch is CancellationError {
             } catch {

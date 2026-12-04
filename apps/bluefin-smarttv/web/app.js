@@ -330,7 +330,11 @@
     body.appendChild(el('p', 'Loading guide…'));
     content.appendChild(body);
 
-    return readCatalog('/LiveTv/Channels?Limit='+channelLimit+'&StartIndex='+offset).then(function(result) {
+    function channelKey(id) {
+      if (typeof id !== 'string') return '';
+      return /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(id) ? id.replace(/-/g,'').toLowerCase() : id;
+    }
+    return readCatalog('/LiveTv/Channels?Limit='+channelLimit+'&StartIndex='+offset+'&AddCurrentProgram=true').then(function(result) {
       if (version !== epoch) return;
       var channels = (result.Items || []).slice(0, channelLimit);
       if (!channels.length) { body.textContent = 'No live channels.'; return; }
@@ -356,7 +360,7 @@
         programmes.forEach(function(program) {
           var a = Date.parse(program.StartDate), b = Date.parse(program.EndDate);
           if (!program.ChannelId || !(a < b && a < finish && b > start)) return;
-          var row = byChannel[program.ChannelId] || (byChannel[program.ChannelId] = []);
+          var id=channelKey(program.ChannelId),row=byChannel[id]||(byChannel[id]=[]);
           row.push({a:Math.max(a,start), b:Math.min(b,finish), title:program.Name||'Programme'});
         });
         var selection = el('div', selectedText, 'guide-selection');
@@ -395,7 +399,14 @@
             clockCells.push({cell:cell,label:label,timeNode:timeNode,from:from,to:to,programme:!!programme});
             timeline.appendChild(cell);
           }
-          (byChannel[channel.Id] || []).sort(function(a,b) { return a.a-b.a || a.b-b.b; }).forEach(function(program) {
+          var entries = byChannel[channelKey(channel.Id)] || [], inline = channel.CurrentProgram;
+          if (inline && (!inline.ChannelId || channelKey(inline.ChannelId) === channelKey(channel.Id))) {
+            var from = Date.parse(inline.StartDate), to = Date.parse(inline.EndDate);
+            if (from < to && from < finish && start < to && !entries.some(function(entry) { return from < entry.b && entry.a < to; })) {
+              entries.push({a:Math.max(from,start),b:Math.min(to,finish),title:inline.Name||'Programme'});
+            }
+          }
+          entries.sort(function(a,b) { return a.a-b.a || a.b-b.b; }).forEach(function(program) {
             if (program.b <= cursor) return;
             if (cursor < program.a) block(cursor, program.a, '—', false);
             block(Math.max(cursor,program.a), program.b, program.title, program.a <= now && program.b > now, program);

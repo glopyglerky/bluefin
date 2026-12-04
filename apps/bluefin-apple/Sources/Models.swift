@@ -80,19 +80,17 @@ struct MediaItem: Codable, Identifiable, Hashable {
     var AlbumArtist: String?
     var MediaSources: [MediaSource]?
     var MediaStreams: [MediaStream]?
-    static func matchesID(_ left: String, _ right: String) -> Bool {
-        if left == right { return true }
-        func compactGUID(_ value: String) -> String? {
-            if let id = UUID(uuidString: value) {
-                return id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-            }
-            guard value.utf8.count == 32, value.utf8.allSatisfy({
-                (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
-            }) else { return nil }
-            return value.lowercased()
+    static func identityKey(_ value: String) -> String {
+        if let id = UUID(uuidString: value) {
+            return id.uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         }
-        guard let left = compactGUID(left), let right = compactGUID(right) else { return false }
-        return left == right
+        if value.utf8.count == 32, value.utf8.allSatisfy({
+            (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
+        }) { return value.lowercased() }
+        return value
+    }
+    static func matchesID(_ left: String, _ right: String) -> Bool {
+        left == right || identityKey(left) == identityKey(right)
     }
     var id: String { Id }
     var title: String { Name ?? "Untitled" }
@@ -199,6 +197,19 @@ struct LiveProgram: Codable, Hashable, Identifiable {
         return MediaItem(Id: Id, Type: "TvProgram", ImageTags: ["Primary": primary])
     }
     var title: String { Name ?? "Live programme" }
+
+    /// The channel response can carry its current airing before the full schedule arrives.
+    static func schedule(for channel: MediaItem, listings: [Self]) -> [Self] {
+        guard let current = channel.CurrentProgram,
+              current.ChannelId.map({ MediaItem.matchesID($0, channel.Id) }) ?? true,
+              let start = current.start, let end = current.end, start < end else { return listings }
+        for airing in listings {
+            guard let a = airing.start, let b = airing.end, a < b else { continue }
+            if MediaItem.matchesID(airing.Id, current.Id) || (a < end && start < b) { return listings }
+        }
+        return ([current] + listings).sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
+    }
+
     var start: Date? { StartDate.flatMap(Self.date) }
     var end: Date? { EndDate.flatMap(Self.date) }
     static func date(_ value: String) -> Date? {

@@ -443,3 +443,28 @@ private final class HeldLiveChannels: @unchecked Sendable {
     }
 }
 #endif
+
+final class ConnectedGuideProgramTests: XCTestCase {
+    func testMergesValidInlineAiringWithUpcomingRegionalListings() {
+        let compact = "aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa"
+        let formatted = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+        let current = LiveProgram(Id: "now", Name: "Current", ChannelId: formatted,
+                                  StartDate: "2026-12-04T10:00:00.0000000Z", EndDate: "2026-12-04T10:30:00Z")
+        let next = LiveProgram(Id: "next", Name: "Next", ChannelId: compact,
+                               StartDate: "2026-12-04T11:00:00Z", EndDate: "2026-12-04T12:00:00Z")
+        var channel = MediaItem(Id: compact, CurrentProgram: current)
+        XCTAssertEqual(MediaItem.identityKey(compact), MediaItem.identityKey(formatted))
+        XCTAssertEqual(LiveProgram.schedule(for: channel, listings: []), [current])
+        XCTAssertEqual(LiveProgram.schedule(for: channel, listings: [next]), [current, next])
+        XCTAssertEqual(LiveProgram.schedule(for: channel, listings: [current, next]), [current, next])
+        var corrected = current
+        corrected.Id = "new-id"
+        corrected.EndDate = "2026-12-04T10:20:00Z"
+        XCTAssertEqual(LiveProgram.schedule(for: channel, listings: [corrected]), [corrected])
+        channel.CurrentProgram?.ChannelId = "wrong-channel"
+        XCTAssertEqual(LiveProgram.schedule(for: channel, listings: [next]), [next])
+        channel.CurrentProgram?.ChannelId = nil
+        channel.CurrentProgram?.StartDate = "missing"
+        XCTAssertTrue(LiveProgram.schedule(for: channel, listings: []).isEmpty)
+    }
+}

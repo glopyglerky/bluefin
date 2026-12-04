@@ -258,7 +258,8 @@ struct LiveGuideView: View {
             HStack(spacing: 0) {
                 channelLabel(channel, width: channelWidth)
                     .offset(x: horizontalOffset).zIndex(2)
-                programRow(channel, programs: page.programs[channel.Id] ?? [], width: timelineWidth,
+                programRow(channel, programs: LiveProgram.schedule(for: channel,
+                    listings: page.programs[MediaItem.identityKey(channel.Id)] ?? []), width: timelineWidth,
                            visibleWidth: visibleTimelineWidth, now: now,
                            loading: !page.complete && page.failure == nil)
             }
@@ -487,9 +488,9 @@ struct LiveGuideView: View {
                     "minEndDate": minimum, "maxStartDate": maximum
                 ])
                 guard current() else { return }
-                programs += response.Items.filter { seen.insert($0.Id).inserted }
+                programs += response.Items.filter { seen.insert(MediaItem.identityKey($0.Id)).inserted }
                 programOffset += response.Items.count
-                pages[offset]?.programs = Dictionary(grouping: programs, by: { $0.ChannelId ?? "" })
+                pages[offset]?.programs = Dictionary(grouping: programs, by: { MediaItem.identityKey($0.ChannelId ?? "") })
                 if response.Items.isEmpty || (response.TotalRecordCount.map { programOffset >= $0 } ?? (response.Items.count < 200)) {
                     pages[offset]?.complete = true
                     return

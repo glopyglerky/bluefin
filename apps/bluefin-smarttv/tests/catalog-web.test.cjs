@@ -846,3 +846,23 @@ test('TV controls directory missing service reports public access instead of boo
  });
  assert.equal(f.requests.length,0);
 });
+
+test('antenna guide keeps embedded current airings through failure and replaces them on retry',async()=>{
+ const compact='aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa',formatted='AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA';
+ const at=Date.now(),iso=offset=>new Date(at+offset).toISOString();
+ const current={Id:'current',Name:'Embedded current',ChannelId:formatted,StartDate:iso(-300000),EndDate:iso(600000)};
+ const channel={Id:compact,Name:'Antenna',CurrentProgram:current};
+ const other={Id:'other',Name:'Other station',CurrentProgram:{...current,Name:'Wrong-channel title'}};
+ let finish,fail=true;
+ const t=await setup(u=>u.pathname==='/LiveTv/Channels'?json({Items:[channel,other],TotalRecordCount:2}):
+  u.pathname==='/LiveTv/Programs'?(fail?new Promise(resolve=>finish=resolve):json({Items:[
+   {...current,Name:'Corrected schedule'}, {...current,Id:'next',Name:'Next airing',StartDate:iso(1200000),EndDate:iso(2400000)}]})):undefined);
+ const loading=t.ui.show('guide');await until(()=>finish);
+ assert.match(t.content.textContent,/Embedded current/);assert.doesNotMatch(t.content.textContent,/Wrong-channel title/);
+ assert.equal(t.requests.find(r=>r.url.pathname==='/LiveTv/Channels').url.searchParams.get('AddCurrentProgram'),'true');
+ finish(json({},503));await loading;
+ assert.match(t.content.textContent,/Embedded current/);
+ fail=false;t.content.querySelectorAll('button').find(b=>b.textContent==='Retry programmes').onclick();
+ await until(()=>t.content.textContent.includes('Corrected schedule'));
+ assert.match(t.content.textContent,/Next airing/);assert.doesNotMatch(t.content.textContent,/Embedded current|Wrong-channel title/);
+});
