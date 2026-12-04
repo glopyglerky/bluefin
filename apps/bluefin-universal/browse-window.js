@@ -114,15 +114,15 @@ function rankedWorks(entries,query='',sort='relevance'){
   for(const other of bucket.slice(1))merge(bucket[0],other);
  }
  const results=groups.filter(g=>!g.merged).map(g=>{
-  g.entries.sort((a,b)=>a.priority-b.priority||a.source.localeCompare(b.source)||a.key.localeCompare(b.key));
+  g.entries.sort((a,b)=>a.priority-b.priority||Number(!!b.year)-Number(!!a.year)||a.source.localeCompare(b.source)||a.key.localeCompare(b.key));
   const first=g.entries[0];
-  return {...g,queued:g.entries.some(e=>e.queued),title:first.title,year:g.entries.find(e=>e.year)?.year||'',rank:Math.min(...g.entries.map(e=>rank(e.title))),first};
+  return {...g,support:new Set(g.entries.map(e=>e.source)).size,providerRank:Math.min(...g.entries.map(e=>e.providerRank??Number.MAX_SAFE_INTEGER)),queued:g.entries.some(e=>e.queued),title:first.title,year:g.entries.find(e=>e.year)?.year||'',rank:Math.min(...g.entries.map(e=>rank(e.title))),first};
  });
  const titleOrder=(a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:'base',numeric:true});
  return results.sort((a,b)=>{
   if(sort==='titleAsc'||sort==='titleDesc')return (sort==='titleAsc'?1:-1)*titleOrder(a,b)||a.first.key.localeCompare(b.first.key);
   if(sort==='newest'&&a.year!==b.year)return b.year.localeCompare(a.year);
-  return a.rank-b.rank||Number(b.first.priority===0)-Number(a.first.priority===0)||Number(b.queued)-Number(a.queued)||a.first.priority-b.first.priority||Number(!['movie','series'].includes(a.type))-Number(!['movie','series'].includes(b.type))||titleOrder(a,b)||b.year.localeCompare(a.year)||a.first.key.localeCompare(b.first.key);
+  return a.rank-b.rank||Number(b.first.priority===0)-Number(a.first.priority===0)||Number(b.queued)-Number(a.queued)||a.first.priority-b.first.priority||Number(!['movie','series'].includes(a.type))-Number(!['movie','series'].includes(b.type))||b.support-a.support||a.providerRank-b.providerRank||titleOrder(a,b)||b.year.localeCompare(a.year)||a.first.key.localeCompare(b.first.key);
  });
 }
 globalThis.BluefinBrowse={createWindow,title,subtitle,artwork,rankedWorks};

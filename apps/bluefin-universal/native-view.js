@@ -3781,6 +3781,7 @@ function combinedResults(main,search){
   if(group.window?.next<group.window?.total)more.push([group.title,async()=>{await group.window.request(group.window.next);render();}]);
   if(group.window?.errors.size)status.append(node('p',[...group.window.errors.values()][0]),button('Retry '+group.title,async()=>{await group.window.retry();render();}));
   for(const item of group.items)group.loaded.set(item.id||item.discoveryId||item.tvmazePersonId||item.name,item);
+  let providerRank=0;
   for(const item of group.loaded?.values()||[]){
    const identity=catalogLibraryIdentity(item),ids=Object.fromEntries((identity?.ids||[]).map(([key,v])=>[key.toLowerCase(),v]));
    if(item.source==='TVmaze'&&item.kind==='series')ids.tvmaze=item.id;
@@ -3788,9 +3789,9 @@ function combinedResults(main,search){
    if(entityId.test(item.id||''))ids.wikidata=item.id;
    const key=group.title+'|'+(item.id||item.discoveryId||item.tvmazePersonId||item.name);
    const type=item.catalogRef?.kind||item.kind||item.discoveryKind||(item.tvmazePersonId?'person':item.category)||'unknown';
-   add({key,title:item.name,type,year:item.year||'',ids,ambiguous:item.identityUnavailable,source:group.title,
+   add({key,title:item.name,type,year:item.year||'',providerRank:providerRank++,ids,ambiguous:item.identityUnavailable,source:group.title,
     focusKey:'public-title|'+(item.kind||item.category||item.source)+'|'+(item.id||item.tvmazePersonId||item.discoveryId||item.name),
-    queued:['requested','partiallyAvailable'].includes(item.availability),priority:item.requestActions?.length?2:3,open:()=>openPublicTitle(item),card:()=>catalogResult(item)});
+    queued:['requested','partiallyAvailable'].includes(item.availability),priority:item.requestActions?.length?2:3,open:()=>openPublicTitle(item),card:year=>catalogResult({...item,year:item.year||year})});
   }
  }
  const revision=freeLibraries?.snapshot().revision;
@@ -3823,7 +3824,7 @@ function combinedResults(main,search){
   const model={known:true,total:works.length,revision:0,pending:new Map(),errors:new Map(),count:()=>works.length,contains:index=>index<works.length,at:index=>works[index],ensure(){},retry(){},scrollTop:route.combinedWindow?.scrollTop||0};
   route.combinedWindow=model;
   main.append(virtualList(model,{local:true,label:'Results',kind:'public-posters',row:work=>{
-   const first=work.first,card=first.card();
+   const first=work.first,card=first.card(work.year);
    if(work.entries.length===1)return card;
    const wrap=node('article',undefined,'search-poster'),alternates=node('details');alternates.append(node('summary',work.entries.length+' sources'));
    for(const entry of work.entries){

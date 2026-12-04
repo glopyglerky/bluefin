@@ -68,3 +68,11 @@ test('one ranked card retains copies, remakes, separate media types and conflict
  const conflict=row('conflict','Stella','series','2005',{tmdb:'9999'});
  assert.equal(rankedWorks([...rows,conflict],'Stella').length,7);
 });
+
+test('equally exact titles use corroborating sources and retain the year from a known copy',()=>{
+ const item=(source,year,ids,providerRank)=>({key:source,title:'Example',type:'series',priority:3,source,year,ids,providerRank});
+ const input=[item('catalog A','2003',{tmdb:'456'},0),item('catalog B','',{imdb:'tt2345678'},1),
+  item('catalog C','2002',{imdb:'tt2345678',tmdb:'123'},0),item('catalog D','2002',{tmdb:'123'},1)];
+ const [first,second]=rankedWorks(input,'Example');
+ assert.equal(first.first.year,'2002');assert.equal(first.support,3);assert.equal(second.year,'2003');
+});
