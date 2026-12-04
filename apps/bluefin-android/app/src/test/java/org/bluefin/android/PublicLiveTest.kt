@@ -58,6 +58,30 @@ class PublicLiveTest {
         assertEquals("public-live-ebs", core.publicLiveChannel("public-live-ebs").id)
         assertEquals(owner, core.account)
     }
+    @Test fun batchedGuideUsesPublicIdentityAndRejectsForeignOrInvalidListings() = runBlocking {
+        val selected = "public-live-ebs"
+        val owner = Account("https://fixture.invalid", "viewer", "synthetic-private-token", "device")
+        val ids = listOf(selected, "public-live-ebsplus")
+        val programme = JSONObject().put("channelId", selected).put("title", "Press briefing")
+            .put("start", "2026-12-04T16:00:00Z").put("end", "2026-12-04T17:00:00Z").put("description", "Press questions")
+        val core = legacyProtocolFixture(Store(owner)) { operation, fields, account ->
+            assertEquals("publicLiveGuide", operation)
+            assertNull(account)
+            assertEquals(setOf("channelIds", "requestId"), fields.keys().asSequence().toSet())
+            assertEquals(JSONArray(ids).toString(), fields.getJSONArray("channelIds").toString())
+            JSONObject().put("programs", JSONArray().put(programme)
+                .put(JSONObject(programme.toString()).put("channelId", "another-channel"))
+                .put(JSONObject(programme.toString()).put("end", "2026-12-04T15:59:59Z")))
+        }
+        val rows = core.publicLiveGuide(ids)
+        assertEquals(setOf(selected), rows.keys)
+        val listed = rows.getValue(selected).single()
+        assertEquals("Press briefing", listed.title)
+        assertEquals("Press questions", listed.description)
+        assertEquals(3600L, listed.end.epochSecond - listed.start.epochSecond)
+        assertEquals(owner, core.account)
+    }
+
     @Test fun resolverCannotReturnAnotherReleasedChannel() = runBlocking {
         val core = legacyProtocolFixture(Store()) { _, _, _ -> channel("public-live-ebsplus") }
         try { core.publicLiveChannel("public-live-ebs"); fail("Mismatched identity must fail") }
