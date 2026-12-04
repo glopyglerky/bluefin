@@ -347,7 +347,7 @@ impl Owner {
             Err(error) => self.protocols.unavailable(error),
         }
     }
-    async fn issue(&mut self, lifetime_seconds: u64) -> Result<()> {
+    async fn issue(&mut self, bind: std::net::SocketAddr, lifetime_seconds: u64) -> Result<()> {
         mesh_connect::connect_window_seconds(Some(&lifetime_seconds.into())).map_err(failure)?;
         self.reconcile().await?;
         if self.host.is_some() {
@@ -366,7 +366,7 @@ impl Owner {
         self.vault.commit(next)?;
         match DeviceLinkHost::issue_with_lifetime(
             &identity,
-            "0.0.0.0:0".parse().map_err(|_| "Invalid local listener.")?,
+            bind,
             relays,
             lifetime_seconds,
         )
@@ -517,7 +517,9 @@ impl Owner {
                 self.poll_protocols().await;
                 Ok(())
             }
-            Command::Issue { lifetime_seconds } => self.issue(lifetime_seconds).await,
+            Command::Issue { lifetime_seconds } => {
+                self.issue(([0, 0, 0, 0], 0).into(), lifetime_seconds).await
+            }
             Command::Retire => self.retire().await,
             Command::Claim(code) => self.begin(code).await,
             Command::Resume => {
@@ -806,6 +808,7 @@ mod tests {
         let fixture = Fixture(
             std::env::temp_dir().join(format!("bluefin-desktop-pair-{}", uuid::Uuid::new_v4())),
         );
+        let bind = ([127, 0, 0, 1], 0).into();
         let a = fixture.0.join("first");
         let b = fixture.0.join("second");
         tokio::time::timeout(Duration::from_secs(30), async {
@@ -815,9 +818,12 @@ mod tests {
                 host: None,
                 auto_resume: false,
                 resources: Default::default(),
-                protocols: Default::default(),
+                protocols: crate::mesh_protocols::Manager::with_bind(bind),
             };
-            sender.issue().await.unwrap();
+            sender
+                .issue(bind, mesh_connect::DEFAULT_CONNECT_WINDOW_SECONDS)
+                .await
+                .unwrap();
             let invitation = sender.host.as_ref().unwrap().invitation().clone();
             let mut receiver = Owner {
                 staged_audio: false,
@@ -825,7 +831,7 @@ mod tests {
                 host: None,
                 auto_resume: false,
                 resources: Default::default(),
-                protocols: Default::default(),
+                protocols: crate::mesh_protocols::Manager::with_bind(bind),
             };
             receiver.begin(invitation.to_code().unwrap()).await.unwrap();
             let request = receiver.vault.profile.pending.as_ref().unwrap().request_id;
@@ -841,7 +847,7 @@ mod tests {
                 host: None,
                 auto_resume: false,
                 resources: Default::default(),
-                protocols: Default::default(),
+                protocols: crate::mesh_protocols::Manager::with_bind(bind),
             };
             assert_eq!(
                 receiver.vault.profile.pending.as_ref().unwrap().request_id,
