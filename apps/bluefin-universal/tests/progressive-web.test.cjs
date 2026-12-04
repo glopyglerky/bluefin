@@ -5968,3 +5968,20 @@ test('release year filters the combined catalogs and a requested exact series wi
  assert.match(t.root.textContent,/2012.+Comedy series/);
  t.events.pagehide();
 });
+
+test('a typed release year searches providers by title and preserves titles containing years',async()=>{
+ const series=(id,title,year)=>({id:{kind:'tmdbSeries',value:id},title,year});
+ const fixtures=[series(4670,'Stella',2005),series(39367,'Stella',2012),series(250,'Class of 1999',1990)];
+ const t=setup({apiResponse:u=>u.pathname==='/Bluefin/Catalog/Search'?jsonReply({results:u.searchParams.get('kind')==='series'?fixtures:[]}):undefined});
+ await t.ui.openSearch();
+ for(const text of ['Stella 2005','Stella (2005)']){
+  await t.ui.startSearch(text,{scope:'tvShows'});
+  assert.equal(t.ui.state.route.titleQuery,'Stella');assert.equal(t.ui.state.route.combinedWindow.count(),1);
+  assert.equal(t.ui.state.route.combinedWindow.at(0).year,'2005');
+  assert(t.requests.some(r=>new URL(r.url).searchParams.get('query')==='Stella'));
+ }
+ await t.ui.startSearch('Class of 1999',{scope:'tvShows'});
+ assert.equal(t.ui.state.route.combinedWindow.at(0).title,'Class of 1999');
+ await t.ui.startSearch('1923',{scope:'tvShows'});assert.equal(t.ui.state.route.titleQuery,undefined);
+ t.events.pagehide();
+});

@@ -1200,7 +1200,7 @@ function searchLanes(filters){
 }
 function searchCall(lane,route,start=0){
  const filters=cleanSearchFilters(route.filters),query=[['UserId',state.session.user],['Limit',60],['StartIndex',start]];
- if(route.query)query.push(['SearchTerm',route.query]);
+ if(route.query)query.push(['SearchTerm',route.titleQuery||route.query]);
  let path;
  if(lane==='library'){
   path='Users/'+state.session.user+'/Items';query.push(['Recursive',true],['Fields','Overview,PrimaryImageAspectRatio,ProviderIds']);
@@ -1567,7 +1567,7 @@ async function loadSearch(route,get,current,signal){
   state.rows=search.pages.flatMap(page=>page.items);
   render();
  });
- const term=Array.from(route.query).slice(0,160).join('');
+ const term=Array.from(route.titleQuery||route.query).slice(0,160).join('');
  if(freeLibraries&&!facets&&((term&&['all','movies','tvShows','music','library'].includes(scope))||route.kind==='library')){
   lookups.push((async()=>{
    const directory=await freeLibraries.refresh();current();
@@ -1674,6 +1674,13 @@ async function startSearch(query,filters={},record=false,publicCatalog=state.rou
  }
  const previous=state.route,route={kind:'search',title:'Search',publicCatalog,query:String(query).trim().slice(0,256),
   filters:cleanSearchFilters(filters),refine:previous.kind==='search'&&previous.refine,liveAfter:new Date().toISOString()};
+ if(['all','movies','tvShows'].includes(route.filters.scope)&&!hasSearchFacets(route.filters)){
+  const suffix=route.query.match(/^(.+?)\s+(?:\(((?:18|19|20)\d{2})\)|((?:18|19|20)\d{2}))$/);
+  const year=suffix?.[2]||suffix?.[3];
+  if(year&&Number(year)<=new Date().getFullYear()+2){
+   route.titleQuery=suffix[1].trim();route.resultYear=year;route.literalYearTitle=!!suffix[3];
+  }
+ }
  state.query=route.query;state.route=route;state.error='';
  const search=loadRoute();render();
  if(route.refine&&state.session&&!['sports','publicTv','publicMovies','people'].includes(route.filters.scope)&&(!state.facets||state.facets.loading))loadSearchFacets().catch(()=>{});
@@ -3808,16 +3815,17 @@ function combinedResults(main,search){
  }
  if(!hasSearchFacets(route.filters)&&['movies','tvShows','music','all','library'].includes(scope)){
   const snapshot=freeLibraries?.snapshot();
-  if(snapshot?.preferences.enabled)for(const item of freeLibraries.items({query:route.query,types:kinds})){
+  if(snapshot?.preferences.enabled)for(const item of freeLibraries.items({query:route.titleQuery||route.query,types:kinds})){
    includeFree(item,snapshot.directory.sources.find(source=>source.id===item.sourceId)?.name||item.sourceId);
   }
  }
  const sort=route.resultSort||(route.kind==='library'?'titleAsc':'relevance');
- const ranked=BluefinBrowse.rankedWorks(entries,route.query,sort);
- const works=route.resultYear?ranked.filter(work=>work.year===route.resultYear):ranked;
+ const ranked=BluefinBrowse.rankedWorks(entries,route.titleQuery||route.query,sort);
+ const literal=route.literalYearTitle?searchableWords(route.query).join(' '):'';
+ const works=route.resultYear?ranked.filter(work=>work.year===route.resultYear||literal&&searchableWords(work.title).join(' ')===literal):ranked;
  const years=[...new Set(ranked.map(work=>work.year).filter(year=>/^\d{4}$/.test(year)))].sort().reverse();
  if(years.length||route.resultYear){
-  main.append(searchChoice('Release year','combined-year',route.resultYear||'',[['','All years'],...years.map(year=>[year,year])],value=>{route.resultYear=value;route.combinedWindow=null;render();}));
+  main.append(searchChoice('Release year','combined-year',route.resultYear||'',[['','All years'],...years.map(year=>[year,year])],value=>{route.resultYear=value;route.literalYearTitle=false;route.combinedWindow=null;render();}));
  }
  if(works.length){
   main.append(searchChoice('Sort results','combined-sort',sort,[['relevance','Best match'],['titleAsc','Title A–Z'],['titleDesc','Title Z–A'],['newest','Newest first']],value=>{route.resultSort=value;route.combinedWindow=null;render();}));
