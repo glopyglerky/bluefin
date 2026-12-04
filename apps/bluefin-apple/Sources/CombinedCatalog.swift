@@ -1,15 +1,38 @@
 import SwiftUI
 
+struct HostedCatalogPage: Decodable, Sendable {
+    struct Title: Decodable, Sendable {
+        struct Identifier: Decodable, Sendable { let kind: String; let value: Int }
+        struct ImageCredit: Decodable, Sendable { let url: URL; let credit: String; let sourceUrl: URL }
+        let id: Identifier
+        let title: String
+        let year: Int?
+        let summary: String?
+        let artwork: ImageCredit?
+        let imdbId: String?
+        var kind: String { id.kind == "tmdbSeries" ? "series" : "movie" }
+        var identity: PublicCatalogIdentity {
+            var ids = [PublicCatalogIdentity.Entry(source: "tmdb", id: String(id.value))]
+            if let imdbId { ids.append(.init(source: "imdb", id: imdbId)) }
+            return .init(kind: kind, ids: ids)
+        }
+    }
+    let results: [Title]
+    let nextPage: Int?
+}
+
 /// Each hit keeps the original destination, even when another source supplies the card.
 enum CatalogHit: Identifiable {
     case library(MediaItem)
     case publicTitle(PublicTitleCatalog, PublicTitleSearch.Title)
     case discovery(ServerDiscoveryItem)
     case free(FreeLibrarySource, FreeLibraryItem)
+    case hosted(HostedCatalogPage.Title)
     case music(PublicMusicItem)
 
     var id: String {
         switch self {
+        case .hosted(let item): return "hosted:" + item.identity.key
         case .library(let item): return "library:" + MediaItem.identityKey(item.Id)
         case .publicTitle(_, let item): return "catalog:" + item.sourceUrl.absoluteString
         case .discovery(let item): return "discovery:" + item.id
@@ -19,6 +42,7 @@ enum CatalogHit: Identifiable {
     }
     var title: String {
         switch self {
+        case .hosted(let item): return item.title
         case .library(let item): return item.title
         case .publicTitle(_, let item): return item.title
         case .discovery(let item): return item.title
@@ -28,6 +52,7 @@ enum CatalogHit: Identifiable {
     }
     var kind: String {
         switch self {
+        case .hosted(let item): return item.kind
         case .library(let item):
             switch item.Type {
             case "MusicArtist": return "artist"
@@ -43,6 +68,7 @@ enum CatalogHit: Identifiable {
     }
     var year: Int? {
         switch self {
+        case .hosted(let item): return item.year
         case .library(let item): return item.ProductionYear
         case .publicTitle(_, let item): return item.year.flatMap(Int.init)
         case .discovery(let item): return item.year.flatMap(Int.init)
@@ -51,6 +77,7 @@ enum CatalogHit: Identifiable {
     }
     var source: String {
         switch self {
+        case .hosted: return "TMDB"
         case .library: return "Your library"
         case .publicTitle(let catalog, _): return catalog.provider
         case .discovery: return "Connected catalog"
@@ -63,6 +90,7 @@ enum CatalogHit: Identifiable {
         case .library: return 0
         case .free: return 1
         case .discovery: return 2
+        case .hosted: return 3
         case .publicTitle, .music: return 3
         }
     }
@@ -76,6 +104,7 @@ enum CatalogHit: Identifiable {
     }
     var artwork: URL? {
         switch self {
+        case .hosted(let item): return item.artwork?.url
         case .free(_, let item): return item.artworkURL
         case .publicTitle(_, let item): return item.artwork
         case .music(let item): return item.artwork
@@ -97,6 +126,7 @@ enum CatalogHit: Identifiable {
                 }
             }
             return Self.ids(.init(kind: kind, ids: entries))
+        case .hosted(let item): return Self.ids(item.identity)
         case .publicTitle(_, let item): return Self.ids(item.libraryEvidence.libraryIdentity(kind: kind))
         case .discovery(let item):
             return Self.ids(.init(kind: kind, ids: item.tmdbId.map { [.init(source: "tmdb", id: String($0))] } ?? []))
@@ -126,6 +156,10 @@ struct CatalogWork: Identifiable {
     var id: String { hits[0].id }
     var first: CatalogHit { hits[0] }
     var sources: String { Array(Set(hits.map(\.source))).sorted().joined(separator: " · ") }
+    var requested: Bool { hits.contains {
+        if case .discovery(let item) = $0 { return ["requested", "partiallyAvailable"].contains(item.availability) }
+        return false
+    } }
 
     /// Match typed IDs first, then unambiguous movie/show title + year. Never join conflicting IDs.
     static func grouped(_ values: [CatalogHit], query: String, sort: LibrarySearchSort) -> [Self] {
@@ -188,9 +222,12 @@ struct CatalogWork: Identifiable {
             switch sort {
             case .relevance:
                 if scores[lhs] != scores[rhs] { return scores[lhs] > scores[rhs] }
-                if left.priority != right.priority { return left.priority < right.priority }
                 let lv = ["series", "movie"].contains(left.kind), rv = ["series", "movie"].contains(right.kind)
                 if lv != rv { return lv }
+                let ownedL = left.priority == 0, ownedR = right.priority == 0
+                if ownedL != ownedR { return ownedL }
+                if rows[lhs].requested != rows[rhs].requested { return rows[lhs].requested }
+                if left.priority != right.priority { return left.priority < right.priority }
             case .newestReleased, .oldestReleased:
                 let unknown = sort == .oldestReleased ? Int.max : Int.min
                 let ly = left.year ?? unknown, ry = right.year ?? unknown
@@ -206,6 +243,7 @@ struct CatalogWork: Identifiable {
 
 private enum CombinedCatalogSource {
     case library(UnifiedSearchLane)
+    case hosted(String)
     case publicTitle(PublicTitleCatalog)
     case discovery(UnifiedSearchScope)
     case music(PublicMusicSearchKind)
@@ -213,6 +251,7 @@ private enum CombinedCatalogSource {
 
     var key: String {
         switch self {
+        case .hosted(let kind): return "tmdb-" + kind
         case .library(let lane): return "library-" + lane.rawValue
         case .publicTitle(let catalog): return catalog.operation
         case .discovery(let scope): return "discovery-" + scope.rawValue
@@ -222,6 +261,7 @@ private enum CombinedCatalogSource {
     }
     var name: String {
         switch self {
+        case .hosted: return "TMDB"
         case .library(let lane): return lane.title
         case .publicTitle(let catalog): return catalog.provider
         case .discovery: return "Connected catalog"
@@ -261,6 +301,10 @@ private enum CombinedCatalogSource {
         if !store.preview && term.count >= 2 {
             if scope == .all || scope == .tvShows { sources.append(.publicTitle(.television)) }
             if scope == .all || scope == .movies { sources.append(.publicTitle(.film)) }
+            if CatalogHostedContext(store: store).available {
+                if scope == .all || scope == .movies { sources.append(.hosted("movie")) }
+                if scope == .all || scope == .tvShows { sources.append(.hosted("series")) }
+            }
             if scope.includesArtists { sources += PublicMusicSearchKind.allCases.map { .music($0) } }
             if store.session != nil {
                 if scope.includesCatalog { sources.append(.discovery(scope)) }
@@ -330,7 +374,7 @@ private enum CombinedCatalogSource {
                 let page: ItemPage
                 if query.isEmpty && (request.filters.scope == .tvShows || request.filters.scope == .movies) {
                     page = try await store.items(start: offset, includeItemTypes: request.filters.scope == .movies ? "Movie" : "Series",
-                                                 filters: .init(sort: .titleAscending))
+                                                 filters: .init(sort: request.filters.sort), includeProviderIDs: true)
                 } else {
                     page = try await UnifiedSearchModel.fetch(request, lane: lane, start: offset,
                         limit: MediaPageWindow.pageSize, store: store, context: context)
@@ -338,6 +382,12 @@ private enum CombinedCatalogSource {
                 hits = page.Items.map(CatalogHit.library)
                 let end = offset + hits.count
                 if !hits.isEmpty && end < (page.TotalRecordCount ?? end) { next = String(end) }
+            case .hosted(let kind):
+                let transport = CatalogHostedTransport(store: store, context: CatalogHostedContext(store: store))
+                let page = try await transport.search(kind: kind, query: query, page: max(1, offset))
+                let tag = kind == "series" ? "tmdbSeries" : "tmdbMovie"
+                hits = page.results.filter { $0.id.kind == tag && $0.id.value > 0 }.map(CatalogHit.hosted)
+                next = page.nextPage.map(String.init)
             case .publicTitle(let catalog):
                 let page: PublicTitleSearch.Page = try await RustBridge.call(catalog.operation, fields: [
                     "query": query, "language": Locale.current.identifier.lowercased().replacingOccurrences(of: "_", with: "-")])
@@ -418,7 +468,7 @@ struct CombinedCatalogResults: View {
         let configuration = settings.configuration
         CombinedCatalogPage(query: query, scope: scope, sort: sort, grid: grid, shelf: shelf, configuration: configuration)
             .id(UnifiedSearchIdentity(query: query + "|" + configuration.taskKey,
-                filters: .init(scope: scope), account: store.accountContext))
+                filters: .init(scope: scope, sort: query.isEmpty ? sort : .relevance), account: store.accountContext))
     }
 }
 
@@ -434,8 +484,9 @@ private struct CombinedCatalogPage: View {
     @State private var command = 0
     @State private var retry = false
     @State private var loaded = false
+    @State private var yearFilter: Int?
 
-    private var request: UnifiedSearchRequest { .init(query: query, filters: .init(scope: scope)) }
+    private var request: UnifiedSearchRequest { .init(query: query, filters: .init(scope: scope, sort: query.isEmpty ? sort : .relevance)) }
     private var cardWidth: CGFloat {
         #if os(tvOS)
         250
@@ -444,8 +495,16 @@ private struct CombinedCatalogPage: View {
         #endif
     }
     var body: some View {
-        let works = CatalogWork.grouped(model.hits, query: query, sort: sort)
+        let all = CatalogWork.grouped(model.hits, query: query, sort: sort)
+        let years = Set(all.flatMap { $0.hits.compactMap(\.year) }).sorted(by: >)
+        let works = all.filter { work in yearFilter == nil || work.hits.contains { $0.year == yearFilter } }
         Group {
+            if !shelf && scope.includesCatalog && years.count > 1 {
+                Picker("Release year", selection: $yearFilter) {
+                    Text("All years").tag(Int?.none)
+                    ForEach(years, id: \.self) { year in Text(String(year)).tag(Optional(year)) }
+                }.accessibilityIdentifier("combinedCatalogYear")
+            }
             if shelf {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 18) {
@@ -523,7 +582,7 @@ private struct CombinedCatalogPage: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(work.first.title).font(.headline)
                     Text(work.first.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                    Text(work.sources).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(work.sources + (work.requested ? " · Requested" : "")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
         }
@@ -566,6 +625,8 @@ private struct CatalogHitLink<Content: View>: View {
             }
         case .free(let source, let item):
             NavigationLink(destination: FreeLibraryItemDetail(item: item, source: source), label: label)
+        case .hosted(let item):
+            NavigationLink(destination: HostedCatalogDetail(item: item), label: label)
         case .music(let item):
             NavigationLink(destination: PublicMusicDetailView(initial: item), label: label)
         case .discovery(let item):
@@ -579,5 +640,23 @@ private struct CatalogHitLink<Content: View>: View {
                     initialLinks: item.links ?? [], icon: catalog.icon)
             } label: { label() }
         }
+    }
+}
+
+private struct HostedCatalogDetail: View {
+    let item: HostedCatalogPage.Title
+    @StateObject private var matches = CatalogLibraryModel()
+    var body: some View {
+        List {
+            Section {
+                if let year = item.year { Text(String(year)) }
+                if let summary = item.summary, !summary.isEmpty { Text(summary) }
+                if let credit = item.artwork { Link(credit.credit, destination: credit.sourceUrl) }
+            }
+            CatalogLibrarySection(identity: item.identity, model: matches)
+            if let reference = CatalogOfferReference(identity: item.identity) {
+                Section("Availability") { CatalogOfferPanel(reference: reference) }
+            }
+        }.navigationTitle(item.title)
     }
 }

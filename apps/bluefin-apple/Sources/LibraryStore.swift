@@ -574,7 +574,8 @@ struct PublicPlaybackProgress {
     }
 
     func items(parent: MediaItem? = nil, query: String = "", start: Int = 0, includeItemTypes: String? = nil,
-               limit: Int = MediaPageWindow.pageSize, filters: UnifiedSearchFilters = .init()) async throws -> ItemPage {
+               limit: Int = MediaPageWindow.pageSize, filters: UnifiedSearchFilters = .init(),
+               includeProviderIDs: Bool = false) async throws -> ItemPage {
         if preview {
             if filters.studioID != nil || filters.tag != nil || filters.collectionID != nil {
                 return .init(Items: [], TotalRecordCount: 0)
@@ -601,6 +602,8 @@ struct PublicPlaybackProgress {
         guard let session else { throw BluefinError.message("Sign in to browse your library.") }
         let generation = accountGeneration
         var fields: [String: Any] = ["startIndex": start, "limit": limit]
+        // This bridge flag includes provider IDs in the metadata projection for every media type.
+        if includeProviderIDs { fields["musicLibraryFields"] = true }
         if let parent { fields["parentId"] = parent.Id }
         if let includeItemTypes { fields["includeItemTypes"] = includeItemTypes }
         if !query.isEmpty { fields["searchTerm"] = query }

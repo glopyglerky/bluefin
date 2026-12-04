@@ -592,7 +592,7 @@ struct UnifiedSearchResults: View {
                 ForEach(genres, id: \.self) { Text($0).tag($0) }
             }
         }
-        if let years = model.facets.years, !years.isEmpty {
+        if filters.source == .library, let years = model.facets.years, !years.isEmpty {
             Picker("Release year", selection: Binding(get: { filters.year ?? 0 }, set: { filters.year = $0 == 0 ? nil : $0 })) {
                 Text("All years").tag(0)
                 ForEach(years, id: \.self) { Text(String($0)).tag($0) }
@@ -1300,6 +1300,19 @@ struct CatalogHostedContext: Hashable, Sendable {
     var available: Bool { paired || publicOrigin != nil }
 }
 
+extension CatalogHostedContext {
+    @MainActor init(store: LibraryStore) {
+        self.init(account: store.accountContext, paired: store.session != nil && !store.preview,
+                  publicOrigin: Self.configuredOrigin)
+    }
+    private static var configuredOrigin: String? {
+        guard let configured = Bundle.main.object(forInfoDictionaryKey: "BluefinPublicCatalogOrigin") as? String,
+              let url = URL(string: configured), url.scheme == "https", url.host != nil,
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
+        return configured
+    }
+}
+
 /// Each request keeps the selected account lifetime. An expired or changed
 /// account never falls back to the anonymous public origin.
 @MainActor struct CatalogHostedTransport: Sendable {
@@ -1328,6 +1341,10 @@ struct CatalogHostedContext: Hashable, Sendable {
         }
         try current()
         return result
+    }
+
+    func search(kind: String, query: String, page: Int) async throws -> HostedCatalogPage {
+        try await lookup("publicHostedCatalogSearch", fields: ["kind": kind, "query": query, "page": page])
     }
 
     func offers(_ reference: CatalogOfferReference, country: String?) async throws -> PublicCatalogOffers {
@@ -1378,16 +1395,7 @@ struct CatalogOfferPanel: View {
     @State private var total = 0
     @State private var message: String?
 
-    private var publicOrigin: String? {
-        guard let configured = Bundle.main.object(forInfoDictionaryKey: "BluefinPublicCatalogOrigin") as? String,
-              let url = URL(string: configured), url.scheme == "https", url.host != nil,
-              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
-        return configured
-    }
-    private var lookupContext: CatalogHostedContext {
-        .init(account: store.accountContext, paired: store.session != nil && !store.preview,
-              publicOrigin: publicOrigin)
-    }
+    private var lookupContext: CatalogHostedContext { .init(store: store) }
     private var lookupRequest: LookupRequest {
         .init(context: lookupContext, reference: reference, country: country, retry: retry)
     }
