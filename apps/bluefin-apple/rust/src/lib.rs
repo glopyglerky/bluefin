@@ -727,6 +727,7 @@ pub fn call(v: &Value) -> Result<Value> {
             | "externalSourceInspect"
             | "externalSourceBrowse"
             | "externalSourcePlan"
+            | "publicLiveGuide"
             | "publicLiveDirectoryBrowse"
             | "publicLiveDirectoryPlan"
     ) {

@@ -9,7 +9,7 @@ description = "Portable catalog identity and regional access offers with optiona
 [features]
 default = []
 feeds = ["dep:quick-xml"]
-http = ["feeds", "dep:reqwest", "dep:tokio", "serde/std", "serde_json/std", "url/std"]
+http = ["feeds", "dep:chrono", "dep:flate2", "dep:reqwest", "dep:tokio", "serde/std", "serde_json/std", "url/std"]
 
 [dependencies]
 serde = { workspace = true, default-features = false, features = ["derive", "alloc"] }
@@ -21,3 +21,6 @@ tokio = { workspace = true, default-features = true, features = ["full"], option
 base64-022 = { workspace = true, default-features = false, features = ["alloc"] }
 
 quick-xml = { workspace = true, optional = true }
+
+chrono = { workspace = true, optional = true }
+flate2 = { workspace = true, features = ["rust_backend"], optional = true }

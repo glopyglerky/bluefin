@@ -30,6 +30,10 @@ pub mod public_live;
 pub mod public_live_directory;
 #[cfg(feature = "http")]
 pub mod public_live_directory_http;
+#[cfg(feature = "http")]
+pub mod public_live_guide;
+#[cfg(feature = "http")]
+pub mod public_live_guide_http;
 
 pub mod public_resources;
 #[cfg(feature = "http")]

@@ -8,6 +8,7 @@ pub struct PublicLiveChannel {
     pub id: &'static str,
     pub name: &'static str,
     pub description: &'static str,
+    pub artwork_url: &'static str,
     pub stream_url: &'static str,
     pub source_url: &'static str,
     pub license_url: &'static str,
@@ -23,7 +24,8 @@ pub const CHANNELS: [PublicLiveChannel; 2] = [
     PublicLiveChannel {
         id: "public-live-ebs",
         name: "EBS",
-        description: "European Union news, public events and recorded coverage. Audio languages vary by programme.",
+        description: "Europe by Satellite carries EU press briefings, parliamentary debates and public events, live and in replay. Interpretation is available on selected programmes.",
+        artwork_url: "https://i.imgur.com/DIIRPNN.png",
         stream_url: "https://streams.prd.commavservices.eu/live/ebs/index.m3u8",
         source_url: "https://audiovisual.ec.europa.eu/en/ebs/live/1",
         license_url: LICENSE,
@@ -32,7 +34,8 @@ pub const CHANNELS: [PublicLiveChannel; 2] = [
     PublicLiveChannel {
         id: "public-live-ebsplus",
         name: "EBS+",
-        description: "Additional European Union event coverage. The broadcaster may show a holding screen between events.",
+        description: "Europe by Satellite’s second service covers simultaneous EU events, including press conferences and institutional meetings. The channel may be off air between scheduled events.",
+        artwork_url: "https://i.imgur.com/7V012zQ.png",
         stream_url: "https://streams.prd.commavservices.eu/live/ebsplus/index.m3u8",
         source_url: "https://audiovisual.ec.europa.eu/en/ebs/live/2",
         license_url: LICENSE,

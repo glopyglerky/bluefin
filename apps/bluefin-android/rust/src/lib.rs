@@ -32,6 +32,7 @@ fn free_library_operation(op: &str) -> bool {
             | "externalSourceInspect"
             | "externalSourceBrowse"
             | "externalSourcePlan"
+            | "publicLiveGuide"
             | "publicLiveDirectoryBrowse"
             | "publicLiveDirectoryPlan"
             | "freeLibraryCancel"

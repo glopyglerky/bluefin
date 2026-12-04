@@ -2,19 +2,21 @@
   {
     "id": "public-live-ebs",
     "name": "EBS",
-    "description": "European Union news, public events and recorded coverage. Audio languages vary by programme.",
+    "description": "Europe by Satellite carries EU press briefings, parliamentary debates and public events, live and in replay. Interpretation is available on selected programmes.",
     "streamUrl": "https://streams.prd.commavservices.eu/live/ebs/index.m3u8",
     "sourceUrl": "https://audiovisual.ec.europa.eu/en/ebs/live/1",
     "licenseUrl": "https://audiovisual.ec.europa.eu/en/conditions-of-use",
-    "credit": "Source: European Union audiovisual service. CC BY 4.0 unless the broadcaster marks an exception. Presented unchanged; no endorsement implied."
+    "credit": "Source: European Union audiovisual service. CC BY 4.0 unless the broadcaster marks an exception. Presented unchanged; no endorsement implied.",
+    "artworkUrl": "https://i.imgur.com/DIIRPNN.png"
   },
   {
     "id": "public-live-ebsplus",
     "name": "EBS+",
-    "description": "Additional European Union event coverage. The broadcaster may show a holding screen between events.",
+    "description": "Europe by Satellite’s second service covers simultaneous EU events, including press conferences and institutional meetings. The channel may be off air between scheduled events.",
     "streamUrl": "https://streams.prd.commavservices.eu/live/ebsplus/index.m3u8",
     "sourceUrl": "https://audiovisual.ec.europa.eu/en/ebs/live/2",
     "licenseUrl": "https://audiovisual.ec.europa.eu/en/conditions-of-use",
-    "credit": "Source: European Union audiovisual service. CC BY 4.0 unless the broadcaster marks an exception. Presented unchanged; no endorsement implied."
+    "credit": "Source: European Union audiovisual service. CC BY 4.0 unless the broadcaster marks an exception. Presented unchanged; no endorsement implied.",
+    "artworkUrl": "https://i.imgur.com/7V012zQ.png"
   }
 ]

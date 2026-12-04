@@ -119,7 +119,7 @@ enum RustBridge {
             guard session == nil else {
                 throw BluefinError.message("Foreground scores use public Sports data.")
             }
-        case "publicLiveDirectoryBrowse", "publicLiveDirectoryPlan":
+        case "publicLiveGuide", "publicLiveDirectoryBrowse", "publicLiveDirectoryPlan":
             guard session == nil else {
                 throw BluefinError.message("Public channels cannot use an account connection.")
             }

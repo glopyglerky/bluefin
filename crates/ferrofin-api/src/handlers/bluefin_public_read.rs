@@ -266,6 +266,7 @@ fn allowed_fields(operation: &str) -> Result<&'static [&'static str], &'static s
             "country",
             "channelId",
         ],
+        "publicLiveGuide" => &["operation", "channelIds"],
         "publicLiveChannels" => &["operation"],
         "publicLiveChannel" => &["operation", "channelId"],
         _ => return Err("This operation is not a public read"),
@@ -308,6 +309,7 @@ fn validate(input: &Value) -> Result<(), &'static str> {
         | "publicSportsContest" => {
             sports::prepare(input).map_err(|_| "Invalid public sports selection")?;
         }
+        "publicLiveGuide" => { bluefin_catalog::public_live_guide::validate(input)?; }
         "publicLiveDirectoryBrowse" | "publicLiveDirectoryPlan" => {
             bluefin_catalog::public_live_directory::Request::parse(input)?;
         }
@@ -349,6 +351,7 @@ async fn dispatch(input: &Value) -> Result<Value, String> {
         | "publicSportsCompetition"
         | "publicSportsEventContests"
         | "publicSportsContest" => bluefin_catalog::sports_http::read(input).await,
+        "publicLiveGuide" => bluefin_catalog::public_live_guide_http::dispatch(input).await.map_err(str::to_owned),
         "publicLiveDirectoryBrowse" | "publicLiveDirectoryPlan" => {
             bluefin_catalog::public_live_directory_http::dispatch(input)
                 .await
@@ -489,7 +492,7 @@ async fn read(State(service): State<Arc<PublicReads>>, request: Request) -> Resp
     } else if input["sourceId"] == "gutenberg"
         || matches!(
             input["operation"].as_str(),
-            Some("publicLiveDirectoryBrowse" | "publicLiveDirectoryPlan")
+            Some("publicLiveGuide" | "publicLiveDirectoryBrowse" | "publicLiveDirectoryPlan")
         )
     {
         35
@@ -563,6 +566,23 @@ mod tests {
             let mut changed = input.clone();
             changed[field] = value;
             assert!(super::validate(&changed).is_err(), "{field}");
+        }
+    }
+
+    #[test]
+    fn guide_uses_only_public_channel_identities() {
+        let input = json!({"operation":"publicLiveGuide","channelIds":["public-live-ebs"]});
+        assert!(validate(&input).is_ok());
+        for (field, value) in [
+            ("channelIds", json!(["hdhr_local"])),
+            ("channelIds", json!([])),
+            ("clientPlatform", json!("ios")),
+            ("sourceUrl", json!("https://example.org/guide.xml")),
+            ("token", json!("private")),
+        ] {
+            let mut invalid = input.clone();
+            invalid[field] = value;
+            assert!(validate(&invalid).is_err());
         }
     }
 

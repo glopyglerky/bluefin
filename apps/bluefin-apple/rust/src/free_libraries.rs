@@ -90,9 +90,12 @@ pub(super) fn dispatch(input: &Value) -> Result<Value> {
         .remove("requestId");
     let external = operation.starts_with("externalSource");
     let directory = operation.starts_with("publicLiveDirectory");
+    let guide = operation == "publicLiveGuide";
     let resource = matches!(operation, "freeLibraryResource" | "externalSourceResource");
     if resource {
         bluefin_catalog::public_resources::Request::parse(&clean).map_err(str::to_owned)?;
+    } else if guide {
+        bluefin_catalog::public_live_guide::validate(&clean).map_err(str::to_owned)?;
     } else if directory {
         bluefin_catalog::public_live_directory::Request::parse(&clean).map_err(str::to_owned)?;
     } else if external {
@@ -123,6 +126,7 @@ pub(super) fn dispatch(input: &Value) -> Result<Value> {
     super::mesh_connection::runtime()?.block_on(async {
         let work=async {
             if resource {bluefin_catalog::public_resources_http::PublicResourceClient::new().read(&clean).await.map_err(str::to_owned)}
+            else if guide {bluefin_catalog::public_live_guide_http::dispatch(&clean).await.map_err(str::to_owned)}
             else if directory {bluefin_catalog::public_live_directory_http::dispatch(&clean).await.map_err(str::to_owned)}
             else if external {ExternalSourceClient::new().dispatch(&clean).await.map_err(str::to_owned)}
             else {client.dispatch(&clean).await.map_err(str::to_owned)}

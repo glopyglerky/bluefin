@@ -35,6 +35,11 @@ pub struct DirectoryChannel {
     pub name: String,
     /// Upstream country, categories and availability notes.
     pub description: String,
+    #[serde(skip)]
+    guide_key: String,
+    /// Station logo published by the directory, when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artwork_url: Option<String>,
     /// Public HTTPS HLS address currently published by the directory.
     pub stream_url: String,
     /// Broadcaster's public website, or the directory if none is supplied.
@@ -263,6 +268,46 @@ fn strings(value: &Value, key: &str, limit: usize) -> Vec<String> {
 /// Join the provider's channel metadata, stream list and mandatory removal list.
 /// Entries requiring credentials or a forged player context are never playable.
 pub fn from_upstream(channels: &Value, streams: &Value, blocklist: &Value) -> Result<Catalog> {
+    from_upstream_with_metadata(channels, streams, blocklist, &Value::Null, &Value::Null)
+}
+
+/// Join optional directory artwork by channel and feed. Missing artwork does not hide the station.
+pub fn from_upstream_with_metadata(
+    channels: &Value,
+    streams: &Value,
+    blocklist: &Value,
+    logos: &Value,
+    countries: &Value,
+) -> Result<Catalog> {
+    let country_names: BTreeMap<_, _> = rows(countries)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|row| Some((text(row, "code", 2)?, text(row, "name", 128)?)))
+        .collect();
+    let mut artwork = BTreeMap::new();
+    if let Ok(entries) = rows(logos) {
+        for row in entries {
+            if row["in_use"] != true
+                || !matches!(
+                    row["format"].as_str(),
+                    Some("PNG" | "JPEG" | "JPG" | "WebP")
+                )
+            {
+                continue;
+            }
+            let Some(id) = text(row, "channel", 256) else {
+                continue;
+            };
+            let feed = text(row, "feed", 256).unwrap_or("");
+            let Some(url) = text(row, "url", 3072)
+                .and_then(|s| public_url(s).ok())
+                .filter(|u| !credential_query(u))
+            else {
+                continue;
+            };
+            artwork.entry((id, feed)).or_insert_with(|| url.to_string());
+        }
+    }
     let mut blocked = BTreeSet::new();
     for row in rows(blocklist)? {
         blocked
@@ -322,18 +367,39 @@ pub fn from_upstream(channels: &Value, streams: &Value, blocklist: &Value) -> Re
         let country = row["country"].as_str().unwrap_or("").to_string();
         let categories = strings(row, "categories", 64);
         let labels = strings(stream, "labels", 80);
-        let mut description = format!("{} · {}", country, categories.join(", "));
-        if !labels.is_empty() {
-            description.push_str(&format!(" · {}", labels.join(", ")));
+        let country_name = country_names
+            .get(country.as_str())
+            .copied()
+            .unwrap_or(&country);
+        let station_name = clean(row["name"].as_str().unwrap_or(&name), 160);
+        let mut description = if categories.is_empty() {
+            format!("{station_name} broadcasts from {country_name}.")
+        } else {
+            format!(
+                "{station_name} carries {} programming from {country_name}.",
+                categories.join(", ")
+            )
+        };
+        if let Some(network) = text(row, "network", 256)
+            .map(|s| clean(s, 128))
+            .filter(|s| !s.is_empty() && s != &station_name)
+        {
+            description.push_str(&format!(" Network: {network}."));
         }
-        description.push_str(". Availability and programmes follow the broadcaster.");
+        if !labels.is_empty() {
+            description.push_str(&format!(" {}.", labels.join(", ")));
+        }
+        let artwork_url = artwork
+            .get(&(channel_id, feed))
+            .or_else(|| artwork.get(&(channel_id, "")))
+            .cloned();
         let source_url = text(row, "website", 3072)
             .and_then(|s| public_url(s).ok())
             .filter(|u| !credential_query(u))
             .map(|u| u.to_string())
             .unwrap_or_else(|| SOURCE_URL.into());
         selected.insert(id.clone(), (rank, DirectoryChannel {
-            id, name, description, stream_url, source_url, license_url: RIGHTS_URL.into(),
+            id, name, description, artwork_url, guide_key: if feed.is_empty() {channel_id.to_string()} else {format!("{channel_id}@{feed}")}, stream_url, source_url, license_url: RIGHTS_URL.into(),
             credit: "Directory: IPTV.org. Broadcast rights remain with the broadcaster; public availability is not a public-domain license.".into(),
             country, categories,
         }));
@@ -361,6 +427,14 @@ pub fn from_upstream(channels: &Value, streams: &Value, blocklist: &Value) -> Re
 }
 
 impl Catalog {
+    #[cfg(feature = "http")]
+    pub(crate) fn guide_key(&self, id: &str) -> Option<&str> {
+        self.channels
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.guide_key.as_str())
+    }
+
     /// Return one page or resolve an exact current-upstream playback identity.
     pub fn respond(&self, request: &Request) -> Result<Value> {
         if let Some(id) = request.channel_id.as_deref() {
@@ -427,6 +501,35 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_feed_art_and_station_metadata_survive_browse() {
+        let mut station = metadata("PublicNews.us");
+        station["network"] = json!("Public News Network");
+        let mut feed = stream("PublicNews.us");
+        feed["feed"] = json!("East");
+        let catalog=from_upstream_with_metadata(&json!([station]), &json!([feed]), &json!([]),
+            &json!([
+                {"channel":"PublicNews.us","feed":null,"format":"PNG","in_use":true,"url":"https://art.example.org/channel.png"},
+                {"channel":"PublicNews.us","feed":"East","format":"PNG","in_use":true,"url":"https://art.example.org/east.png"}
+            ]), &json!([{"code":"US","name":"United States"}])).unwrap();
+        let values = catalog
+            .respond(&Request::parse(&request()).unwrap())
+            .unwrap();
+        let row = &values["items"][0];
+        assert_eq!(row["artworkUrl"], "https://art.example.org/east.png");
+        assert!(
+            row["description"]
+                .as_str()
+                .unwrap()
+                .contains("United States")
+        );
+        assert!(
+            row["description"]
+                .as_str()
+                .unwrap()
+                .contains("Public News Network")
+        );
+    }
     fn request() -> Value {
         json!({"operation":"publicLiveDirectoryBrowse","providerId":"iptv-org","enabled":true,"freeTVEnabled":true})
     }

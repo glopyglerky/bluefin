@@ -22,11 +22,16 @@ by an All, Free, Library and Playlists source selector. Search filters the free
 lineup and the public directory. The broadcaster-country filter belongs to the
 directory and does not change the user's content-rights country.
 
-Guide opens the connected library's programme schedule directly. It starts with
-a two-hour window and provides date, Earlier, Now, Later and favorite-channel
-controls. Public directory metadata does not contain programme schedules. A
-standalone device can browse and play eligible free channels; it needs a library
-that provides schedule data for the programme guide.
+The public channel list shows station artwork, descriptions, and the current and
+upcoming programmes in local time. Bluefin reads the European Commission’s
+[EbS programme grid](https://audiovisual.ec.europa.eu/en/ebs/grid) for the two
+featured channels. The public directory uses its published US XMLTV feed and
+matches listings to an exact station and feed. When a broadcaster leaves time
+unscheduled or supplies no listings, the channel remains available to watch.
+
+The connected antenna guide starts with a two-hour window and provides date,
+Earlier, Now, Later and favorite-channel controls. It uses the tuners and
+listings providers configured on the current library server.
 
 Use Sources to manage source switches and add a playlist. Saved playlists are
 available from the Playlists selection and appear before the public directory
@@ -56,7 +61,7 @@ pages contain up to 40 channels. Country means the broadcaster's country; it doe
 not assert that the broadcaster grants viewing rights in a particular territory.
 The two directly reviewed European Commission streams remain available separately.
 
-The [upstream API](https://github.com/iptv-org/api) supplies channels, streams and a
+The [upstream API](https://github.com/iptv-org/api) supplies channels, streams, station logos, countries and a
 blocklist. Its [usage instructions and rights notice](https://github.com/iptv-org/iptv#legal)
 describe public stream links intended for media players and the copyright-holder
 removal process. The open directory metadata does not make the broadcasts public

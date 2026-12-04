@@ -63,7 +63,7 @@ async fn cached() -> Result<Option<Arc<Catalog>>> {
         .filter(|snapshot| Instant::now() < snapshot.expires)
         .map(|snapshot| Arc::clone(&snapshot.catalog)))
 }
-async fn acquire() -> Result<Arc<Catalog>> {
+pub(crate) async fn acquire() -> Result<Arc<Catalog>> {
     if let Some(catalog) = cached().await? {
         return Ok(catalog);
     }
@@ -89,10 +89,24 @@ async fn acquire() -> Result<Arc<Catalog>> {
         .map_err(|_| "Public channel transport is unavailable")?;
     // Require the current removal list before any stream becomes visible.
     let (blocklist, block_ttl) = fetch(&client, "blocklist.json", MAX_BLOCKLIST).await?;
-    let (channels, channel_ttl) = fetch(&client, "channels.json", MAX_BODY).await?;
-    let (streams, stream_ttl) = fetch(&client, "streams.json", MAX_BODY).await?;
-    let catalog = Arc::new(directory::from_upstream(&channels, &streams, &blocklist)?);
-    let lifetime = block_ttl.min(channel_ttl).min(stream_ttl);
+    let (channels, streams, logos, countries) = tokio::join!(
+        fetch(&client, "channels.json", MAX_BODY),
+        fetch(&client, "streams.json", MAX_BODY),
+        fetch(&client, "logos.json", MAX_BODY),
+        fetch(&client, "countries.json", MAX_BLOCKLIST)
+    );
+    let (channels, channel_ttl) = channels?;
+    let (streams, stream_ttl) = streams?;
+    let (logos, logo_ttl) = logos.unwrap_or((Value::Null, TTL));
+    let (countries, country_ttl) = countries.unwrap_or((Value::Null, TTL));
+    let catalog = Arc::new(directory::from_upstream_with_metadata(
+        &channels, &streams, &blocklist, &logos, &countries,
+    )?);
+    let lifetime = block_ttl
+        .min(channel_ttl)
+        .min(stream_ttl)
+        .min(logo_ttl)
+        .min(country_ttl);
     let mut state = STATE
         .get_or_init(|| Mutex::new(State::default()))
         .lock()
