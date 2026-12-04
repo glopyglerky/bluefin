@@ -1521,7 +1521,8 @@ function connectedDiscoveryRows(value){
  if(!Array.isArray(value?.results))throw Error('Invalid discovery response');
  return value.results.slice(0,30).filter(item=>item&&Object.hasOwn(discoveryKinds,item.kind)&&typeof item.title==='string'&&item.title.trim())
   .map(item=>({name:item.title.slice(0,256),year:typeof item.year==='string'?item.year.slice(0,20):'',
-             description:catalogText(item.overview,1800),discoveryKind:item.kind,source:discoveryKinds[item.kind],
+             description:catalogText(item.overview,1800),discoveryKind:item.kind,
+             discoveryTmdbId:Number.isSafeInteger(item.tmdbId)&&item.tmdbId>0?String(item.tmdbId):null,source:discoveryKinds[item.kind],
              discoveryId:uuid(item.id)?item.id:null,
              requestActions:(Array.isArray(item.actions)?item.actions:[]).filter(action=>uuid(action?.id)&&catalogText(action.label)).slice(0,8)}));
 }
@@ -3783,6 +3784,7 @@ function combinedResults(main,search){
   for(const item of group.loaded?.values()||[]){
    const identity=catalogLibraryIdentity(item),ids=Object.fromEntries((identity?.ids||[]).map(([key,v])=>[key.toLowerCase(),v]));
    if(item.source==='TVmaze'&&item.kind==='series')ids.tvmaze=item.id;
+   if(item.discoveryTmdbId&&['movie','series'].includes(item.discoveryKind))ids.tmdb=item.discoveryTmdbId;
    if(entityId.test(item.id||''))ids.wikidata=item.id;
    const key=group.title+'|'+(item.id||item.discoveryId||item.tvmazePersonId||item.name);
    const type=item.catalogRef?.kind||item.kind||item.discoveryKind||(item.tvmazePersonId?'person':item.category)||'unknown';

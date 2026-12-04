@@ -5933,3 +5933,21 @@ test('catalog recovery retains keyboard retry focus without stealing later navig
   t.events.pagehide();
  }
 });
+
+test('global search ranks the exact series and keeps its catalog and request action on the same card',async()=>{
+ const series={Id:'66666666666646668666666666666666',Type:'Series',Name:'Look Around You',ProductionYear:2002,ProviderIds:{Tmdb:'2494'}};
+ const t=setupLegacy({apiResponse:u=>{
+  if(u.pathname.endsWith('/Items')&&u.searchParams.has('SearchTerm'))return jsonReply({Items:[{...series,Id:'88888888888848888888888888888888',Name:'Look Around You Again',ProviderIds:{Tmdb:'999'}},series],TotalRecordCount:2});
+  if(u.pathname==='/Bluefin/Web/Discovery/Search'&&u.searchParams.get('scope')==='all')return jsonReply({results:[{id:'77777777777747778777777777777777',kind:'series',tmdbId:2494,title:'Look Around You',actions:[{id:'aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa',label:'Request'}]}]});
+  if(u.pathname==='/Bluefin/Catalog/Search')return jsonReply({results:u.searchParams.get('kind')==='series'?[{id:{kind:'tmdbSeries',value:2494},title:'Look Around You',year:2002}]:[]});
+ }});
+ await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
+ await t.ui.startSearch('Look Around You');
+ const model=t.ui.state.route.combinedWindow,match=model.at(0);
+ assert.equal(match.title,'Look Around You');assert.equal(match.entries.length,3);assert.equal(match.first.priority,0);
+ assert.equal(model.at(1).title,'Look Around You Again');
+ assert(findElement(t.root,e=>e.tagName==='SUMMARY'&&e.textContent==='3 sources'));
+ const request=findElement(t.root,e=>e.dataset.focusKey==='public-title|TV show|77777777777747778777777777777777');
+ await request.listeners.click();assert(findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Request'));
+ t.events.pagehide();
+});
