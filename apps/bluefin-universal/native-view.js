@@ -1775,6 +1775,7 @@ async function loadRoute(onUsable){
  if(route.kind==='local_music'||route.kind==='local_search'){state.rows=route.kind==='local_search'?localOwner().search(state.localQuery).map(localItem):localItems();state.shelves=[];return;}
  if(route.kind==='youtube_source')return loadYouTubeSourceRoute(route,controller);
  if(route.kind.startsWith('free_'))return loadFreeRoute(route,controller);
+ if(!user&&route.kind==='public_category'&&route.title==='Live TV')return loadPublicLive(route,controller.signal,current);
  if(['home','music','catalog'].includes(route.kind))freeLibraries?.refresh().catch(()=>{});
  if(!user&&!['search','public-detail','sports','sports_detail','sports_discovery'].includes(route.kind))return;
  state.rows=[];state.shelves=[];state.featured=null;state.error='';route.loading=true;
@@ -2293,7 +2294,7 @@ function publicDirectoryCard(channel){
  }
  station.append(mark,node('h3',channel.name),node('p',channel.description,'secondary'),action('Watch '+channel.name,()=>playPublicLive(channel.id),'primary','play'));
  const listings=node('div','Programme listings unavailable','public-guide-listings');listings.dataset.publicGuide=channel.id;
- const sources=node('details',undefined,'public-guide-source');sources.append(node('summary','Channel source'),node('small',channel.credit,'secondary'),freeLink('Broadcaster',channel.sourceUrl),freeLink('Broadcast rights and removal policy',channel.licenseUrl));
+ const sources=node('details',undefined,'public-guide-source');sources.append(node('summary','Channel source'),node('small',channel.credit,'secondary'),freeLink('Broadcaster',channel.sourceUrl),freeLink('License and use terms',channel.licenseUrl));
  card.append(station,listings,sources);return card;
 }
 function watchPublicGuide(section,route){
@@ -2398,12 +2399,7 @@ function openPublicBrowse(tab='Home'){
  state.route=state.tab==='Home'?{kind:'public_home'}:state.tab==='Sports'?{kind:'sports',title:'Sports'}:{kind:'public_category',title:state.tab};
  state.back=[];state.rows=[];state.shelves=[];state.featured=null;state.search=null;state.query='';state.error='';state.notice='';
  render();
- if(state.tab==='Sports')return loadRoute();
- if(state.tab==='Live TV'){
-  const route=state.route,epoch=state.epoch,session=state.session,controller=routeController=new AbortController();
-  const current=()=>{assertLive(epoch,session);if(route!==state.route||controller!==routeController||controller.signal.aborted)throw aborted();};
-  return loadPublicLive(route,controller.signal,current);
- }
+ if(state.tab==='Sports'||state.tab==='Live TV')return loadRoute();
 }
 async function searchPublicCatalog(query='',scope='all'){
  assertLive();

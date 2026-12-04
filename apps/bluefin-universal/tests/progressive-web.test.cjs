@@ -3866,16 +3866,16 @@ test('live guide clock updates visible elapsed time without replacing focused pr
  assert.equal(first.style.getPropertyValue('--guide-elapsed-percent'),'50%');
  assert.equal(second.style.getPropertyValue('--guide-elapsed-percent'),'0%');
  assert.equal(first.getAttribute('aria-current'),'time');first.focus();
- const timer=[...intervals.values()].find(x=>x.delay===30000);assert(timer);
+ const tick=()=>{const clocks=[...intervals.values()].filter(timer=>timer.delay===30000);assert(clocks.length);for(const timer of clocks)timer.callback();};
  const requests=t.requests.length;
- now=Date.parse('2026-11-28T13:15:00Z');timer.callback();
+ now=Date.parse('2026-11-28T13:15:00Z');tick();
  assert.equal(grid.style.getPropertyValue('--guide-now-offset'),'180px');
  assert.equal(first.style.getPropertyValue('--guide-elapsed-percent'),'100%');
  assert.equal(second.style.getPropertyValue('--guide-elapsed-percent'),'25%');
  assert.equal(second.getAttribute('aria-current'),'time');assert.equal(first.getAttribute('aria-current'),'false');
  assert.equal(document.activeElement,first);assert.equal(findElement(grid,e=>e.dataset.focusKey===first.dataset.focusKey),first);
  for(const [at,offset,fill]of [['2026-11-28T12:29:59Z','0px','0%'],['2026-11-28T15:30:01Z','720px','100%']]){
-  now=Date.parse(at);timer.callback();assert.equal(marker.hidden,true);
+  now=Date.parse(at);tick();assert.equal(marker.hidden,true);
   assert.equal(grid.style.getPropertyValue('--guide-now-offset'),offset);
   assert.equal(first.style.getPropertyValue('--guide-elapsed-percent'),fill);
  }
@@ -4577,7 +4577,7 @@ test('released free TV browses and plays anonymously without Wasm or account rep
  assert.equal(t.video.src,'https://streams.prd.commavservices.eu/live/ebs/index.m3u8');
  const requests=t.requests.length;await t.ui.reportProgress('started');await t.ui.reportProgress('progress');
  assert.equal(t.requests.length,requests);
- assert(t.requests.every(r=>(new URL(r.url).pathname.endsWith('/assets/public-live.json')||new URL(r.url).pathname==='/Bluefin/Public/v1/read'&&JSON.parse(r.options.body).operation==='publicLiveDirectoryBrowse')&&r.options.credentials==='omit'&&!r.options.headers?.Authorization));
+ assert(t.requests.every(r=>(new URL(r.url).pathname.endsWith('/assets/public-live.json')||new URL(r.url).pathname==='/Bluefin/Public/v1/read'&&['publicLiveDirectoryBrowse','publicLiveGuide'].includes(JSON.parse(r.options.body).operation))&&r.options.credentials==='omit'&&!r.options.headers?.Authorization));
  await t.ui.stopPlayback();assert.equal(t.video.src,'');assert.equal(t.ui.state.player,null);
 });
 test('connected free TV never requests a library plan or reports public viewing',async()=>{
@@ -5346,6 +5346,30 @@ function publicDirectoryPageFixture(start=0,total=200){
  return {schema:1,providerId:'iptv-org',items,nextCursor:start+items.length<total?'iptv:'+(start+items.length)+':'+'a'.repeat(16):null,
   total,sourceUrl:'https://iptv-org.github.io/',notice:'Broadcaster rights and regional restrictions apply.'};
 }
+test('signed-out channel search submits its filter and retains it on the next public guide page',async ctx=>{
+ const calls=[];
+ const t=setup({apiResponse:(url,options)=>{
+  if(url.pathname!=='/Bluefin/Public/v1/read')return;
+  const input=JSON.parse(options.body);
+  if(input.operation==='publicLiveGuide')return jsonReply({programs:[]});
+  assert.equal(input.operation,'publicLiveDirectoryBrowse');calls.push(input);
+  const page=publicDirectoryPageFixture(input.cursor?Number(input.cursor.split(':')[1]):0,80);
+  if(input.query)page.items.forEach(row=>{row.name=input.query+' '+row.name;});
+  return jsonReply(page);
+ }});
+ ctx.after(()=>t.events.pagehide());await t.ui.openPublicBrowse('Live TV');
+ const query=findElement(t.root,node=>node.placeholder==='Search channels and categories');
+ assert(query);query.value='ABC News Live';
+ const form=findElement(t.root,node=>node.tagName==='FORM'&&node.children.includes(query));
+ form.onsubmit({preventDefault(){}});
+ await until(()=>t.ui.state.route.directoryWindow?.at(0)?.name==='ABC News Live Public channel 0');
+ const window=t.ui.state.route.directoryWindow;
+ window.ensure(40,80);await Promise.all([...window.pending.values()]);
+ assert.equal(window.at(79).name,'ABC News Live Public channel 79');
+ assert.deepEqual(calls.map(row=>[row.query||'',row.cursor||'']),[
+  ['',''],['ABC News Live',''],['ABC News Live','iptv:40:'+'a'.repeat(16)]]);
+ assert.equal(t.ui.state.session,null);
+});
 test('anonymous Live TV exposes a four-page public directory and rehydrates evicted real cursor ranges',async ctx=>{
  const t=setup({apiResponse:(url,options)=>{
   if(url.pathname!=='/Bluefin/Public/v1/read')return;
