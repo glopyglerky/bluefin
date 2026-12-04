@@ -56,6 +56,20 @@ import XCTest
         XCTAssertTrue(all.first?.subtitle.contains("2002") == true)
     }
 
+    func testCatalogQueriesRecognizeReleaseYearsAndPreserveNumericTitles() {
+        for input in ["Stella 2005", "Stella (2005)"] {
+            let term = CatalogSearchTerm(input, currentYear: 2026)
+            XCTAssertEqual(term.title, "Stella")
+            XCTAssertEqual(term.year, 2005)
+        }
+        for title in ["1984", "2012", "Blade Runner 2049", "2001: A Space Odyssey"] {
+            XCTAssertEqual(CatalogSearchTerm(title, currentYear: 2026).title, title)
+        }
+        let film = CatalogHit.library(.init(Id: "a", Name: "Wonder Woman 1984", Type: "Movie", ProductionYear: 2020))
+        let work = CatalogWork(hits: [film], ids: [:])
+        XCTAssertTrue(CatalogSearchTerm("Wonder Woman 1984", currentYear: 2026).includes(work))
+    }
+
     func testGuestSearchSkipsAccountOnlyLanesAndFacets() async {
         let store = LibraryStore()
         store.session = nil

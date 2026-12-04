@@ -1,5 +1,23 @@
 import SwiftUI
 
+struct CatalogSearchTerm {
+    let input: String
+    let title: String
+    let year: Int?
+    init(_ input: String, currentYear: Int = Calendar.current.component(.year, from: Date())) {
+        self.input = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let range = self.input.range(of: #"\s+(?:\([0-9]{4}\)|[0-9]{4})$"#, options: .regularExpression)
+        if let range, let value = Int(self.input[range].filter(\.isNumber)),
+           (1870...(currentYear + 1)).contains(value) {
+            title = String(self.input[..<range.lowerBound]); year = value
+        } else { title = self.input; year = nil }
+    }
+    func includes(_ work: CatalogWork) -> Bool {
+        guard let year else { return true }
+        return work.hits.contains { $0.year == year || CatalogHit.normalize($0.title) == CatalogHit.normalize(input) }
+    }
+}
+
 struct HostedCatalogPage: Decodable, Sendable {
     struct Title: Decodable, Sendable {
         struct Identifier: Decodable, Sendable { let kind: String; let value: Int }
@@ -514,7 +532,8 @@ private struct CombinedCatalogPage: View {
     @State private var loaded = false
     @State private var yearFilter: Int?
 
-    private var request: UnifiedSearchRequest { .init(query: query, filters: filters) }
+    private var term: CatalogSearchTerm { .init(query) }
+    private var request: UnifiedSearchRequest { .init(query: term.title, filters: filters) }
     private var cardWidth: CGFloat {
         #if os(tvOS)
         250
@@ -523,11 +542,15 @@ private struct CombinedCatalogPage: View {
         #endif
     }
     var body: some View {
-        let all = CatalogWork.grouped(model.hits, query: query, sort: sort, sourceRanks: model.sourceRanks)
+        let parsed = term
+        let all = CatalogWork.grouped(model.hits, query: parsed.title, sort: sort, sourceRanks: model.sourceRanks)
+            .filter(parsed.includes)
         let years = Set(all.flatMap { $0.hits.compactMap(\.year) }).sorted(by: >)
         let works = all.filter { work in yearFilter == nil || work.hits.contains { $0.year == yearFilter } }
         Group {
-            if !shelf && !filters.libraryOnly && scope.includesCatalog && years.count > 1 {
+            if let year = parsed.year {
+                Text("Release year " + String(year)).font(.caption).foregroundStyle(.secondary)
+            } else if !shelf && !filters.libraryOnly && scope.includesCatalog && years.count > 1 {
                 Picker("Release year", selection: $yearFilter) {
                     Text("All years").tag(Int?.none)
                     ForEach(years, id: \.self) { year in Text(String(year)).tag(Optional(year)) }
