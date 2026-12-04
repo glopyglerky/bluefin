@@ -1542,6 +1542,7 @@ end sub
 ' A single native Poster bounds texture memory and retires its authenticated
 ' HTTP agent whenever the account/view stops showing media. Never use token URLs.
 sub clearArtwork()
+    stationGuideStop()
     m.artDebounce.control = "stop"
     m.pendingArtwork = invalid
     m.artItemId = ""
@@ -1551,7 +1552,6 @@ sub clearArtwork()
 end sub
 sub prepareArtwork()
     clearArtwork()
-    stationGuideStop()
     for each action in m.actions
         if action.station <> invalid
             m.list.itemSize = [535,64]
