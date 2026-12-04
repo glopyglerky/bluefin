@@ -47,7 +47,7 @@ struct UnifiedSearchFilters: Hashable, Sendable {
         [studioID, tag, collectionID, genre].compactMap { $0 }.count +
         (watched == .all ? 0 : 1) + (favoritesOnly ? 1 : 0) + (year == nil ? 0 : 1)
     }
-    var libraryOnly: Bool { source == .library || hasFacets || sort != .relevance }
+    var libraryOnly: Bool { source == .library || hasFacets }
     func apply(to fields: inout [String: Any]) {
         sort.apply(to: &fields)
         if let id = studioID { fields["studioIds"] = [id] }
@@ -345,7 +345,7 @@ private extension LibraryStore {
         loading = false
     }
 
-    private static func fetch(_ request: UnifiedSearchRequest, lane: UnifiedSearchLane, start: Int, limit: Int,
+    static func fetch(_ request: UnifiedSearchRequest, lane: UnifiedSearchLane, start: Int, limit: Int,
                               store: LibraryStore, context: UUID) async throws -> ItemPage {
         try Task.checkCancellation()
         guard store.accountContext == context else { throw CancellationError() }
@@ -447,6 +447,7 @@ struct UnifiedSearchResults: View {
     }
     private var active: Bool { !query.isEmpty || filters.scope != .all || filters.libraryOnly }
     private var canSearchLibrary: Bool { store.canSearchLibrary }
+    private var combined: Bool { !query.isEmpty && !filters.libraryOnly }
     private var current: Bool {
         model.filters == filters && model.loadedContext == store.accountContext &&
         model.loadedQuery == query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -474,8 +475,10 @@ struct UnifiedSearchResults: View {
                         Text("This server supports relevance search. Other search orders are unavailable.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                } else if canSearchLibrary {
-                    HStack { Text("Sort"); Spacer(); Text("Relevance").foregroundStyle(.secondary) }
+                } else if combined {
+                    Picker("Sort", selection: $filters.sort) {
+                        ForEach(LibrarySearchSort.allCases.filter { $0 != .recentlyAdded }) { Text($0.title).tag($0) }
+                    }.accessibilityIdentifier("searchSort")
                 }
                 if canSearchLibrary {
                     Button { showFilters.toggle() } label: {
@@ -500,45 +503,32 @@ struct UnifiedSearchResults: View {
                         if let connect { Button("Connect a library", action: connect) }
                     }
                 }
-                if !store.preview && query.count >= 2 && !filters.libraryOnly {
-                    FreeLibrarySearchResults(query: query, scope: filters.scope)
-                    if filters.scope == .all || filters.scope == .tvShows {
-                        PublicTitleSearchSection(query: query, catalog: .television)
-                    }
-                    if filters.scope == .all || filters.scope == .movies {
-                        PublicTitleSearchSection(query: query, catalog: .film)
-                    }
+                if combined {
+                    CombinedCatalogResults(query: query, scope: filters.scope, sort: filters.sort)
                 }
-                if canSearchLibrary && current {
+                if !combined && canSearchLibrary && current {
                     ForEach(model.orderedLanes, id: \.self) { lane in
                         if let page = model.laneModels[lane] {
                             SearchLaneRows(title: lane.title, model: page) { item in result(item) }
                         }
                     }
                 }
-                if !store.preview && !filters.libraryOnly && filters.scope.includesArtists {
-                    PublicMusicSearchResults(query: query)
-                }
-                if canSearchLibrary && model.loading && !current { ProgressView("Searching library") }
-                if canSearchLibrary && !model.loading && current && model.isEmpty {
+                if !combined && canSearchLibrary && model.loading && !current { ProgressView("Searching library") }
+                if !combined && canSearchLibrary && !model.loading && current && model.isEmpty {
                     Text(filters.hasFacets ? "No titles match these refinements." : "No matching titles in your connected library or guide.")
                         .foregroundStyle(.secondary)
                 }
-                if canSearchLibrary && current && !query.isEmpty {
+                if !combined && canSearchLibrary && current && !query.isEmpty {
                     LocalAssistanceSearchSection(query: query, candidates: model.items + model.artists,
                                                  loadedContext: model.loadedContext)
                         .id(identity)
-                }
-                if !query.isEmpty && !filters.libraryOnly {
-                    if filters.scope.includesCatalog { ServerDiscoverySection(query: query, scope: filters.scope) }
-                    if filters.scope == .all || filters.scope == .music { ServerDiscoverySection(query: query, scope: .music) }
                 }
             } else {
                 SearchExploreSection()
             }
         }
         .id(identity)
-        .task(id: identity) { await model.load(query: query, store: store, filters: filters) }
+        .task(id: identity) { if !combined { await model.load(query: query, store: store, filters: filters) } }
         .task(id: showFilters ? store.accountContext : nil) {
             if showFilters { await model.loadFacets(store: store) }
         }
@@ -546,7 +536,7 @@ struct UnifiedSearchResults: View {
             if hasFacets { filters.source = .library }
         }
         .onChange(of: store.supportsExplicitSearchSort) { supported in
-            if !supported && !query.isEmpty { filters.sort = .relevance }
+            if !supported && !query.isEmpty && filters.libraryOnly { filters.sort = .relevance }
         }
         .onDisappear { model.cancel() }
     }
@@ -733,6 +723,7 @@ struct PublicCatalogExploreView: View {
     let showsNavigationTitle: Bool
     @State private var query = ""
     @State private var scope: UnifiedSearchScope
+    @State private var sort = LibrarySearchSort.relevance
 
     init(title: String = "Search", initialScope: UnifiedSearchScope = .all, showsNavigationTitle: Bool = true) {
         self.title = title
@@ -766,16 +757,10 @@ struct PublicCatalogExploreView: View {
                 }
                 if term.isEmpty { SearchExploreSection() }
                 if term.count >= 2 {
-                    FreeLibrarySearchResults(query: term, scope: scope)
-                    if scope == .all || scope == .tvShows {
-                        PublicTitleSearchSection(query: term, catalog: .television)
+                    Picker("Sort", selection: $sort) {
+                        ForEach(LibrarySearchSort.allCases.filter { $0 != .recentlyAdded }) { Text($0.title).tag($0) }
                     }
-                    if scope == .all || scope == .movies {
-                        PublicTitleSearchSection(query: term, catalog: .film)
-                    }
-                    if scope == .all || scope == .music {
-                        PublicMusicSearchResults(query: term)
-                    }
+                    CombinedCatalogResults(query: term, scope: scope, sort: sort)
                 }
             }
             .listRowBackground(BluefinStyle.background)
@@ -1056,7 +1041,7 @@ struct PublicTitleSearchView: View {
     }
 }
 
-private enum PublicTitleCatalog {
+enum PublicTitleCatalog: String {
     case television, film
 
     var operation: String { self == .television ? "publicTvSearch" : "publicFilmSearch" }
@@ -1065,7 +1050,7 @@ private enum PublicTitleCatalog {
     var icon: String { self == .television ? "tv" : "film" }
 }
 
-private struct PublicTitleSearchSection: View {
+enum PublicTitleSearch {
     struct Page: Decodable, Sendable { let results: [Title] }
     struct Title: Decodable, Identifiable, Sendable {
         var id: URL { sourceUrl }
@@ -1092,108 +1077,9 @@ private struct PublicTitleSearchSection: View {
         }
     }
 
-    let query: String
-    let catalog: PublicTitleCatalog
-    @EnvironmentObject private var store: LibraryStore
-    @State private var assistanceSelection: Title?
-    @State private var page: Page?
-    @State private var failed = false
-    @State private var retry = 0
-    @State private var completedQuery = ""
-    private var term: String { String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160)) }
-
-    private func assistanceItem(_ item: Title) -> MediaItem {
-        LocalGroundedInput.publicItem(identity: item.sourceUrl.absoluteString, title: item.title,
-            description: item.description, kind: catalog == .film ? "Movie" : "Series", year: item.year)
-    }
-
-    var body: some View {
-        Group {
-            if term.count >= 2 {
-                Section(catalog.heading) {
-                    if completedQuery != term {
-                        ProgressView("Searching \(catalog.heading.lowercased())")
-                    } else if failed {
-                        Text("Could not load \(catalog.provider) results.").foregroundStyle(.secondary)
-                        Button("Retry \(catalog.heading.lowercased())") {
-                            completedQuery = ""
-                            retry += 1
-                        }
-                    } else if let page, page.results.isEmpty {
-                        Text("No matches from \(catalog.provider).").foregroundStyle(.secondary)
-                    } else if let page {
-                        ForEach(page.results) { item in
-                            NavigationLink {
-                                PublicTitleProviderChoices(
-                                catalogID: item.sourceUrl.lastPathComponent,
-                                kind: catalog == .film ? "movie" : "series",
-                                initialEvidence: item.libraryEvidence,
-                                title: item.title,
-                                subtitle: [item.description ?? item.year, catalog.provider].compactMap { $0 }.joined(separator: " · "),
-                                artwork: item.artwork,
-                                artworkCredit: item.artworkCredit,
-                                overview: item.description,
-                                initialLinks: item.links ?? [],
-                                icon: catalog.icon
-                                )
-                            } label: {
-                                HStack(spacing: 14) {
-                                    AsyncImage(url: item.artwork) { image in image.resizable().scaledToFill() }
-                                    placeholder: { Image(systemName: catalog.icon).foregroundStyle(.secondary) }
-                                        .frame(width: 46, height: 64).clipped().accessibilityHidden(true)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(item.title).font(.headline)
-                                        Text([item.year, catalog.provider].compactMap { $0 }.joined(separator: " · "))
-                                            .font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if completedQuery == term, !failed, let page, !page.results.isEmpty {
-                    LocalAssistanceSearchSection(query: query,
-                        candidates: page.results.prefix(12).map(assistanceItem),
-                        loadedContext: store.accountContext, openItem: { selected in
-                            assistanceSelection = page.results.first { assistanceItem($0).Id == selected.Id }
-                        })
-                        .id(term)
-                }
-            }
-        }
-        .sheet(item: $assistanceSelection) { item in
-            BluefinNavigation {
-                PublicTitleProviderChoices(catalogID: item.sourceUrl.lastPathComponent,
-                    kind: catalog == .film ? "movie" : "series", initialEvidence: item.libraryEvidence,
-                    title: item.title, subtitle: [item.year, catalog.provider].compactMap { $0 }.joined(separator: " · "),
-                    artwork: item.artwork, artworkCredit: item.artworkCredit, overview: item.description,
-                    initialLinks: item.links ?? [], icon: catalog.icon)
-            }
-        }
-        .onChange(of: store.accountContext) { _ in assistanceSelection = nil }
-        .task(id: "\(retry):" + term) {
-            let requested = term
-            guard requested.count >= 2 else { page = nil; failed = false; completedQuery = ""; return }
-            do {
-                try await Task.sleep(nanoseconds: 650_000_000)
-                let response: Page = try await RustBridge.call(catalog.operation, fields: [
-                    "query": requested, "language": Locale.current.identifier.lowercased().replacingOccurrences(of: "_", with: "-")
-                ])
-                try Task.checkCancellation()
-                page = response
-                failed = false
-                completedQuery = requested
-            } catch is CancellationError {} catch {
-                guard !Task.isCancelled else { return }
-                page = nil
-                failed = true
-                completedQuery = requested
-            }
-        }
-    }
 }
 
-private struct PublicTitleProviderChoices: View {
+struct PublicTitleProviderChoices: View {
     struct Result: Decodable, Sendable {
         let links: [Destination]
         let description: String?
@@ -2441,7 +2327,7 @@ struct PublicMusicSearchResults: View {
     }
 }
 
-private enum PublicMusicSearchKind: String, CaseIterable {
+enum PublicMusicSearchKind: String, CaseIterable {
     case artist, releaseGroup, recording
 
     var heading: String {

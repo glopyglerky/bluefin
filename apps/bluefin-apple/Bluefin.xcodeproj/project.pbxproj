@@ -196,6 +196,7 @@
 		487AB037E5F03E465ED917B6 /* WatchCompanionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F593F80CA8D70A19A7254966 /* WatchCompanionTests.swift */; };
 		49446A73FFA372F97BFBE6AC /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DE689159E4853343AA651D0 /* LibraryStore.swift */; };
 		4A58F62C6B48576492A01C3F /* UnifiedSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */; };
+		AB7FE627ABD9F07911FF2C33 /* CombinedCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D3DE1CF6BCEAA103829ABB2 /* CombinedCatalog.swift */; };
 		4ACCA5EAB0065404A04759B1 /* NativeShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85C15446CBCC5BD594B4205 /* NativeShortcuts.swift */; };
 		4C375D894DAA9D5EA424D3F8 /* LocalGroundedAssistanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67E5171DF3C77A4D15615348 /* LocalGroundedAssistanceTests.swift */; };
 		4C534668F133F0AC756F0B40 /* UnifiedSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD4BCBF72AAF97F87A0DEA95 /* UnifiedSearchTests.swift */; };
@@ -211,6 +212,7 @@
 		517C93A7C21DC3B3E7AC45CF /* PreviewArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28DA06E996BD91035921718F /* PreviewArtwork.swift */; };
 		523A62C9B65E59BEA6223868 /* BluefinApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCB87ECD3A2D26C375F3D55C /* BluefinApp.swift */; };
 		5246175DF89AEFA224A98A23 /* UnifiedSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */; };
+		7318AA01D5E9C6C493C5B7E0 /* CombinedCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D3DE1CF6BCEAA103829ABB2 /* CombinedCatalog.swift */; };
 		5249FF520526EA97ACDE186F /* NativePasskey.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD1F053148704D7B74BAA3FA /* NativePasskey.swift */; };
 		5277E282FEE3812FB8EDCEDC /* NoticeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA793EB36B1D8E01F4C255B1 /* NoticeViews.swift */; };
 		529AA282411A16E9BDD579A6 /* FreeLibrariesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85208D22B660B2D69B462CE8 /* FreeLibrariesViews.swift */; };
@@ -362,6 +364,7 @@
 		936DE71483ABA894ABB2721A /* ArtworkPlan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D59C4B2DFE4275279AF06F4 /* ArtworkPlan.swift */; };
 		93A052358E73D0E7124DFCE3 /* PlaybackLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26DED8DE60C9EF16484D7401 /* PlaybackLifecycle.swift */; };
 		93A0A563ED11661A5C8EE3EF /* UnifiedSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */; };
+		BE97F4FDEE815091D8A3D9B6 /* CombinedCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D3DE1CF6BCEAA103829ABB2 /* CombinedCatalog.swift */; };
 		943CF056E3E493E06A74EF76 /* WidgetRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2D742B2E28DA043D85885BF /* WidgetRoute.swift */; };
 		9520C094B98B6F252705D22E /* SportsScores.swift in Sources */ = {isa = PBXBuildFile; fileRef = A36875178264392C752B6455 /* SportsScores.swift */; };
 		95C86639FC62D51296F1D460 /* LocalAssistanceViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A611B442B2A0E01834E3E28 /* LocalAssistanceViews.swift */; };
@@ -462,6 +465,7 @@
 		BA860347136C540387259ECE /* NativeAudioDSP.swift in Sources */ = {isa = PBXBuildFile; fileRef = E88CF800F2A3D9B8F0779C5B /* NativeAudioDSP.swift */; };
 		BBE7A17163ABC867008E6DD2 /* SportsDiscoveryFollowing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BC973441AA858C809F8E464 /* SportsDiscoveryFollowing.swift */; };
 		BC43E1A9FB934E909DC6942E /* UnifiedSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */; };
+		A284C85B32FC35F0504A2F9F /* CombinedCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D3DE1CF6BCEAA103829ABB2 /* CombinedCatalog.swift */; };
 		BC729A47E3C133BB268804E7 /* YouTubeCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F595A3A3BA3B74C4EE3E3094 /* YouTubeCatalogTests.swift */; };
 		BCCE5089AE9C13D7D2DF8CEE /* KaraokeContinuityAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D7322B01463782B4656C7DD /* KaraokeContinuityAudio.swift */; };
 		BE2EF35D2F2D56CE49C4AADE /* FreeImageViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DFF058A63EB218B58EE1758 /* FreeImageViewer.swift */; };
@@ -831,6 +835,7 @@
 		AD4BCBF72AAF97F87A0DEA95 /* UnifiedSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedSearchTests.swift; sourceTree = "<group>"; };
 		AFF2309B1CA75DF4B84355FB /* LiveGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveGuide.swift; sourceTree = "<group>"; };
 		B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedSearch.swift; sourceTree = "<group>"; };
+		2D3DE1CF6BCEAA103829ABB2 /* CombinedCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CombinedCatalog.swift; sourceTree = "<group>"; };
 		B1832D15539C2E2EA3C2B1EF /* KaraokePreparationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KaraokePreparationModels.swift; sourceTree = "<group>"; };
 		B230C2A7CD74F1A379951CF5 /* MusicServicesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicServicesTests.swift; sourceTree = "<group>"; };
 		B28593266A15D0DCF100B3A1 /* AudioQuality.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioQuality.swift; sourceTree = "<group>"; };
@@ -1174,6 +1179,7 @@
 				911CD34F2F74EB604EE981D6 /* UnifiedMusicLibrary.swift */,
 				405E135C539BF1ECA2A3462B /* UnifiedMusicLibraryView.swift */,
 				B05A1285A0067A18352B95F1 /* UnifiedSearch.swift */,
+				2D3DE1CF6BCEAA103829ABB2 /* CombinedCatalog.swift */,
 				C8408F8A6A7152DBA9996513 /* VideoOptions.swift */,
 				236D9E3552EA7D4F70308DC9 /* YouTubeCatalog.swift */,
 				2E7CA8142BF27D5448AD8712 /* YouTubeVideo.swift */,
@@ -1865,6 +1871,7 @@
 				53A7DE4C11E82D3ECF5E7A40 /* UnifiedMusicLibrary.swift in Sources */,
 				561EA8713388AAA4A3F362A7 /* UnifiedMusicLibraryView.swift in Sources */,
 				4A58F62C6B48576492A01C3F /* UnifiedSearch.swift in Sources */,
+				AB7FE627ABD9F07911FF2C33 /* CombinedCatalog.swift in Sources */,
 				08CE6F886C4971B999717F53 /* VideoOptions.swift in Sources */,
 				A15FC18F81D614B23AEB0758 /* WatchCompanion.swift in Sources */,
 				15F15D2E439296796A4CB06E /* YouTubeCatalog.swift in Sources */,
@@ -1992,6 +1999,7 @@
 				475A4ED2B065479CD43C22FF /* UnifiedMusicLibrary.swift in Sources */,
 				C5A5D85B8253C67B5EA31A62 /* UnifiedMusicLibraryView.swift in Sources */,
 				BC43E1A9FB934E909DC6942E /* UnifiedSearch.swift in Sources */,
+				A284C85B32FC35F0504A2F9F /* CombinedCatalog.swift in Sources */,
 				BEEF40A7258BA8E88F13E2D0 /* VideoOptions.swift in Sources */,
 				DE008E2D960E024E262F8937 /* WatchCompanion.swift in Sources */,
 				EE8FA80B2006809D0616E167 /* YouTubeCatalog.swift in Sources */,
@@ -2118,6 +2126,7 @@
 				1677C13E0538B25BA0945C46 /* UnifiedMusicLibrary.swift in Sources */,
 				9DE9B25F4A30040B373138DF /* UnifiedMusicLibraryView.swift in Sources */,
 				93A0A563ED11661A5C8EE3EF /* UnifiedSearch.swift in Sources */,
+				BE97F4FDEE815091D8A3D9B6 /* CombinedCatalog.swift in Sources */,
 				0945C116129C4BEBBC0D143C /* VideoOptions.swift in Sources */,
 				5B99817265569E81DC5C041D /* VisionPlatform.swift in Sources */,
 				D6CBD7EA980B10B476D7542F /* WatchCompanion.swift in Sources */,
@@ -2300,6 +2309,7 @@
 				214235D761B31DDA656C9E3D /* UnifiedMusicLibrary.swift in Sources */,
 				D93B1F98E890DE3AD8F4846D /* UnifiedMusicLibraryView.swift in Sources */,
 				5246175DF89AEFA224A98A23 /* UnifiedSearch.swift in Sources */,
+				7318AA01D5E9C6C493C5B7E0 /* CombinedCatalog.swift in Sources */,
 				39C8E62F36F70A6FA975D184 /* VideoOptions.swift in Sources */,
 				70BB1BFA18EB02A031CD67B9 /* WatchAPI.swift in Sources */,
 				DA9A166AED07EB84DB14BA76 /* WatchCompanion.swift in Sources */,

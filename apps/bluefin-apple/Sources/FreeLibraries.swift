@@ -50,7 +50,7 @@ struct FreeLibraryItem: Codable, Sendable, Identifiable {
         switch kind {
         case "audio": return "music.note"
         case "audiobook": return "books.vertical"
-        case "episode": return "tv"
+        case "episode", "series": return "tv"
         case "musicVideo": return "music.note.tv"
         case "book": return "book"
         case "image": return "photo"
@@ -63,6 +63,7 @@ struct FreeLibraryItem: Codable, Sendable, Identifiable {
         switch kind {
         case "audio", "audiobook": type = "Audio"
         case "episode": type = "Episode"
+        case "series": type = "Series"
         case "musicVideo": type = "MusicVideo"
         case "book": type = "Book"
         case "image": type = "Photo"

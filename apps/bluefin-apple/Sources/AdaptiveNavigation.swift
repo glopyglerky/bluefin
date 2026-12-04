@@ -816,38 +816,6 @@ private struct TVFeaturedItem: View {
     }
 }
 
-enum TVVideoLibraryKind {
-    case movies, shows
-    var title: String { self == .movies ? "Movies" : "TV Shows" }
-    var itemType: String { self == .movies ? "Movie" : "Series" }
-    var collectionType: String { self == .movies ? "movies" : "tvshows" }
-    var icon: String { self == .movies ? "film" : "tv" }
-}
-
-struct TVVideoLibrary: View {
-    @EnvironmentObject private var store: LibraryStore
-    let kind: TVVideoLibraryKind
-
-    var body: some View {
-        let collections = store.libraries.filter { $0.CollectionType == kind.collectionType }
-        ItemGrid(title: kind.title, parent: nil, includeItemTypes: kind.itemType, showsHeading: false)
-            .safeAreaInset(edge: .top) {
-                if collections.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 18) {
-                            ForEach(collections) { collection in
-                                MediaNavigationLink(destination: .collection(title: collection.title, parent: collection, types: kind.itemType)) {
-                                    Label(collection.title, systemImage: kind.icon)
-                                }.bluefinActionStyle()
-                            }
-                        }.padding(.horizontal, BluefinTVLayout.contentInset).padding(.vertical, 10)
-                    }.background(BluefinStyle.background).focusSection()
-                }
-            }
-            .background(BluefinBackground())
-    }
-}
-
 struct TVEpisodeShelf: View {
     @EnvironmentObject private var store: LibraryStore
     let parent: MediaItem

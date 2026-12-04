@@ -2218,7 +2218,7 @@ struct LibraryTabs: View {
             switch category {
             case .home: EmptyView()
             case .shows, .movies:
-                FreeMediaBrowseView(title: category.title, scope: category.searchScope)
+                CombinedLibraryView(title: category.title, scope: category.searchScope)
             case .sports, .liveTV: EmptyView()
             case .music: EmptyView()
             }
@@ -2237,18 +2237,8 @@ struct LibraryTabs: View {
             #endif
         case .sports:
             SportsDashboard(sports: store.sports)
-        case .shows:
-            #if os(tvOS)
-            TVVideoLibrary(kind: .shows)
-            #else
-            VideoCategoryView(category: .shows)
-            #endif
-        case .movies:
-            #if os(tvOS)
-            TVVideoLibrary(kind: .movies)
-            #else
-            VideoCategoryView(category: .movies)
-            #endif
+        case .shows, .movies:
+            CombinedLibraryView(title: category.title, scope: category.searchScope)
         case .liveTV:
             #if os(tvOS)
             LiveGuideView()
@@ -2517,30 +2507,6 @@ private struct NativeTabBarAccessory: ViewModifier {
     }
 }
 #endif
-
-private struct VideoCategoryView: View {
-    @EnvironmentObject private var store: LibraryStore
-    let category: BluefinCategory
-    private var collectionType: String { category == .movies ? "movies" : "tvshows" }
-    var body: some View {
-        let collections = store.libraries.filter { $0.CollectionType == collectionType }
-        ItemGrid(title: category.title, parent: nil, includeItemTypes: category.videoItemType)
-            .safeAreaInset(edge: .top) {
-                if collections.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
-                            ForEach(collections) { collection in
-                                MediaNavigationLink(destination: .collection(title: collection.title, parent: collection, types: category.videoItemType)) {
-                                    Text(collection.title)
-                                }.buttonStyle(.bordered)
-                            }
-                        }.padding(.horizontal, 24).padding(.vertical, 8)
-                    }.background(BluefinStyle.background)
-                }
-            }
-            .background(BluefinBackground())
-    }
-}
 
 struct HomeView: View {
     @EnvironmentObject private var store: LibraryStore
@@ -2931,23 +2897,24 @@ struct LibrariesView: View {
     @EnvironmentObject private var store: LibraryStore
     var body: some View {
         List {
-            Section("Collections") {
-                if store.preview {
-                    MediaNavigationLink(destination: .collection(title: "Sample movies", parent: nil, types: "Movie")) {
-                        Label("Sample movies", systemImage: "film")
-                    }
+            Section("Library") {
+                NavigationLink(destination: CombinedLibraryView(title: "All media", scope: .all)) {
+                    Label("All media", systemImage: "rectangle.stack")
                 }
-                ForEach(store.libraries) { library in
-                    MediaNavigationLink(destination: .collection(title: library.title, parent: library, types: nil)) {
-                        Label(library.title, systemImage: symbol(library.CollectionType)).padding(.vertical, 12)
-                    }
+                NavigationLink(destination: CombinedLibraryView(title: "Movies", scope: .movies)) {
+                    Label("Movies", systemImage: "film")
                 }
-                if !store.preview && store.libraries.isEmpty {
-                    if store.loading { ProgressView("Loading collections") }
-                    else if let problem = store.libraryProblem {
-                        Text(problem).foregroundStyle(.secondary)
-                        Button("Refresh library") { Task { await store.refresh() } }
-                    } else { Text("No libraries are available to this account.").foregroundStyle(.secondary) }
+                NavigationLink(destination: CombinedLibraryView(title: "TV Shows", scope: .tvShows)) {
+                    Label("TV Shows", systemImage: "tv")
+                }
+            }
+            Section {
+                NavigationLink("Source libraries") {
+                    List { ForEach(store.libraries) { library in
+                        MediaNavigationLink(destination: .collection(title: library.title, parent: library, types: nil)) {
+                            Label(library.title, systemImage: symbol(library.CollectionType))
+                        }
+                    } }.navigationTitle("Source libraries")
                 }
             }
             Section("More") {

@@ -6,6 +6,38 @@ import XCTest
 #endif
 
 @MainActor final class UnifiedSearchTests: XCTestCase {
+    func testCombinedSearchRanksExactTitlesAndKeepsAlternateSources() throws {
+        let library = CatalogHit.library(.init(Id: "ours", Name: "Stella", Type: "Series", ProductionYear: 2005,
+                                               ProviderIds: ["Tmdb": "101"]))
+        let discovered = CatalogHit.discovery(.init(id: "catalog", title: "Stella", overview: "", year: "2005",
+            kind: "series", availability: "available", tmdbId: 101, actions: [.init(id: "request", label: "Request")]))
+        let other = CatalogHit.library(.init(Id: "partial", Name: "Stella and Sam", Type: "Series", ProductionYear: 2011))
+        let movie = CatalogHit.library(.init(Id: "film", Name: "Stella", Type: "Movie", ProductionYear: 2005))
+        let later = CatalogHit.library(.init(Id: "different-year", Name: "Stella", Type: "Series", ProductionYear: 2012))
+        let hits = [other, discovered, movie, later, library, library]
+        let rows = CatalogWork.grouped(hits, query: "stella", sort: .relevance)
+        XCTAssertEqual(rows.count, 4)
+        XCTAssertEqual(rows.last?.first.title, "Stella and Sam")
+        let series = try XCTUnwrap(rows.first { $0.first.id == library.id })
+        XCTAssertEqual(series.hits.map(\.id), [library.id, discovered.id])
+        XCTAssertEqual(rows.map(\.id), CatalogWork.grouped(Array(hits.reversed()), query: "stella", sort: .relevance).map(\.id))
+        XCTAssertEqual(CatalogWork.grouped(hits, query: "", sort: .newestReleased).first?.id, later.id)
+    }
+
+    func testCombinedSearchKeepsConflictingIDsApartAndJoinsTranslatedNames() {
+        func series(_ id: String, _ name: String, _ providers: [String: String]) -> CatalogHit {
+            .library(.init(Id: id, Name: name, Type: "Series", ProductionYear: 2002, ProviderIds: providers))
+        }
+        let a = series("a", "Look Around You", ["Imdb": "tt1234567"])
+        let b = series("b", "Translated title", ["Tmdb": "901"])
+        let bridge = series("c", "Another title", ["Imdb": "tt1234567", "Tmdb": "901"])
+        let duplicate = series("d", "Look Around You", ["Imdb": "tt7654321"])
+        let uncertain = series("e", "Look Around You", [:])
+        let rows = CatalogWork.grouped([uncertain, duplicate, bridge, b, a], query: "look around you", sort: .relevance)
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertTrue(rows.contains { Set($0.hits.map(\.id)) == Set([a.id, b.id, bridge.id]) })
+    }
+
     func testGuestSearchSkipsAccountOnlyLanesAndFacets() async {
         let store = LibraryStore()
         store.session = nil

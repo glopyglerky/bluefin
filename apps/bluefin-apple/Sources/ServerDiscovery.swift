@@ -4,6 +4,7 @@ struct ServerDiscoveryCapability: Decodable { let search: Bool; let requests: Bo
 struct ServerDiscoveryPage: Decodable { let results: [ServerDiscoveryItem]; let page: Int; let totalPages: Int }
 struct ServerDiscoveryItem: Decodable, Identifiable {
     let id: String; let title: String; let overview: String; let year: String?; let kind: String; let availability: String
+    let tmdbId: Int?
     let actions: [ServerDiscoveryAction]
 }
 struct ServerDiscoveryAction: Decodable, Identifiable { let id: String; let label: String }
@@ -13,67 +14,7 @@ struct ServerActionForm: Decodable {
 }
 struct ServerActionReceipt: Decodable { let status: String; let message: String }
 
-/// Server-enabled generic results. Provider settings and processing stay on the server.
-struct ServerDiscoverySection: View {
-    let query: String
-    var scope = UnifiedSearchScope.all
-    @EnvironmentObject private var store: LibraryStore
-    @State private var items: [ServerDiscoveryItem] = []
-    @State private var enabled = false
-    @State private var page = 0
-    @State private var totalPages = 0
-    @State private var busy = false
-    @State private var failure: String?
-    @State private var generation = UUID()
-    private var account: String { TrailersAccount.identity(store.session) + "|" + store.accountContext.uuidString }
-    private var heading: String { scope == .music ? "Music catalog" : "Discover" }
-    var body: some View {
-        Group {
-            if enabled {
-                Section(heading) {
-                    ForEach(items) { item in
-                        NavigationLink(destination: ServerDiscoveryDetail(item: item)) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(item.title).font(.headline)
-                                Text([item.year, item.kind == "series" ? "TV show" : item.kind.capitalized].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    if busy { ProgressView("Searching connected catalog") }
-                    if let failure { Text(failure).foregroundStyle(.secondary); Button("Try again") { Task { await load(more: false) } } }
-                    if !busy && items.isEmpty && failure == nil { Text("No matching catalog titles.").foregroundStyle(.secondary) }
-                    if page < totalPages { Button("More catalog results") { Task { await load(more: true) } }.disabled(busy) }
-                    Text("Catalog results do not establish playback access. Your server controls available actions.").font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-        }.task(id: query + "|" + scope.rawValue + "|" + account) { await load(more: false) }
-    }
-    @MainActor private func load(more: Bool) async {
-        guard let session = store.session, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { items = []; enabled = false; return }
-        let identity = account; let request = UUID(); generation = request; busy = true; failure = nil
-        if !more { items = []; page = 0; totalPages = 0; enabled = false }
-        defer { if generation == request { busy = false } }
-        do {
-            if !more {
-                try await Task.sleep(nanoseconds: 250_000_000); try Task.checkCancellation()
-                let capabilities: BluefinCapabilities = try await RustBridge.call("bluefinCapabilities", session: session)
-                guard !Task.isCancelled, generation == request, identity == account else { return }
-                guard capabilities.protocolVersion == 1, capabilities.discovery?.search == true else { enabled = false; return }
-                enabled = true
-            }
-            let response: ServerDiscoveryPage = try await RustBridge.call("serverDiscoverySearch", session: session, fields: ["query": query, "scope": scope.rawValue, "page": more ? page + 1 : 1])
-            try Task.checkCancellation(); guard !Task.isCancelled, generation == request, identity == account else { return }
-            let existing = Set(items.map(\.id)); items += response.results.filter { !existing.contains($0.id) }
-            page = response.page; totalPages = response.totalPages
-        } catch is CancellationError {} catch {
-            guard !Task.isCancelled, generation == request, identity == account else { return }
-            if error.localizedDescription.contains("404") { enabled = false; items = [] }
-            else if enabled { failure = error.localizedDescription }
-        }
-    }
-}
-
-private struct ServerDiscoveryDetail: View {
+struct ServerDiscoveryDetail: View {
     let item: ServerDiscoveryItem
     @EnvironmentObject private var store: LibraryStore
     @State private var selected: ServerDiscoveryAction?
