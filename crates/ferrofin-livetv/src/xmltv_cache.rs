@@ -80,6 +80,17 @@ impl XmlTvCache {
         Some(self.cache_dir.join(CACHE_SUBDIR).join(format!("{id}.xml")))
     }
 
+    /// Whether this tuner previously delivered a regional guide. A temporarily missing
+    /// device authorization must not evict that tuner's valid cached airings.
+    pub(crate) async fn has_document(&self, id: &str) -> bool {
+        let Some(path) = self.cache_file(id) else {
+            return false;
+        };
+        tokio::fs::metadata(path)
+            .await
+            .is_ok_and(|meta| meta.is_file())
+    }
+
     /// [`cache_file`](Self::cache_file) for a known GUID, for tests.
     #[cfg(test)]
     pub(crate) fn cache_file_for_test(&self, id: &str) -> PathBuf {
@@ -103,13 +114,39 @@ impl XmlTvCache {
         let Some(cache_file) = info.id.as_deref().and_then(|id| self.cache_file(id)) else {
             return self.download_unnamed(path).await;
         };
-        if cache_is_fresh(&cache_file, MAX_CACHE_AGE).await
-            && let Ok(document) = XmlTvDocument::open(&cache_file).await
-        {
+        // Different tuners refresh at different offsets within the vendor's 20–28 hour window.
+        // Keep rotating authorization out of the failure record.
+        let vendor = crate::hdhomerun::is_vendor_guide(path);
+        let key = if vendor {
+            info.id.as_deref().unwrap_or(path)
+        } else {
+            path
+        };
+        let fresh = if vendor {
+            tokio::fs::metadata(&cache_file)
+                .await
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .is_some_and(|modified| {
+                    let generation = modified
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default();
+                    let jitter = ferrofin_common::extensions::get_md5(&format!(
+                        "{key}:{}",
+                        generation.as_nanos()
+                    ));
+                    let ttl =
+                        Duration::from_secs(20 * 3600 + (jitter.as_u128() % (8 * 3600)) as u64);
+                    modified.elapsed().unwrap_or_default() < ttl
+                })
+        } else {
+            cache_is_fresh(&cache_file, MAX_CACHE_AGE).await
+        };
+        if fresh && let Ok(document) = XmlTvDocument::open(&cache_file).await {
             return Ok(document);
         }
 
-        if crate::fetch::is_http(path) && self.failed_recently(path) {
+        if crate::fetch::is_http(path) && self.failed_recently(key) {
             return match XmlTvDocument::open(&cache_file).await {
                 Ok(document) => Ok(document),
                 Err(_) => Err(ServiceError::Backend(format!(
@@ -121,12 +158,11 @@ impl XmlTvCache {
 
         match self.download_to(path, &cache_file).await {
             Ok(document) => {
-                self.failure_record().remove(path);
+                self.failure_record().remove(key);
                 Ok(document)
             }
             Err(err) => {
-                self.failure_record()
-                    .insert(path.to_owned(), Instant::now());
+                self.failure_record().insert(key.to_owned(), Instant::now());
                 match XmlTvDocument::open(&cache_file).await {
                     Ok(document) => {
                         tracing::warn!(

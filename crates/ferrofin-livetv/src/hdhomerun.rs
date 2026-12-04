@@ -25,3 +25,11 @@ pub mod udp_stream;
 pub use host::{HDHR_CHANNEL_ID_PREFIX, HdHomerunHost, LegacyUdpPlan, is_legacy_tuner};
 pub use manager::{HdHomerunSession, channel_commands, legacy_channel_commands};
 pub use types::{DiscoverResponse, LineupChannel};
+
+/// SiliconDust's regional schedule for the tuner named by its rotating DeviceAuth.
+pub(crate) const XMLTV_ENDPOINT: &str = "https://api.hdhomerun.com/api/xmltv";
+
+pub(crate) fn is_vendor_guide(url: &str) -> bool {
+    url.strip_prefix(XMLTV_ENDPOINT)
+        .is_some_and(|query| query.starts_with("?DeviceAuth="))
+}

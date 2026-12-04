@@ -52,6 +52,9 @@ pub struct EpgChannel {
 pub struct TunerChannel {
     /// The external channel id — `ChannelInfo.Id`.
     pub id: String,
+    /// Earlier releases used the stream-derived M3U key for all guide rows.
+    /// Retain it for existing manual mappings and recording programme IDs.
+    pub legacy_id: Option<String>,
     /// The playlist's `tvg-id`/`channel-id` — `ChannelInfo.TunerChannelId`.
     pub tuner_channel_id: String,
     /// The channel number.
@@ -221,6 +224,31 @@ impl EpgChannelData {
         data
     }
 
+    /// A device-supplied regional feed can repeat one callsign across several subchannels.
+    /// Prefer an empty slot over assigning a sibling station's schedule.
+    pub fn for_regional_guide(channels: &[EpgChannel]) -> Self {
+        let mut data = Self::new(channels);
+        let mut numbers = HashMap::new();
+        let mut names = HashMap::new();
+        for channel in channels {
+            let number = ordinal_ignore_case_key(&channel.number);
+            if numbers
+                .insert(number.clone(), &channel.id)
+                .is_some_and(|id| id != &channel.id)
+            {
+                data.by_number.remove(&number);
+            }
+            let name = ordinal_ignore_case_key(&normalize_name(&channel.name));
+            if names
+                .insert(name.clone(), &channel.id)
+                .is_some_and(|id| id != &channel.id)
+            {
+                data.by_name.remove(&name);
+            }
+        }
+        data
+    }
+
     /// The channel with this id, if any.
     #[must_use]
     pub fn by_id(&self, id: &str) -> Option<&EpgChannel> {
@@ -272,6 +300,12 @@ pub fn epg_channel_for_tuner_channel<'a>(
         if let Some(found) = epg.by_id(key) {
             return Some(found);
         }
+    }
+
+    if let Some(legacy) = &tuner.legacy_id
+        && let Some(found) = epg.by_id(mapped_channel(legacy, mappings))
+    {
+        return Some(found);
     }
 
     if !tuner.tuner_channel_id.trim().is_empty() {
@@ -441,6 +475,7 @@ mod tests {
             tuner_channel_id: String::new(),
             number: String::new(),
             name: "kanal-ö".to_owned(),
+            legacy_id: None,
             tuner_host_id: "t1".to_owned(),
         };
         assert_eq!(
@@ -508,6 +543,7 @@ mod tests {
             tuner_channel_id: "parity1".into(),
             number: "1".into(),
             name: "Tvg".into(),
+            legacy_id: None,
             tuner_host_id: "t".into(),
         };
         assert_eq!(
@@ -524,6 +560,7 @@ mod tests {
             tuner_channel_id: "parity1".into(),
             number: "1".into(),
             name: "Parity One".into(),
+            legacy_id: None,
             tuner_host_id: "t".into(),
         };
         assert_eq!(
@@ -540,6 +577,7 @@ mod tests {
             tuner_channel_id: "no-such-tvg".into(),
             number: "7".into(),
             name: "Whatever".into(),
+            legacy_id: None,
             tuner_host_id: "t".into(),
         };
         assert_eq!(
@@ -553,6 +591,7 @@ mod tests {
             tuner_channel_id: "no-such-tvg".into(),
             number: "3".into(),
             name: "BBC - One".into(),
+            legacy_id: None,
             tuner_host_id: "t".into(),
         };
         assert_eq!(
@@ -572,6 +611,7 @@ mod tests {
             tuner_channel_id: "parity1".into(),
             number: "1".into(),
             name: "Parity One".into(),
+            legacy_id: None,
             tuner_host_id: "t".into(),
         };
         // Unmapped: the tvg-id arm wins.
@@ -595,6 +635,7 @@ mod tests {
             tuner_channel_id: "parity1".into(),
             number: "1".into(),
             name: "Parity One".into(),
+            legacy_id: None,
             tuner_host_id: "t".into(),
         };
         let row = tuner_channel_mapping(&tuner, &[], &data);

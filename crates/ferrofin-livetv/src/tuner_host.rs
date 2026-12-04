@@ -137,6 +137,15 @@ pub trait TunerHost: Send + Sync {
     /// configured tuner.
     async fn get_channels(&self, tuner: &TunerHostInfo) -> Result<Vec<TunerChannel>, ServiceError>;
 
+    /// Regional XMLTV supplied by this tuner when its administrator has not assigned a provider.
+    /// The address can contain a rotating credential and must never enter the stored configuration.
+    async fn regional_guide_url(
+        &self,
+        _tuner: &TunerHostInfo,
+    ) -> Result<Option<String>, ServiceError> {
+        Ok(None)
+    }
+
     /// `IConfigurableTunerHost.Validate` — reject (or enrich) a tuner host
     /// before it is saved. The default accepts anything, which is what a host
     /// that does not implement `IConfigurableTunerHost` does.

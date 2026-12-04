@@ -540,6 +540,9 @@ impl ReqwestFetcher {
         deadline: Deadline,
     ) -> Result<reqwest::Response, ServiceError> {
         let mut request = self.client.get(url);
+        if crate::hdhomerun::is_vendor_guide(url) {
+            request = request.header(reqwest::header::ACCEPT_ENCODING, "gzip");
+        }
         if let Some(agent) = user_agent.map(str::trim).filter(|agent| !agent.is_empty())
             && let Ok(value) = reqwest::header::HeaderValue::from_str(agent)
         {
@@ -725,18 +728,23 @@ impl SourceFetcher for ReqwestFetcher {
     }
 
     async fn fetch_listings(&self, url: &str) -> Result<Box<dyn BodyChunks>, ServiceError> {
-        let (name, body): (String, Box<dyn BodyChunks>) = if is_http(url) {
+        let (name, encoded, body): (String, bool, Box<dyn BodyChunks>) = if is_http(url) {
             let response = self.get(url, Deadline::Caller).await?;
             let final_url = response.url().to_string();
+            let encoded = response
+                .headers()
+                .get(reqwest::header::CONTENT_ENCODING)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.eq_ignore_ascii_case("gzip"));
             let body = Box::new(HttpBody {
                 response,
                 url: url.to_owned(),
             });
-            (final_url, body)
+            (final_url, encoded, body)
         } else {
-            (url.to_owned(), self.open(url, None).await?.body)
+            (url.to_owned(), false, self.open(url, None).await?.body)
         };
-        Ok(if is_gzip_name(&name) {
+        Ok(if encoded || is_gzip_name(&name) {
             Box::new(GunzipBody::new(body, redact_url(&name)))
         } else {
             body

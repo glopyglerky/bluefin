@@ -31,7 +31,12 @@ unscheduled or supplies no listings, the channel remains available to watch.
 
 The connected antenna guide starts with a two-hour window and provides date,
 Earlier, Now, Later and favorite-channel controls. It uses the tuners and
-listings providers configured on the current library server.
+listings providers configured on the current library server. A configured
+HDHomeRun with no assigned listings provider uses its own regional SiliconDust
+XMLTV guide when the tuner supplies device authorization. Airings and coverage
+come from that tuner's lineup. For other tuners, or channels the regional feed
+omits, an administrator can assign an XMLTV or Schedules Direct provider in the
+server's Live TV settings and map each channel to its station.
 
 Use Sources to manage source switches and add a playlist. Saved playlists are
 available from the Playlists selection and appear before the public directory

@@ -294,6 +294,18 @@ fn epg_channel(c: &XmltvChannel) -> EpgChannel {
     }
 }
 
+fn provider_index(provider: &ListingsProviderInfo, channels: &[EpgChannel]) -> EpgChannelData {
+    if provider
+        .path
+        .as_deref()
+        .is_some_and(crate::hdhomerun::is_vendor_guide)
+    {
+        EpgChannelData::for_regional_guide(channels)
+    } else {
+        EpgChannelData::new(channels)
+    }
+}
+
 /// Port of `ListingsManager.AddProviderMetadata`/`AddMetadata`: a tuner
 /// channel matched to a channel of a listings provider enabled for its tuner
 /// takes that guide channel's logo, when the guide has one. Providers are
@@ -308,23 +320,25 @@ fn add_provider_metadata(
 ) {
     for (provider, source) in guides {
         let epg = match source {
-            GuideSource::XmlTv { channels, .. } => {
-                EpgChannelData::new(&channels.iter().map(epg_channel).collect::<Vec<_>>())
-            }
+            GuideSource::XmlTv { channels, .. } => provider_index(
+                provider,
+                &channels.iter().map(epg_channel).collect::<Vec<_>>(),
+            ),
             GuideSource::SchedulesDirect { channels, .. } => EpgChannelData::new(channels),
         };
-        for (host_id, _, lineup) in lineups.iter_mut() {
+        for (host_id, url, lineup) in lineups.iter_mut() {
             if !is_listing_provider_enabled_for_tuner(provider, host_id) {
                 continue;
             }
             for channel in lineup.iter_mut() {
-                let tuner = TunerChannel {
-                    id: channel.external_id.clone(),
-                    tuner_channel_id: channel.guide_key.clone(),
-                    number: channel.number.clone().unwrap_or_default(),
-                    name: channel.name.clone(),
-                    tuner_host_id: host_id.clone(),
-                };
+                let tuner = matcher_channel(
+                    channel.external_id.clone(),
+                    m3u_channel_id(url, &channel.url),
+                    host_id,
+                    channel.guide_key.clone(),
+                    channel.number.clone().unwrap_or_default(),
+                    channel.name.clone(),
+                );
                 if let Some(url) =
                     epg_channel_for_tuner_channel(&provider.channel_mappings, &tuner, &epg)
                         .and_then(|matched| matched.image_url.as_deref())
@@ -672,18 +686,24 @@ impl ListingsBackend {
 }
 
 /// A tuner channel as the match ladder sees it (`ChannelInfo`'s `Id`,
-/// `TunerChannelId`, `Number` and `Name`), from its lineup entry: the stream
-/// URL, the guide key the tuner stores as `TvgId`, the number and the name.
+/// `TunerChannelId`, `Number` and `Name`), from the identity supplied by its tuner,
+/// its historical lookup key and its guide fields.
 fn matcher_channel(
-    tuner_url: &str,
+    external_id: String,
+    legacy_id: String,
     tuner_host_id: &str,
-    stream_url: &str,
     guide_key: String,
     number: String,
     name: String,
 ) -> TunerChannel {
+    let (id, legacy_id) = if external_id.is_empty() || external_id == legacy_id {
+        (legacy_id, None)
+    } else {
+        (external_id, Some(legacy_id))
+    };
     TunerChannel {
-        id: m3u_channel_id(tuner_url, stream_url),
+        id,
+        legacy_id,
         tuner_channel_id: guide_key,
         number,
         name,
@@ -2366,9 +2386,9 @@ impl FerrofinLiveTvManager {
                 out.push((
                     row.id,
                     matcher_channel(
-                        url,
+                        row.external_id,
+                        m3u_channel_id(url, &row.stream_url),
                         host_id,
-                        &row.stream_url,
                         row.tvg_id,
                         row.number,
                         row.name,
@@ -2439,16 +2459,27 @@ impl FerrofinLiveTvManager {
         epg_channels: &[EpgChannel],
         provider: &ListingsProviderInfo,
     ) -> Result<HashMap<String, Vec<(String, String)>>, ServiceError> {
-        let epg = EpgChannelData::new(epg_channels);
+        let epg = provider_index(provider, epg_channels);
+        let regional = provider
+            .path
+            .as_deref()
+            .is_some_and(crate::hdhomerun::is_vendor_guide);
         let mut by_epg_channel: HashMap<String, Vec<(String, String)>> = HashMap::new();
         for (stored_id, tuner_channel) in self.channels_for_listings_provider(provider).await? {
             if let Some(matched) =
                 epg_channel_for_tuner_channel(&provider.channel_mappings, &tuner_channel, &epg)
             {
+                // The same regional station can tune through either of two devices.
+                // Their stream URLs differ, but their channel and airing identities must agree.
+                let external = if regional {
+                    tuner_channel.id
+                } else {
+                    tuner_channel.legacy_id.unwrap_or(tuner_channel.id)
+                };
                 by_epg_channel
                     .entry(matched.id.clone())
                     .or_default()
-                    .push((stored_id, tuner_channel.id));
+                    .push((stored_id, external));
             }
         }
         Ok(by_epg_channel)
@@ -2733,9 +2764,9 @@ impl FerrofinLiveTvManager {
             }
             for channel in lineup {
                 let tuner_channel = matcher_channel(
-                    url,
+                    channel.external_id.clone(),
+                    m3u_channel_id(url, &channel.url),
                     host_id,
-                    &channel.url,
                     channel.guide_key.clone(),
                     channel.number.clone().unwrap_or_default(),
                     channel.name.clone(),
@@ -3310,24 +3341,35 @@ impl LiveTvManager for FerrofinLiveTvManager {
         // differ and the pair is new — so re-posting a channel onto itself is
         // the documented "unmap" gesture.
         let mut info = self.listing_provider_by_id(provider_id).await?;
+        let tuner_channels = self.channels_for_listings_provider(&info).await?;
+        let (_, channel) = tuner_channels
+            .iter()
+            .find(|(_, c)| {
+                eq_ordinal_ignore_case(&c.id, tuner_channel_id)
+                    || c.legacy_id
+                        .as_deref()
+                        .is_some_and(|id| eq_ordinal_ignore_case(id, tuner_channel_id))
+            })
+            .ok_or_else(|| ServiceError::not_found(format!("tuner channel {tuner_channel_id}")))?;
+        let matches_channel = |key: &str| {
+            eq_ordinal_ignore_case(key, &channel.id)
+                || channel
+                    .legacy_id
+                    .as_deref()
+                    .is_some_and(|id| eq_ordinal_ignore_case(id, key))
+        };
         let already = info.channel_mappings.iter().any(|pair| {
-            pair.name
-                .as_deref()
-                .is_some_and(|n| eq_ordinal_ignore_case(n, tuner_channel_id))
+            pair.name.as_deref().is_some_and(matches_channel)
                 && pair
                     .value
                     .as_deref()
                     .is_some_and(|v| eq_ordinal_ignore_case(v, provider_channel_id))
         });
-        info.channel_mappings.retain(|pair| {
-            !pair
-                .name
-                .as_deref()
-                .is_some_and(|n| eq_ordinal_ignore_case(n, tuner_channel_id))
-        });
-        if !eq_ordinal_ignore_case(tuner_channel_id, provider_channel_id) && !already {
+        info.channel_mappings
+            .retain(|pair| !pair.name.as_deref().is_some_and(matches_channel));
+        if !matches_channel(provider_channel_id) && !already {
             info.channel_mappings.push(NameValuePair {
-                name: Some(tuner_channel_id.to_owned()),
+                name: Some(channel.id.clone()),
                 value: Some(provider_channel_id.to_owned()),
             });
         }
@@ -3336,7 +3378,6 @@ impl LiveTvManager for FerrofinLiveTvManager {
         let info = self.store_listing_provider(info).await?;
         self.spawn_recording_folders();
 
-        let tuner_channels = self.channels_for_listings_provider(&info).await?;
         let provider_channels = self.provider_channels(&info).await?;
         let epg = EpgChannelData::new(&provider_channels);
 
@@ -3349,18 +3390,7 @@ impl LiveTvManager for FerrofinLiveTvManager {
         // configuration and the tuner lineup, exactly as the C# computes it —
         // it never depended on the refresh having finished.
 
-        tuner_channels
-            .iter()
-            .map(|(_, c)| tuner_channel_mapping(c, &info.channel_mappings, &epg))
-            .find(|row| {
-                row.id
-                    .as_deref()
-                    .is_some_and(|id| eq_ordinal_ignore_case(id, tuner_channel_id))
-            })
-            // C# `.First(...)` throws `InvalidOperationException` (500) for a
-            // tuner channel that is not in the lineup; 404 is the honest answer
-            // for an id that names nothing.
-            .ok_or_else(|| ServiceError::not_found(format!("tuner channel {tuner_channel_id}")))
+        Ok(tuner_channel_mapping(channel, &info.channel_mappings, &epg))
     }
 
     async fn get_channels(
@@ -3659,6 +3689,7 @@ impl LiveTvManager for FerrofinLiveTvManager {
         // external id, which the Schedules Direct binding below needs.
         let mut tuner_lineups: Vec<(String, String, Vec<crate::tuner_host::TunerChannel>)> =
             Vec::new();
+        let mut providers = self.get_listing_providers().await?;
         for tuner in self.get_tuner_hosts().await? {
             let Some(id) = tuner.id.clone() else {
                 clean_database = false;
@@ -3687,6 +3718,37 @@ impl LiveTvManager for FerrofinLiveTvManager {
             );
             match lineup.await {
                 Ok(channels) => {
+                    if !providers
+                        .iter()
+                        .any(|p| is_listing_provider_enabled_for_tuner(p, &id))
+                    {
+                        let regional_id = ferrofin_common::extensions::get_md5(&format!(
+                            "tuner-regional-guide:{id}"
+                        ))
+                        .simple()
+                        .to_string();
+                        match host.regional_guide_url(&tuner).await {
+                            Ok(Some(path)) => {
+                                providers.push(ListingsProviderInfo {
+                                    id: Some(regional_id),
+                                    type_: Some("xmltv".into()),
+                                    path: Some(path),
+                                    enabled_tuners: vec![id.clone()],
+                                    enable_all_tuners: false,
+                                    ..ListingsProviderInfo::default()
+                                });
+                            }
+                            Ok(None) => {
+                                if self.xmltv.has_document(&regional_id).await {
+                                    clean_database = false;
+                                }
+                            }
+                            Err(_) => {
+                                clean_database = false;
+                                tracing::warn!(tuner = %id, "could not read the tuner's regional guide; keeping existing airings");
+                            }
+                        }
+                    }
                     tuner_lineups.push((id, tuner.url.clone().unwrap_or_default(), channels));
                 }
                 Err(e) => {
@@ -3718,7 +3780,7 @@ impl LiveTvManager for FerrofinLiveTvManager {
         // are read in the write half, once the lineup they bind to is stored
         // (`insert_programs`).
         let mut guides: Vec<(ListingsProviderInfo, GuideSource)> = Vec::new();
-        for provider in self.get_listing_providers().await? {
+        for provider in providers {
             let (source, complete) = self
                 .fetch_guide_source(&provider, &tuner_lineups, window, generation)
                 .await?;
@@ -8354,11 +8416,82 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn hdhomerun_discovers_its_regional_guide_without_storing_device_auth() {
+        let guide = dated(XMLTV).replace("Channel One</display-name>", "4.1</display-name>");
+        let mut device = HashMap::new();
+        for (host, device_id) in [
+            ("http://tuner-a", "AAAA1111"),
+            ("http://tuner-b", "BBBB2222"),
+        ] {
+            device.insert(format!("{host}/discover.json"), serde_json::json!({
+                "DeviceID": device_id, "DeviceAuth": format!("test+{device_id}"), "BaseURL": host,
+                "LineupURL": format!("{host}/lineup.json")
+            }).to_string());
+            device.insert(format!("{host}/lineup.json"), serde_json::json!([{
+                "GuideNumber": "4.1", "GuideName": "Regional", "URL": format!("{host}/auto/v4.1")
+            }]).to_string());
+            device.insert(
+                format!("https://api.hdhomerun.com/api/xmltv?DeviceAuth=test%2B{device_id}"),
+                guide.clone(),
+            );
+        }
+        let fetcher = std::sync::Arc::new(SwappableFetcher(std::sync::Mutex::new(device)));
+        let mgr = manager_with_fetcher(fetcher.clone()).await;
+        for host in ["http://tuner-a", "http://tuner-b"] {
+            mgr.save_tuner_host(TunerHostInfo {
+                type_: Some("hdhomerun".into()),
+                url: Some(host.into()),
+                ..TunerHostInfo::default()
+            })
+            .await
+            .expect("enrolled tuner");
+        }
+        mgr.refresh_guide().await.expect("download regional XMLTV");
+        assert!(
+            mgr.get_listing_providers()
+                .await
+                .expect("stored providers")
+                .is_empty()
+        );
+        let id = super::guid_to_db(super::internal_channel_id("hdhr_4.1"));
+        let programs = crate::guide_repository::channel_program_rows(&mgr.db, &id)
+            .await
+            .expect("regional airings");
+        assert_eq!(programs.len(), 1);
+        assert_eq!(programs[0].title, "Morning Show");
+        assert!(
+            programs[0]
+                .external_id
+                .as_deref()
+                .unwrap()
+                .ends_with("_hdhr_4.1")
+        );
+        for (host, device_id) in [
+            ("http://tuner-a", "AAAA1111"),
+            ("http://tuner-b", "BBBB2222"),
+        ] {
+            fetcher.0.lock().unwrap().insert(
+                format!("{host}/discover.json"),
+                serde_json::json!({"DeviceID":device_id,"BaseURL":host}).to_string(),
+            );
+        }
+        mgr.refresh_guide()
+            .await
+            .expect("refresh while authorization unavailable");
+        let retained = crate::guide_repository::channel_program_rows(&mgr.db, &id)
+            .await
+            .unwrap();
+        assert_eq!(retained.len(), 1);
+        assert_eq!(programs[0].id, retained[0].id);
+    }
+
+    #[tokio::test]
     async fn a_hdhomerun_tuner_refreshes_through_the_hdhomerun_host() {
         // The dispatch bug this replaces: `refresh_guide` fed EVERY tuner's URL
         // to the M3U parser, so an HDHomeRun's `discover.json` parsed as a
         // playlist with no channels and no error at all.
         let device = HashMap::from([
+            ("http://guide/xmltv.xml".to_owned(), dated(XMLTV)),
             (
                 "http://192.168.1.182/discover.json".to_owned(),
                 r#"{"FriendlyName":"HDHomeRun PRIME","ModelNumber":"HDHR3-CC","DeviceID":"FFFFFFFF",
@@ -8391,7 +8524,39 @@ mod tests {
         // `IConfigurableTunerHost.Validate` ran and adopted the device id.
         assert_eq!(saved.device_id.as_deref(), Some("FFFFFFFF"));
 
+        // One station can supply two physical tuner channels. Preserve old
+        // stream-key mappings and the airing IDs referenced by DVR timers.
+        let legacy = crate::mapping::m3u_channel_id(
+            "http://192.168.1.182",
+            "http://192.168.1.111:5004/auto/v4.2",
+        );
+        let info = mgr
+            .save_listing_provider(
+                as_xmltv(ListingsProviderInfo {
+                    path: Some("http://guide/xmltv.xml".to_owned()),
+                    channel_mappings: ["hdhr_4.1", legacy.as_str()]
+                        .map(|key| ferrofin_model::dto::NameValuePair {
+                            name: Some(key.to_owned()),
+                            value: Some("one.tv".to_owned()),
+                        })
+                        .to_vec(),
+                    ..ListingsProviderInfo::default()
+                }),
+                false,
+                false,
+            )
+            .await
+            .expect("listings");
         mgr.refresh_guide().await.expect("refresh");
+        let mapping = mgr
+            .get_channel_mapping_options(info.id.as_deref().expect("provider id"))
+            .await
+            .expect("guide mappings");
+        assert_eq!(mapping.tuner_channels.len(), 2);
+        for row in &mapping.tuner_channels {
+            assert!(row.id.as_deref().expect("tuner ID").starts_with("hdhr_"));
+            assert_eq!(row.provider_channel_id.as_deref(), Some("one.tv"));
+        }
         // Read back through the repository, not inline SQL (the SQL-boundary
         // ratchet): `channel_rows` is the lineup in stored order, and
         // `channel_stream_source` is the per-channel tuner facts.
@@ -8414,6 +8579,26 @@ mod tests {
             .expect("stream source")
             .expect("the channel exists under the id derived from its external id");
             assert_eq!(stored.external_id, external);
+            let programs = crate::guide_repository::channel_program_rows(
+                &mgr.db,
+                &rows
+                    .iter()
+                    .find(|row| row.number.as_deref() == Some(guide_number))
+                    .expect("channel")
+                    .id,
+            )
+            .await
+            .expect("station guide");
+            assert_eq!(programs.len(), 1);
+            let original_suffix =
+                crate::mapping::m3u_channel_id("http://192.168.1.182", &stored.path);
+            assert!(
+                programs[0]
+                    .external_id
+                    .as_deref()
+                    .expect("airing ID")
+                    .ends_with(&original_suffix)
+            );
             // `HD` is absent on 4.2, so the flag is false — not "unknown".
             assert_eq!(stored.is_hd, is_hd);
             assert_eq!(stored.video_codec.as_deref(), Some("MPEG2"));

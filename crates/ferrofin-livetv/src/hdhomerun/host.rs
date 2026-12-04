@@ -511,6 +511,34 @@ impl TunerHost for HdHomerunHost {
         HDHR_CHANNEL_ID_PREFIX.to_owned()
     }
 
+    async fn regional_guide_url(
+        &self,
+        tuner: &TunerHostInfo,
+    ) -> Result<Option<String>, ServiceError> {
+        // DeviceAuth rotates. Reading without the model cache also checks that the address
+        // still belongs to the device that the administrator originally configured.
+        let mut fresh = tuner.clone();
+        fresh.id = None;
+        let model = self.get_model_info(&fresh, false).await?;
+        if tuner.device_id.as_deref().is_some_and(|id| {
+            !model
+                .device_id
+                .as_deref()
+                .is_some_and(|actual| actual.eq_ignore_ascii_case(id))
+        }) {
+            return Err(ServiceError::backend(
+                "HDHomeRun guide device identity changed",
+            ));
+        }
+        let Some(auth) = model.device_auth.filter(|value| !value.trim().is_empty()) else {
+            return Ok(None);
+        };
+        let mut url = reqwest::Url::parse(crate::hdhomerun::XMLTV_ENDPOINT)
+            .expect("fixed SiliconDust HTTPS endpoint");
+        url.query_pairs_mut().append_pair("DeviceAuth", &auth);
+        Ok(Some(url.to_string()))
+    }
+
     /// `HdHomerunHost.GetChannelsInternal` (v10.11.8 HdHomerunHost.cs:89-103).
     async fn get_channels(&self, tuner: &TunerHostInfo) -> Result<Vec<TunerChannel>, ServiceError> {
         Ok(self
