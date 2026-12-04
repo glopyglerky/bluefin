@@ -984,8 +984,8 @@ final class FreeLibraryImages: NSObject, URLSessionTaskDelegate {
         nil
     }
 
-    @MainActor static func admittedURL(for item: FreeLibraryItem) async -> URL? {
-        guard let selected = item.artworkURL, !Task.isCancelled else { return nil }
+    @MainActor private static func admittedURL(for selected: URL?) async -> URL? {
+        guard let selected, !Task.isCancelled else { return nil }
         do {
             // Reuse the portable public-URL policy without fetching a feed.
             // URLSession still resolves DNS itself; this is not a DNS-pinned
@@ -1001,8 +1001,8 @@ final class FreeLibraryImages: NSObject, URLSessionTaskDelegate {
         } catch { return nil }
     }
 
-    @MainActor static func load(_ item: FreeLibraryItem) async -> CGImage? {
-        guard let url = await admittedURL(for: item), !Task.isCancelled else { return nil }
+    @MainActor static func load(_ selected: URL?) async -> CGImage? {
+        guard let url = await admittedURL(for: selected), !Task.isCancelled else { return nil }
         if let image = cache.object(forKey: url as NSURL) { return image }
         guard let image = await fetch(url), !Task.isCancelled else { return nil }
         cache.setObject(image, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
@@ -1055,14 +1055,14 @@ struct FreeLibraryArtwork: View {
         .preference(key: DisplayedMusicArtworkKey.self, value: displayedAtmosphere)
         .task(id: item.artworkURL) {
             guard let url = item.artworkURL else { image = nil; loadedURL = nil; return }
-            let first = await FreeLibraryImages.load(item)
+            let first = await FreeLibraryImages.load(url)
             if let first, !Task.isCancelled {
                 image = first
                 loadedURL = url
                 return
             }
             do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
-            let retried = await FreeLibraryImages.load(item)
+            let retried = await FreeLibraryImages.load(url)
             guard !Task.isCancelled else { return }
             image = retried
             loadedURL = url

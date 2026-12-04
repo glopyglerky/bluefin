@@ -9,6 +9,8 @@ struct PublicLiveChannel: Decodable, Sendable, Identifiable {
     let sourceUrl: String
     let licenseUrl: String
     let credit: String
+    var artworkUrl: String? = nil
+    var artworkURL: URL? { artworkUrl.flatMap(FreeLibraryItem.webURL) }
     var country: String? = nil
     var categories: [String]? = nil
 
@@ -274,11 +276,7 @@ private struct PublicLiveDirectorySection: View {
                 PublicCountrySelectionLink(title: "Broadcaster country", unselectedTitle: "All countries", country: $country)
                     .accessibilityIdentifier("freeTVDirectoryCountry")
                 if model.configuration == configuration {
-                    ForEach(model.items) { channel in
-                        NavigationLink(destination: PublicLiveChannelDetail(channel: channel)) {
-                            PublicLiveChannelRow(channel: channel)
-                        }.accessibilityIdentifier(channel.id)
-                    }
+                    PublicLiveGuideRows(channels: model.items, revision: revision)
                     if model.hasPrevious || model.hasNext {
                         HStack {
                             Button {
@@ -335,37 +333,8 @@ private struct PublicLiveDirectorySection: View {
     }
 }
 
-private struct PublicLiveChannelRow: View {
-    let channel: PublicLiveChannel
-    private var detail: String {
-        if channel.isDirectoryChannel {
-            return [channel.country.map(PublicCatalogRegion.name),
-                    channel.categories?.filter { !$0.isEmpty }.prefix(2).joined(separator: ", ")]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        }
-        return channel.description
-    }
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.title3).foregroundStyle(BluefinStyle.brand)
-                .frame(width: 30).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(channel.name).font(.headline).lineLimit(2)
-                if !detail.isEmpty {
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 5)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 private enum LiveTVSourceFilter: String, CaseIterable, Identifiable {
-    case all = "All", free = "Free", library = "Library", playlists = "Playlists"
+    case all = "All", free = "Public", library = "Library", playlists = "Playlists"
     var id: String { rawValue }
     var showsFree: Bool { self == .all || self == .free }
     var showsPlaylists: Bool { self == .all || self == .playlists }
@@ -377,7 +346,7 @@ struct PublicLiveTVView<LibraryContent: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @AppStorage(PublicLiveCatalog.enabledPreference) private var enabled = true
     @AppStorage(ExternalLibraryPreferences.key) private var customSources = "[]"
-    @State private var selectedSource: LiveTVSourceFilter?
+    @State private var source: LiveTVSourceFilter = .all
     @State private var query = ""
     @State private var channels: [PublicLiveChannel] = []
     @State private var loading = false
@@ -389,14 +358,6 @@ struct PublicLiveTVView<LibraryContent: View>: View {
 
     private struct Load: Hashable { let enabled: Bool; let revision: UUID }
     private var hasLibrary: Bool { store.session != nil && !store.preview }
-    private var source: LiveTVSourceFilter {
-        if let selectedSource { return selectedSource }
-        #if os(tvOS)
-        return hasLibrary ? .library : .all
-        #else
-        return .all
-        #endif
-    }
     private var hasSavedPlaylists: Bool {
         ExternalLibraryPreferences.decode(customSources).contains { $0.descriptor.kind == "m3u" }
     }
@@ -462,7 +423,7 @@ struct PublicLiveTVView<LibraryContent: View>: View {
 
     private var guideAction: some View {
         MediaNavigationLink(destination: .guide) {
-            Label("Guide", systemImage: "rectangle.grid.1x2")
+            Label("Library guide", systemImage: "rectangle.grid.1x2")
         }
         .bluefinActionStyle(primary: true)
         .accessibilityIdentifier("liveTVGuide")
@@ -478,7 +439,7 @@ struct PublicLiveTVView<LibraryContent: View>: View {
     }
 
     private var sourcePicker: some View {
-        Picker("Source", selection: Binding(get: { source }, set: { selectedSource = $0 })) {
+        Picker("Source", selection: $source) {
             ForEach(LiveTVSourceFilter.allCases) { source in
                 Text(source.rawValue).tag(source)
             }
@@ -489,7 +450,7 @@ struct PublicLiveTVView<LibraryContent: View>: View {
     private var standardSourceControls: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                guideAction
+                if hasLibrary { guideAction }
                 Spacer(minLength: 8)
                 sourcesAction
             }
@@ -509,17 +470,17 @@ struct PublicLiveTVView<LibraryContent: View>: View {
                 Spacer(minLength: 16)
                 HStack(spacing: 10) {
                     ForEach(LiveTVSourceFilter.allCases) { option in
-                        Button(option.rawValue) { selectedSource = option }
+                        Button(option.rawValue) { source = option }
                             .bluefinTVChoice(selected: source == option)
                     }
                 }
                 .accessibilityIdentifier("liveTVSourceFilter")
-                if source != .library { guideAction }
+                if source != .library && hasLibrary { guideAction }
                 sourcesAction
             }
             #else
             if dynamicType.isAccessibilitySize {
-                HStack { guideAction; Spacer(minLength: 0) }
+                if hasLibrary { HStack { guideAction; Spacer(minLength: 0) } }
                 HStack { sourcesAction; Spacer(minLength: 0); sourcePicker.pickerStyle(.menu) }
             } else {
                 standardSourceControls
@@ -555,33 +516,19 @@ struct PublicLiveTVView<LibraryContent: View>: View {
 
     private var channelList: some View {
         List {
-            if source == .all && hasLibrary {
-                Section("Your library") {
-                    Button { selectedSource = .library } label: {
-                        Label("Browse library channels", systemImage: "tv")
-                    }.accessibilityIdentifier("liveTVLibraryChannels")
-                }
-            }
-            if source == .playlists || (source.showsPlaylists && hasSavedPlaylists) {
-                Section("Your playlists") { SavedLiveLibrarySources() }
-            }
             if source.showsFree {
                 if enabled {
+                    PublicLiveDirectorySection(query: $query, revision: $revision)
                     if !matchingChannels.isEmpty || loading || failure != nil {
                         Section("Featured broadcasters") {
                             if loading { ProgressView("Loading free channels") }
-                            ForEach(matchingChannels) { channel in
-                                NavigationLink(destination: PublicLiveChannelDetail(channel: channel)) {
-                                    PublicLiveChannelRow(channel: channel)
-                                }.accessibilityIdentifier(channel.id)
-                            }
+                            PublicLiveGuideRows(channels: matchingChannels, revision: revision)
                             if let failure {
                                 Text(failure).foregroundStyle(.secondary)
                                 Button("Try again") { revision = UUID() }
                             }
                         }
                     }
-                    PublicLiveDirectorySection(query: $query, revision: $revision)
                 } else {
                     Section {
                         Text("Free TV is turned off on this device.")
@@ -589,25 +536,57 @@ struct PublicLiveTVView<LibraryContent: View>: View {
                     }
                 }
             }
+            if source == .all && hasLibrary {
+                Section("Your library") {
+                    Button { source = .library } label: {
+                        Label("Browse library channels", systemImage: "tv")
+                    }.accessibilityIdentifier("liveTVLibraryChannels")
+                }
+            }
+            if source == .playlists || (source.showsPlaylists && hasSavedPlaylists) {
+                Section("Your playlists") { SavedLiveLibrarySources() }
+            }
         }
         .listStyle(.plain)
         .bluefinScreenSurface()
     }
 }
 
-private struct PublicLiveChannelDetail: View {
+struct PublicLiveChannelDetail: View {
     @EnvironmentObject private var store: LibraryStore
     let channel: PublicLiveChannel
+    var programs: [PublicGuideProgram] = []
     var body: some View {
         List {
             Section {
-                Text(channel.description)
+                HStack(alignment: .top, spacing: 16) {
+                    PublicStationArt(channel: channel).frame(width: 88, height: 62)
+                    if !channel.description.isEmpty { Text(channel.description) }
+                }
                 Button {
                     Task { await store.play(channel.item) }
                 } label: { Label("Watch channel", systemImage: "play.fill") }
                 .disabled(store.startingPlayback)
                 .accessibilityIdentifier("watch-" + channel.id)
                 if let error = store.error { Text(error).foregroundStyle(.secondary) }
+            }
+            Section("Schedule") {
+                let upcoming = programs.filter { $0.end > Date() }
+                if upcoming.isEmpty {
+                    Text("Schedule unavailable").foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(upcoming.enumerated()), id: \.offset) { _, program in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(program.start..<program.end,
+                                 format: .interval.day().month(.abbreviated).hour().minute())
+                                .font(.caption).foregroundStyle(.secondary)
+                            Text(program.title).font(.headline)
+                            if let description = program.description, !description.isEmpty {
+                                Text(description).font(.subheadline)
+                            }
+                        }
+                    }
+                }
             }
             Section("Source") {
                 Text(channel.credit).font(.footnote)

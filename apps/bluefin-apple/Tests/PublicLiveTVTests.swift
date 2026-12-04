@@ -239,6 +239,37 @@ import XCTest
         XCTAssertNil(model.failure)
     }
 
+    func testGuideUsesPublishedTimesAndKeepsScheduleGaps() throws {
+        let wire = """
+        {"programs":[
+          {"channelId":"a","title":"Later","start":"2026-12-04T20:00:00.000Z","end":"2026-12-04T20:30:00Z"},
+          {"channelId":"a","title":"Earlier","start":"2026-12-04T18:00:00Z","end":"2026-12-04T19:00:00Z"},
+          {"channelId":"other","title":"Other","start":"2026-12-04T19:00:00Z","end":"2026-12-04T21:00:00Z"},
+          {"channelId":"a","title":"Invalid","start":"2026-12-04T20:00:00Z","end":"2026-12-04T19:00:00Z"}
+        ]}
+        """
+        let results = try JSONDecoder().decode(PublicGuideListings.self, from: Data(wire.utf8))
+        let indexed = results.byChannel(["a"])
+        let channel = try XCTUnwrap(indexed["a"])
+        XCTAssertNil(indexed["other"])
+        XCTAssertEqual(channel.map(\.title), ["Earlier", "Later"])
+        XCTAssertEqual(PublicChannelSchedule(channel, at: channel[0].start).now?.title, "Earlier")
+        let gap = PublicChannelSchedule(channel, at: channel[0].end)
+        XCTAssertNil(gap.now)
+        XCTAssertEqual(gap.next?.title, "Later")
+        XCTAssertNil(PublicChannelSchedule(channel, at: channel[1].end).now)
+        XCTAssertNil(PublicChannelSchedule(channel, at: channel[1].end).next)
+    }
+
+    func testPublicStationArtIsOptionalAndUsesHTTPS() {
+        var channel = Self.directoryFixture(1, next: nil).items[0]
+        XCTAssertNil(channel.artworkURL)
+        channel.artworkUrl = "http://broadcaster.example/logo.png"
+        XCTAssertNil(channel.artworkURL)
+        channel.artworkUrl = "https://broadcaster.example/logo.png"
+        XCTAssertEqual(channel.artworkURL?.host, "broadcaster.example")
+    }
+
     private static func directoryFixture(_ number: Int, next: String?) -> PublicLiveDirectoryPage {
         let channel = PublicLiveChannel(
             id: "public-live-iptv-" + String(repeating: "0", count: 23) + String(number),
