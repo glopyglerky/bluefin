@@ -181,6 +181,7 @@ import Combine
                         } else { await store.play(item) }
                         guard !Task.isCancelled, self.current(store, context, generation),
                               store.playback?.item.Id == item.Id else { return }
+                        if kind == .video { store.playback?.videoPresentationDidAppear() }
                         self.updatePlayingRows()
                         self.controller?.pushTemplate(CPNowPlayingTemplate.shared, animated: true, completion: nil)
                     }

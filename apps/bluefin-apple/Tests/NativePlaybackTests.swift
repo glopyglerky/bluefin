@@ -1,5 +1,6 @@
 import XCTest
 import AVFoundation
+import SwiftUI
 import Combine
 import CryptoKit
 #if os(tvOS)
@@ -212,6 +213,82 @@ import CryptoKit
         try await store.drainRoomPlayback()
     }
 
+    func testNativePresentationStartsAndResumesVideoWithoutTransportInput() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let originalWindow = scene.windows.first(where: \.isKeyWindow)
+        defer { originalWindow?.makeKey() }
+        for startTicks: Int64 in [0, 6_000_000] {
+            let store = LibraryStore()
+            store.session = session
+            let item = MediaItem(Id: "video", Name: "Test video", Type: "Movie", RunTimeTicks: 30_000_000,
+                                 UserData: UserData(PlaybackPositionTicks: startTicks))
+            await store.play(item)
+            let playback = try XCTUnwrap(store.playback, store.error ?? "No player")
+            let window = UIWindow(windowScene: scene)
+            do {
+                let start = Double(startTicks) / 10_000_000
+                try await waitForPlayback(playback) {
+                    playback.player.currentItem?.status == .readyToPlay &&
+                        playback.player.currentTime().seconds >= start - 0.01
+                }
+                XCTAssertEqual(playback.player.rate, 0, "Video should wait for its native presentation")
+                #if os(tvOS)
+                let host = UIHostingController(rootView: PlaybackScreen(playback: playback).environmentObject(store))
+                #else
+                let host = UIHostingController(rootView: NativeVideoPresentation(playback: playback) { _ in })
+                #endif
+                window.rootViewController = host
+                window.makeKeyAndVisible()
+                try await waitForPlayback(playback) {
+                    playback.player.timeControlStatus == .playing && playback.player.currentTime().seconds > start + 0.1
+                }
+                playback.player.pause() // The native transport acts on AVPlayer directly.
+                playback.videoPresentationDidAppear()
+                XCTAssertEqual(playback.player.rate, 0, "A second appearance must preserve a user pause")
+            } catch {
+                window.isHidden = true
+                try await playback.stop().value
+                throw error
+            }
+            window.isHidden = true
+            try await playback.stop().value
+        }
+    }
+
+    func testVideoPauseBeforeReadinessCancelsAutoplay() async throws {
+        let item = MediaItem(Id: "video", Name: "Paused launch", Type: "Movie", RunTimeTicks: 30_000_000)
+        let playback = try PlaybackController(item: item, url: files.video, plan: nil, session: nil,
+                                              localStartTicks: 6_000_000)
+        // No actor suspension between construction, presentation and cancellation.
+        playback.videoPresentationDidAppear()
+        playback.pause()
+        do {
+            try await waitForPlayback(playback) {
+                playback.player.currentItem?.status == .readyToPlay && playback.player.currentTime().seconds >= 0.59
+            }
+            XCTAssertEqual(playback.player.rate, 0)
+            playback.resume()
+            try await waitForPlayback(playback) {
+                playback.player.timeControlStatus == .playing && playback.player.currentTime().seconds > 0.7
+            }
+        } catch {
+            try await playback.stop().value
+            throw error
+        }
+        try await playback.stop().value
+    }
+
+    private func waitForPlayback(_ playback: PlaybackController, until condition: () -> Bool) async throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        while !condition() {
+            if let failure = playback.failure { throw BluefinError.message(failure) }
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                throw BluefinError.message("Timed out waiting for the native video player (rate \(playback.player.rate), position \(playback.player.currentTime().seconds)).")
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
     func testResumeAndTimedSkipUseServerMarkers() async throws {
         let store = LibraryStore()
         store.session = session
@@ -219,6 +296,7 @@ import CryptoKit
                               RunTimeTicks: 30_000_000, UserData: UserData(PlaybackPositionTicks: 6_000_000))
         await store.play(video)
         let playback = try XCTUnwrap(store.playback, store.error ?? "No player")
+        playback.videoPresentationDidAppear()
         do {
             for _ in 0..<100 {
                 if playback.activeSkipSegment?.kind == .intro { break }
@@ -245,6 +323,60 @@ import CryptoKit
             throw error
         }
         try await playback.stop().value
+    }
+
+    func testMarkedSegmentsRespectPausedSeeksAndExactEndpoints() async throws {
+        let store = LibraryStore()
+        store.session = session
+        let video = MediaItem(Id: "video", Type: "Movie", RunTimeTicks: 30_000_000)
+        await store.play(video)
+        let playback = try XCTUnwrap(store.playback, store.error ?? "No player")
+        defer { playback.stop() }
+        playback.videoPresentationDidAppear()
+        for _ in 0..<200 {
+            if !playback.skipSegments.isEmpty, playback.player.rate > 0 { break }
+            if let failure = playback.failure { throw BluefinError.message(failure) }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        playback.pause()
+        XCTAssertEqual(playback.skipSegments.compactMap(\.kind), [.intro, .recap, .commercial, .outro])
+        let intro = try XCTUnwrap(playback.skipSegments.first)
+        for (marker, next) in zip(playback.skipSegments, playback.skipSegments.dropFirst()) {
+            playback.jumpToEnd(of: marker)
+            for _ in 0..<100 {
+                if playback.activeSkipSegment == next { break }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            XCTAssertEqual(playback.activeSkipSegment, next)
+            XCTAssertEqual(playback.player.currentTime().seconds, Double(marker.end) / 10_000_000, accuracy: 0.04)
+            XCTAssertEqual(playback.player.rate, 0)
+        }
+        let credits = try XCTUnwrap(playback.activeSkipSegment)
+        playback.skip(intro)
+        XCTAssertEqual(playback.activeSkipSegment, credits, "An expired skip button cannot seek a different segment")
+        playback.skip(credits)
+        for _ in 0..<100 {
+            if playback.player.currentTime().seconds >= 2.49 { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertNil(playback.activeSkipSegment)
+        XCTAssertEqual(playback.player.currentTime().seconds, 2.5, accuracy: 0.04)
+    }
+
+    func testLocalChaptersRequireRecognizedNamesAndRealBoundaries() {
+        var item = MediaItem(Id: "local", Type: "Movie", RunTimeTicks: 50_000_000, Chapters: [
+            .init(Name: "Movie", StartPositionTicks: 20_000_000),
+            .init(Name: "Opening titles", StartPositionTicks: 8_000_000),
+            .init(Name: "End credits", StartPositionTicks: 45_000_000),
+            .init(Name: "Recap", StartPositionTicks: 0)
+        ])
+        let markers = MediaSkipSegment.chapterMarkers(for: item)
+        XCTAssertEqual(markers.compactMap(\.kind), [.recap, .intro, .outro])
+        XCTAssertEqual(markers.map(\.end), [8_000_000, 20_000_000, 50_000_000])
+        item.Chapters = [.init(Name: "Opening titles", StartPositionTicks: 0)]
+        XCTAssertTrue(MediaSkipSegment.chapterMarkers(for: item).isEmpty)
+        item.Chapters = [.init(Name: "Credits scene", StartPositionTicks: 0)]
+        XCTAssertTrue(MediaSkipSegment.chapterMarkers(for: item).isEmpty)
     }
 
     func testCommittedHomeShelvesAppearIndependently() async throws {

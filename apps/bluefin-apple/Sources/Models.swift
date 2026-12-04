@@ -357,6 +357,43 @@ struct MediaSkipSegment: Decodable, Equatable {
         }
     }
 
+    private init(kind: Kind, itemID: String, start: Int64, end: Int64) {
+        self.kind = kind
+        self.itemID = itemID
+        self.start = start
+        self.end = end
+    }
+
+    /// Local media can supply chapter names and boundaries without a segment service.
+    static func chapterMarkers(for item: MediaItem) -> [Self] {
+        guard item.Type != "Audio", item.Type != "TvChannel", let chapters = item.Chapters else { return [] }
+        let ordered = chapters.filter { $0.StartPositionTicks >= 0 }.sorted { $0.StartPositionTicks < $1.StartPositionTicks }
+        let boundaries = Array(Set(ordered.map(\.StartPositionTicks))).sorted()
+        let ends = Dictionary(uniqueKeysWithValues: zip(boundaries, boundaries.dropFirst()))
+        let markers = ordered.compactMap { chapter -> Self? in
+            let name = chapter.Name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let kind: Kind
+            switch name {
+            case "intro", "introduction", "opening credits", "opening titles", "main titles": kind = .intro
+            case "recap", "previously on", "previously": kind = .recap
+            case "outro", "credits", "end credits", "closing credits": kind = .outro
+            case "preview", "next episode preview": kind = .preview
+            case "commercial", "commercial break": kind = .commercial
+            default: return nil
+            }
+            guard let end = ends[chapter.StartPositionTicks] ?? (kind == .outro ? item.RunTimeTicks : nil) else { return nil }
+            return Self(kind: kind, itemID: item.Id, start: chapter.StartPositionTicks, end: end)
+        }
+        return admitted(markers, for: item)
+    }
+
+    var destinationTitle: String? {
+        guard let kind else { return nil }
+        let name = kind == .outro ? "Credits" : kind.rawValue
+        let seconds = end / 10_000_000
+        return name + String(format: " · %lld:%02lld", seconds / 60, seconds % 60)
+    }
+
     static func admitted(_ input: [Self], for item: MediaItem) -> [Self] {
         input.lazy.filter { segment in
             segment.kind != nil && MediaItem.matchesID(segment.itemID, item.Id)

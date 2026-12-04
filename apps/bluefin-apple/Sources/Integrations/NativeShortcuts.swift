@@ -32,7 +32,7 @@ struct PauseBluefinIntent: AppIntent {
     static var openAppWhenRun: Bool = true
     @MainActor func perform() async throws -> some IntentResult {
         guard let playback = try NativeIntegrations.shared.requireStore().playback else { throw BluefinError.message("Nothing is playing in Bluefin.") }
-        playback.player.pause()
+        playback.pause()
         return .result()
     }
 }
@@ -44,7 +44,7 @@ struct ResumeBluefinIntent: AppIntent {
     static var openAppWhenRun: Bool = true
     @MainActor func perform() async throws -> some IntentResult {
         guard let playback = try NativeIntegrations.shared.requireStore().playback else { throw BluefinError.message("Nothing is playing in Bluefin.") }
-        playback.player.play()
+        playback.resume()
         return .result()
     }
 }

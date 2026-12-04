@@ -38,6 +38,7 @@ import SwiftUI
               roomControlID == nil || roomControlID == token else {
             throw BluefinError.message("This player cannot join the watch room.")
         }
+        videoAutoplayPending = false
         roomControlID = token; roomCommand = command
         presentationRate = 1; player.pause()
         if item.Type == "Audio" { player.actionAtItemEnd = .pause }
@@ -172,8 +173,10 @@ import SwiftUI
     private var teardownTask: Task<Void, Error>?
     private var started = false
     private var initialSeekDone = false
+    private var videoPresentationReady = false
+    private var videoAutoplayPending = true
     private var seekingInitialPosition = false
-    private var skipSegments: [MediaSkipSegment] = []
+    @Published private(set) var skipSegments: [MediaSkipSegment] = []
     private var segmentRequest: Task<Void, Never>?
     @Published private(set) var activeSkipSegment: MediaSkipSegment?
     private var initialTicks: Int64
@@ -186,6 +189,7 @@ import SwiftUI
          nativeAsset: AVURLAsset? = nil, isSharedSong: Bool = false, localStartTicks: Int64 = 0) throws {
         try NativeRoomLoadScope.claim?.validate(item)
         self.item = item
+        if session == nil { skipSegments = MediaSkipSegment.chapterMarkers(for: item) }
         accountSession = session
         self.isSharedSong = isSharedSong
         isFavorite = item.UserData?.IsFavorite == true
@@ -302,6 +306,7 @@ import SwiftUI
                 Task { @MainActor [weak self, weak jumped] in
                     guard let self, let jumped, self.currentNativeItem === jumped else { return }
                     self.watchedPlayback.reset()
+                    self.updateSkipSegment()
                 }
             })
         installRemoteCommands()
@@ -400,7 +405,11 @@ import SwiftUI
                     }
                     guard !self.stopped, self.currentNativeItem === playerItem, self.player.currentItem === playerItem else { return }
                     self.initialSeekDone = true
-                    if self.roomControlID == nil { self.resume() }
+                    if self.item.Type == "Audio" {
+                        if self.roomControlID == nil { self.resume() }
+                    } else {
+                        self.startPresentedVideoIfReady()
+                    }
                     self.updateSkipSegment()
                 }
             }
@@ -435,7 +444,12 @@ import SwiftUI
     func skip(_ segment: MediaSkipSegment) {
         guard !stopped, initialSeekDone, activeSkipSegment == segment, segment.contains(ticks) else { return }
         activeSkipSegment = nil
-        seek(seconds: Double(segment.end) / 10_000_000)
+        jumpToEnd(of: segment)
+    }
+
+    func jumpToEnd(of segment: MediaSkipSegment) {
+        guard !stopped, initialSeekDone, skipSegments.contains(segment) else { return }
+        seek(seconds: Double(segment.end) / 10_000_000, exact: true)
     }
 
     private func refreshArtwork() {
@@ -669,7 +683,23 @@ import SwiftUI
     func previousTrack() {
         if roomControlID != nil { roomCommand?(.previous) } else { onPrevious?() }
     }
+    /// AVKit can pause the item as it enters full screen. Submit the initial play
+    /// once both the presentation and the saved-position seek have finished.
+    func videoPresentationDidAppear() {
+        guard item.Type != "Audio", !stopped else { return }
+        videoPresentationReady = true
+        startPresentedVideoIfReady()
+    }
+
+    private func startPresentedVideoIfReady() {
+        guard videoAutoplayPending, videoPresentationReady, initialSeekDone,
+              roomControlID == nil, !stopped else { return }
+        resume()
+    }
+
     func pause() {
+        videoAutoplayPending = false
+        resumeAfterInterruption = false
         if roomControlID != nil { roomCommand?(.pause); return }
         stopKaraokeMicrophones(); player.pause()
     }
@@ -691,12 +721,15 @@ import SwiftUI
     func resume() {
         if roomControlID != nil { roomCommand?(.resume); return }
         if stopped { onReplay?() }
-        else if initialSeekDone || initialTicks == 0 && !seekingInitialPosition {
+        else if item.Type != "Audio" && (!initialSeekDone || !videoPresentationReady) {
+            videoAutoplayPending = true
+        } else if initialSeekDone || initialTicks == 0 && !seekingInitialPosition {
+            videoAutoplayPending = false
             player.play()
             player.rate = presentationRate
         }
     }
-    func seek(seconds: Double) {
+    func seek(seconds: Double, exact: Bool = false) {
         guard seconds.isFinite, seconds >= 0 else { return }
         var target = seconds
         if isSharedSong {
@@ -714,13 +747,14 @@ import SwiftUI
             onSeekOutsideWindow?(Int64(seconds * 10_000_000))
         } else {
             let native = player.currentItem
-            let tolerance: CMTime = item.Type == "Audio" ? .zero : .positiveInfinity
+            let tolerance: CMTime = exact || item.Type == "Audio" ? .zero : .positiveInfinity
             player.seek(to: CMTime(seconds: target - offset, preferredTimescale: 10_000_000),
                         toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self, weak native] finished in
                 Task { @MainActor [weak self, weak native] in
                     guard let self, finished, !self.stopped, self.player.currentItem === native else { return }
                     // Publish the completed seek so a paused TimelineView re-samples the native clock.
                     self.positionSeconds = self.lyricPositionSeconds
+                    self.updateSkipSegment()
                     if self.isSharedSong { self.updateNowPlaying() }
                 }
             }
@@ -867,7 +901,8 @@ import SwiftUI
                 if type == .began {
                     self.stopKaraokeMicrophones()
                     self.roomInterrupted = true
-                    self.resumeAfterInterruption = self.player.rate > 0
+                    self.resumeAfterInterruption = self.player.rate > 0 || (self.item.Type != "Audio" && self.videoAutoplayPending)
+                    self.videoAutoplayPending = false
                     self.player.pause()
                 } else if type == .ended {
                     if self.roomControlID != nil {
@@ -888,6 +923,8 @@ import SwiftUI
             Task { @MainActor [weak self] in
                 guard let self, !self.stopped else { return }
                 if reason == .oldDeviceUnavailable {
+                    self.videoAutoplayPending = false
+                    self.resumeAfterInterruption = false
                     self.player.pause()
                     if self.roomControlID != nil {
                         self.roomInterrupted = true
@@ -927,6 +964,20 @@ import SwiftUI
     }
 }
 
+#if os(iOS) || os(tvOS)
+@MainActor private func segmentMenu(_ segments: [MediaSkipSegment], playback: PlaybackController) -> UIMenu? {
+    let actions = segments.compactMap { segment -> UIAction? in
+        guard let title = segment.destinationTitle else { return nil }
+        return UIAction(title: title) { [weak playback] _ in
+            guard let playback, playback.roomControlID == nil else { return }
+            playback.jumpToEnd(of: segment)
+        }
+    }
+    guard !actions.isEmpty else { return nil }
+    return UIMenu(title: "Jump to end of segment", image: UIImage(systemName: "list.bullet"), children: actions)
+}
+#endif
+
 #if os(iOS) || os(visionOS)
 /// Present AVKit itself so the system owns the close button and its visibility.
 struct NativeVideoPresentation: UIViewControllerRepresentable {
@@ -954,6 +1005,8 @@ struct NativeVideoPresentation: UIViewControllerRepresentable {
         private var roomOverlay: NativeRoomControlOverlay?
         #if os(iOS)
         private var skipButton: UIButton?
+        private var segmentMenuButton: UIButton?
+        private var segmentMenuObservation: AnyCancellable?
         #endif
 
         override func viewDidAppear(_ animated: Bool) {
@@ -969,6 +1022,7 @@ struct NativeVideoPresentation: UIViewControllerRepresentable {
                     if shown !== pending {
                         native.player = pending.player
                         observe(pending)
+                        pending.videoPresentationDidAppear()
                     }
                 } else {
                     transitioning = true
@@ -992,10 +1046,12 @@ struct NativeVideoPresentation: UIViewControllerRepresentable {
             native = controller
             observe(pending)
             transitioning = true
-            present(controller, animated: true) { [weak self] in
-                self?.transitioning = false
-                self?.reconcile()
-                if let message = self?.shown?.failure { self?.showFailure(message) }
+            present(controller, animated: true) { [weak self, weak pending] in
+                guard let self else { return }
+                self.transitioning = false
+                if let pending, self.pending === pending { pending.videoPresentationDidAppear() }
+                self.reconcile()
+                if let message = self.shown?.failure { self.showFailure(message) }
             }
             controller.presentationController?.delegate = self
         }
@@ -1009,9 +1065,37 @@ struct NativeVideoPresentation: UIViewControllerRepresentable {
                 guard let self, let playback else { return }
                 self.installRoomControls(playback, owned: token != nil)
             }
-            skipObservation = playback.$activeSkipSegment.sink { [weak self, weak playback] segment in
+            #if os(iOS)
+            segmentMenuObservation = playback.$skipSegments.combineLatest(playback.$isPlaying.removeDuplicates(), playback.$roomControlID)
+                .sink { [weak self, weak playback] segments, playing, room in
+                    guard let self, let playback, let native = self.native else { return }
+                    self.segmentMenuButton?.removeFromSuperview()
+                    self.segmentMenuButton = nil
+                    guard !playing, room == nil, let menu = segmentMenu(segments, playback: playback) else { return }
+                    var style = UIButton.Configuration.tinted()
+                    style.title = "Segments"
+                    style.image = UIImage(systemName: "list.bullet")
+                    style.imagePadding = 6
+                    style.cornerStyle = .capsule
+                    let button = UIButton(configuration: style)
+                    button.menu = menu
+                    button.showsMenuAsPrimaryAction = true
+                    button.accessibilityLabel = menu.title
+                    button.accessibilityIdentifier = "bluefinSegments"
+                    button.translatesAutoresizingMaskIntoConstraints = false
+                    native.view.addSubview(button)
+                    let guide = native.view.safeAreaLayoutGuide
+                    NSLayoutConstraint.activate([
+                        button.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
+                        button.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -110)
+                    ])
+                    self.segmentMenuButton = button
+                }
+            #endif
+            skipObservation = playback.$activeSkipSegment.combineLatest(playback.$roomControlID)
+                .sink { [weak self, weak playback] active, room in
                 guard let self, let playback, let native = self.native else { return }
-                let segment = playback.roomControlID == nil ? segment : nil
+                let segment = room == nil ? active : nil
                 #if os(visionOS)
                 native.contextualActions = segment.flatMap { value in
                     value.kind.map { kind in UIAction(title: kind.title) { [weak playback] _ in playback?.skip(value) } }
@@ -1090,6 +1174,9 @@ struct NativeVideoPresentation: UIViewControllerRepresentable {
             #if os(iOS)
             skipButton?.removeFromSuperview()
             skipButton = nil
+            segmentMenuObservation = nil
+            segmentMenuButton?.removeFromSuperview()
+            segmentMenuButton = nil
             #endif
             if pending === shown { pending = nil }
             onClose?(shown)
@@ -1139,11 +1226,32 @@ struct NativeVideoPresentation: UIViewControllerRepresentable {
 struct NativePlayer: UIViewControllerRepresentable {
     @ObservedObject var playback: PlaybackController
     var onOptions: (() -> Void)? = nil
-    final class Coordinator {
+    final class Coordinator: UIViewController {
+        private weak var videoPlayback: PlaybackController?
+        private var appeared = false
+
+        func display(_ playback: PlaybackController) {
+            guard videoPlayback !== playback else { return }
+            videoPlayback = playback
+            if appeared { playback.videoPresentationDidAppear() }
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            appeared = true
+            videoPlayback?.videoPresentationDidAppear()
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            appeared = false
+        }
+
         var segment: MediaSkipSegment?
         weak var playback: PlaybackController?
         #if os(tvOS)
         weak var metadataItem: AVPlayerItem?
+        var menuSegments: [MediaSkipSegment]?
         #endif
     }
 
@@ -1152,15 +1260,19 @@ struct NativePlayer: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = playback.player
+        let lifecycle = context.coordinator
+        lifecycle.display(playback)
+        controller.addChild(lifecycle)
+        lifecycle.view.frame = .zero
+        lifecycle.view.isUserInteractionEnabled = false
+        controller.view.addSubview(lifecycle.view)
+        lifecycle.didMove(toParent: controller)
         controller.showsPlaybackControls = playback.roomControlID == nil
         #if os(tvOS)
         controller.appliesPreferredDisplayCriteriaAutomatically = true
         controller.view.backgroundColor = BluefinStyle.uiColor(BluefinStyle.navy)
         controller.view.tintColor = BluefinStyle.uiColor(BluefinStyle.periwinkle)
         controller.transportBarIncludesTitleView = true
-        if let onOptions {
-            controller.transportBarCustomMenuItems = [UIAction(title: "Video options", image: UIImage(systemName: "slider.horizontal.3")) { _ in onOptions() }]
-        }
         #endif
         #if os(iOS)
         controller.allowsPictureInPicturePlayback = true
@@ -1169,7 +1281,10 @@ struct NativePlayer: UIViewControllerRepresentable {
         return controller
     }
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        if controller.player !== playback.player { controller.player = playback.player }
+        if controller.player !== playback.player {
+            controller.player = playback.player
+            context.coordinator.display(playback)
+        }
         controller.showsPlaybackControls = playback.roomControlID == nil
         #if os(tvOS)
         if let item = playback.player.currentItem, context.coordinator.metadataItem !== item {
@@ -1181,6 +1296,16 @@ struct NativePlayer: UIViewControllerRepresentable {
             description.identifier = .commonIdentifierDescription
             description.value = playback.item.displaySubtitle as NSString
             item.externalMetadata = [title, description]
+        }
+        let segments = playback.roomControlID == nil ? playback.skipSegments : []
+        if context.coordinator.menuSegments != segments || context.coordinator.playback !== playback {
+            context.coordinator.menuSegments = segments
+            var items: [UIMenuElement] = []
+            if let menu = segmentMenu(segments, playback: playback) { items.append(menu) }
+            if let onOptions {
+                items.append(UIAction(title: "Video options", image: UIImage(systemName: "slider.horizontal.3")) { _ in onOptions() })
+            }
+            controller.transportBarCustomMenuItems = items
         }
         let segment = playback.roomControlID == nil ? playback.activeSkipSegment : nil
         guard context.coordinator.segment != segment || context.coordinator.playback !== playback else { return }

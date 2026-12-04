@@ -840,9 +840,11 @@ struct PublicPlaybackProgress {
                 if let playback { try await playback.stop().value }
                 try Task.checkCancellation()
                 guard accountGeneration == generation, playbackRevision == revision else { throw CancellationError() }
-                let controller = try PlaybackController(item: item, url: local, plan: nil, session: nil)
+                let ticks = item.Type == "Audio" ? 0 : startAtTicks ?? (fromBeginning ? 0 : item.resumeTicks)
+                let controller = try PlaybackController(item: item, url: local, plan: nil, session: nil,
+                                                        localStartTicks: ticks)
                 playback = controller
-                configureMusic(controller, item: item, queueIndex: queueIndex)
+                if item.Type == "Audio" { configureMusic(controller, item: item, queueIndex: queueIndex) }
             } else if let session {
                 let ticks: Int64 = startAtTicks ?? (fromBeginning ? 0 : item.resumeTicks)
                 var fields: [String: Any] = ["itemId": item.Id, "startTicks": ticks, "mediaType": item.Type == "Audio" ? "Audio" : "Video"]
