@@ -161,7 +161,8 @@ sub publicG3Facts(view as Object, labels as Object, actions as Object, contest a
     end for
     for each field in ["onFirst","onSecond","onThird"]
         if state[field]<>invalid
-            word="Empty": if state[field] then word="Occupied"
+            word="Empty"
+            if state[field] then word="Occupied"
             publicG3Add(view,labels,actions,field+": "+word,"g3Fact","state:"+field,{text:field+": "+word})
         end if
     end for
@@ -184,7 +185,8 @@ sub publicG3Render(view as Object)
     publicG3Add(view,labels,actions,control,kind,"loading",{})
     if view.error<>""
         publicG3Add(view,labels,actions,view.error,"g3Fact","error",{text:view.error})
-        retryLabel="Retry exact page": if view.more then retryLabel="Continue"
+        retryLabel="Retry exact page"
+        if view.more then retryLabel="Continue"
         if view.retry<>invalid then publicG3Add(view,labels,actions,retryLabel,"g3Page","retry",{index:view.retry.target,explicit:true,retry:view.retry})
     end if
     if view.participant<>invalid
@@ -269,7 +271,8 @@ end sub
 sub publicG3ParticipantRows(view as Object, labels as Object, actions as Object)
     p=view.participant
     target={competitionId:view.input.competitionId,participantKind:p.kind,participantId:p.id}
-    label="Follow "+p.name: if pG3Followed(m.publicPrefs,target) then label="Unfollow "+p.name
+    label="Follow "+p.name
+    if pG3Followed(m.publicPrefs,target) then label="Unfollow "+p.name
     publicG3Add(view,labels,actions,label,"g3Follow","follow:"+p.id,{target:target})
     if view.followError<>"" then publicG3Add(view,labels,actions,view.followError,"g3Fact","follow-error",{text:view.followError})
     publicG3Add(view,labels,actions,p.name+" — "+p.kind,"g3Fact","name",{text:p.name+" • "+p.kind})
@@ -282,7 +285,8 @@ sub publicG3ParticipantRows(view as Object, labels as Object, actions as Object)
         publicG3Add(view,labels,actions,member.name,"g3Fact","member:"+member.name,{text:member.name})
         if member.id<>invalid
             target={competitionId:view.input.competitionId,participantKind:"athlete",participantId:member.id}
-            label="Follow "+member.name: if pG3Followed(m.publicPrefs,target) then label="Unfollow "+member.name
+            label="Follow "+member.name
+            if pG3Followed(m.publicPrefs,target) then label="Unfollow "+member.name
             publicG3Add(view,labels,actions,label,"g3Follow","follow-member:"+member.id,{target:target})
         end if
     end for
@@ -313,7 +317,8 @@ sub publicG3SummaryRows(view as Object, labels as Object, actions as Object)
         if contest.stats.Count()=0 then publicG3Add(view,labels,actions,"Statistics were not reported.","g3Fact","empty",{text:"This response contains no paired statistics."})
     else if view.section="drives"
         onlyScoring=view.drive="scoring"
-        toggle="Show scoring drives": if onlyScoring then toggle="Show all drives"
+        toggle="Show scoring drives"
+        if onlyScoring then toggle="Show all drives"
         publicG3Add(view,labels,actions,toggle,"g3DriveFilter","filter",{})
         for each drive in contest.drives
             if not onlyScoring or drive.scoring=true
@@ -562,11 +567,12 @@ sub publicG3Visual(view as Object)
         names=["1st","2nd","3rd"]
         for index=0 to 2
             value=state[fields[index]]
-            box=group.CreateChild("Rectangle"): box.translation=positions[index]: box.width=52: box.height=42: box.color=textColor
+            baseOutline=group.CreateChild("Rectangle"): baseOutline.translation=positions[index]: baseOutline.width=52: baseOutline.height=42: baseOutline.color=textColor
             inset=group.CreateChild("Rectangle"): inset.translation=[positions[index][0]+3,positions[index][1]+3]: inset.width=46: inset.height=36: inset.color=background
             if value=true then inset.color="0x8289A5FF"
             label=group.CreateChild("Label"): label.translation=[positions[index][0]+3,positions[index][1]+5]: label.width=46: label.height=28: label.color=textColor: label.horizAlign="center"
-            label.text=names[index]: if value=invalid then label.text="?"
+            label.text=names[index]
+            if value=invalid then label.text="?"
         end for
         summary=""
         for each field in ["balls","strikes","outs"]

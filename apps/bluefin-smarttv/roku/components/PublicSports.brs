@@ -217,9 +217,9 @@ sub publicGameDetail(feed as Object, selectedEvent as Object, section as String,
     labels = []
     actions = []
     scope = {feed:feed,selected:selectedEvent,account:m.accountGeneration,revision:m.publicRevision}
-    for each tab in ["Summary","Stats","Plays","Coverage"]
-        labels.Push(tab)
-        actions.Push({kind:"publicGameSection",feed:feed,selected:selectedEvent,section:tab,problem:problem,account:scope.account,revision:scope.revision})
+    for each sectionName in ["Summary","Stats","Plays","Coverage"]
+        labels.Push(sectionName)
+        actions.Push({kind:"publicGameSection",feed:feed,selected:selectedEvent,section:sectionName,problem:problem,account:scope.account,revision:scope.revision})
     end for
     values = []
     if section = "Summary"
@@ -433,8 +433,8 @@ function pSportsTeam(event as Object, id as Dynamic) as Dynamic
     if id = event.away.id then return event.away.name
     return invalid
 end function
-sub pSportsRow(rows as Object, label as String, value as Dynamic)
-    if value <> invalid then rows.Push({label:label,value:pDisplay(value)})
+sub pSportsRow(outputRows as Object, label as String, value as Dynamic)
+    if value <> invalid then outputRows.Push({label:label,value:pDisplay(value)})
 end sub
 function pSportsPresentation(data as Dynamic, expected as Dynamic, nowSeconds = invalid as Dynamic) as Dynamic
     if Type(data) <> "roAssociativeArray" or Type(expected) <> "roAssociativeArray" then return invalid

@@ -272,7 +272,8 @@ function pG3Summary(v as Object, input as Object) as Boolean
             if b.inning<>invalid and not pG3Int(b.inning,1,50) then return false
             if b.half<>invalid and not pHas(["top","bottom"],b.half) then return false
             for each field in ["balls","strikes","outs"]
-                maximum=3: if field="balls" then maximum=4
+                maximum=3
+                if field="balls" then maximum=4
                 if b[field]<>invalid and not pG3Int(b[field],0,maximum) then return false
             end for
             for each field in ["onFirst","onSecond","onThird"]
@@ -312,7 +313,8 @@ end function
 function pG3Contest(v as Dynamic, input as Object, full as Boolean) as Boolean
     if Type(v)<>"roAssociativeArray" then return false
     if not pG3Id(v.id) or not pHas(["teamMatch","athleteMatch","leaderboard","unsupported"],v.kind) or not pG3Status(v.status) then return false
-    maximum=2: if full then maximum=20
+    maximum=2
+    if full then maximum=20
     if not pG3Participants(v.participants,maximum) or not pG3Int(v.participantCount,v.participants.Count(),512) then return false
     if v.kind="teamMatch"
         if v.participants.Count()<>2 or v.participantCount<>2 then return false
@@ -382,7 +384,8 @@ function pG3Page(v as Dynamic, input as Object) as Dynamic
     if not pHas(["ready","empty","partial","unsupported"],v.availability) or not pG3Text(v.fetchedAt,64) or not pG3Source(v.sourceUrl,input) or not pG3Cursor(v.nextCursor) then return invalid
     op=input.operation
     if op="publicSportsDirectory"
-        expected="sports": if input.sport<>invalid then expected="competitions"
+        expected="sports"
+        if input.sport<>invalid then expected="competitions"
         if v.kind<>expected or v.sport<>input.sport then return invalid
         items=v.items
         if Type(items)<>"roArray" then return invalid
