@@ -447,7 +447,7 @@ struct UnifiedSearchResults: View {
     }
     private var active: Bool { !query.isEmpty || filters.scope != .all || filters.libraryOnly }
     private var canSearchLibrary: Bool { store.canSearchLibrary }
-    private var combined: Bool { !query.isEmpty && !filters.libraryOnly }
+    private var combined: Bool { !query.isEmpty && (canSearchLibrary || !filters.libraryOnly) }
     private var current: Bool {
         model.filters == filters && model.loadedContext == store.accountContext &&
         model.loadedQuery == query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -461,7 +461,10 @@ struct UnifiedSearchResults: View {
                 scopePicker
                 Picker("Sources", selection: Binding(get: { filters.source }, set: { source in
                     if source == .allSources { filters = .init(scope: filters.scope, source: source) }
-                    else { filters.source = source }
+                    else {
+                        filters.source = source
+                        if !store.supportsExplicitSearchSort { filters.sort = .relevance }
+                    }
                 })) {
                     ForEach(UnifiedSearchSource.allCases) { Text($0.title).tag($0) }
                 }.accessibilityIdentifier("searchSources")
@@ -504,7 +507,8 @@ struct UnifiedSearchResults: View {
                     }
                 }
                 if combined {
-                    CombinedCatalogResults(query: query, scope: filters.scope, sort: filters.sort)
+                    CombinedCatalogResults(query: query, scope: filters.scope, sort: filters.sort,
+                                         filters: filters.libraryOnly ? filters : nil)
                 }
                 if !combined && canSearchLibrary && current {
                     ForEach(model.orderedLanes, id: \.self) { lane in

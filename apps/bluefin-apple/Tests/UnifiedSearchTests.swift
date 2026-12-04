@@ -38,6 +38,24 @@ import XCTest
         XCTAssertTrue(rows.contains { Set($0.hits.map(\.id)) == Set([a.id, b.id, bridge.id]) })
     }
 
+    func testEquallyExactTitlesUseIndependentSourcesAndRecoverMissingYear() throws {
+        let library = CatalogHit.library(.init(Id: "ours", Name: "Look Around You", Type: "Series",
+                                               ProviderIds: ["Tmdb": "2494"]))
+        let alternate = CatalogHit.discovery(.init(id: "different", title: "Look around you", overview: "", year: "2003",
+            kind: "series", availability: "unknown", tmdbId: 77, actions: []))
+        let original = CatalogHit.discovery(.init(id: "bbc", title: "Look Around You", overview: "", year: "2002",
+            kind: "series", availability: "unknown", tmdbId: 2494, actions: []))
+        let publicShow = try JSONDecoder().decode(PublicTitleSearch.Title.self, from: Data(
+            #"{"title":"Look Around You","year":"2002","sourceUrl":"https://www.tvmaze.com/shows/2494"}"#.utf8))
+        let hits: [CatalogHit] = [alternate, original, .publicTitle(.television, publicShow)]
+        XCTAssertEqual(CatalogWork.grouped(hits, query: "look around you", sort: .relevance,
+                          sourceRanks: [alternate.id: 0, original.id: 4]).first?.year, 2002)
+        let all = CatalogWork.grouped(hits + [library], query: "look around you", sort: .relevance)
+        XCTAssertEqual(all.first?.first.id, library.id)
+        XCTAssertEqual(all.first?.year, 2002)
+        XCTAssertTrue(all.first?.subtitle.contains("2002") == true)
+    }
+
     func testGuestSearchSkipsAccountOnlyLanesAndFacets() async {
         let store = LibraryStore()
         store.session = nil

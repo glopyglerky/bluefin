@@ -156,13 +156,20 @@ struct CatalogWork: Identifiable {
     var id: String { hits[0].id }
     var first: CatalogHit { hits[0] }
     var sources: String { Array(Set(hits.map(\.source))).sorted().joined(separator: " · ") }
+    var year: Int? { first.year ?? hits.lazy.compactMap(\.year).first }
+    var subtitle: String {
+        if first.year == nil, let year { return first.subtitle + " · " + String(year) }
+        return first.subtitle
+    }
+    var independentSources: Int { Set(hits.map(\.source)).count }
     var requested: Bool { hits.contains {
         if case .discovery(let item) = $0 { return ["requested", "partiallyAvailable"].contains(item.availability) }
         return false
     } }
 
     /// Match typed IDs first, then unambiguous movie/show title + year. Never join conflicting IDs.
-    static func grouped(_ values: [CatalogHit], query: String, sort: LibrarySearchSort) -> [Self] {
+    static func grouped(_ values: [CatalogHit], query: String, sort: LibrarySearchSort,
+                        sourceRanks: [String: Int] = [:]) -> [Self] {
         struct Entry {
             let hit: CatalogHit
             let ids: [String: String]
@@ -217,6 +224,8 @@ struct CatalogWork: Identifiable {
         let rows = groups.keys.sorted().map { Self(hits: groups[$0] ?? [], ids: known[$0]) }
         let relevance = MusicSearchRelevance(query)
         let scores = rows.map { work in work.hits.map { relevance.score($0.title) }.max() ?? 0 }
+        let corroboration = rows.map(\.independentSources)
+        let ranks = rows.map { $0.hits.compactMap { sourceRanks[$0.id] }.min() ?? Int.max }
         return rows.indices.sorted { lhs, rhs in
             let left = rows[lhs].first, right = rows[rhs].first
             switch sort {
@@ -227,11 +236,15 @@ struct CatalogWork: Identifiable {
                 let ownedL = left.priority == 0, ownedR = right.priority == 0
                 if ownedL != ownedR { return ownedL }
                 if rows[lhs].requested != rows[rhs].requested { return rows[lhs].requested }
+                if corroboration[lhs] != corroboration[rhs] { return corroboration[lhs] > corroboration[rhs] }
+                if ranks[lhs] != ranks[rhs] { return ranks[lhs] < ranks[rhs] }
                 if left.priority != right.priority { return left.priority < right.priority }
             case .newestReleased, .oldestReleased:
                 let unknown = sort == .oldestReleased ? Int.max : Int.min
-                let ly = left.year ?? unknown, ry = right.year ?? unknown
+                let ly = rows[lhs].year ?? unknown, ry = rows[rhs].year ?? unknown
                 if ly != ry { return sort == .oldestReleased ? ly < ry : ly > ry }
+            case .recentlyAdded:
+                if ranks[lhs] != ranks[rhs] { return ranks[lhs] < ranks[rhs] }
             default: break
             }
             let order = left.title.localizedStandardCompare(right.title)
@@ -285,6 +298,13 @@ private enum CombinedCatalogSource {
     @Published private(set) var registryFailed = false
     private var generation = UUID()
     var hits: [CatalogHit] { feeds.values.flatMap(\.hits) }
+    var sourceRanks: [String: Int] {
+        var ranks: [String: Int] = [:]
+        for feed in feeds.values {
+            for (rank, hit) in feed.hits.enumerated() { ranks[hit.id] = min(rank, ranks[hit.id] ?? rank) }
+        }
+        return ranks
+    }
     var failed: [String] { Array(Set(feeds.values.filter(\.error).map { $0.source.name })).sorted() }
     var more: Bool { feeds.values.contains { !$0.finished && !$0.error } }
 
@@ -298,7 +318,7 @@ private enum CombinedCatalogSource {
         if store.canBrowseLibrary || store.preview {
             sources += (term.isEmpty ? [.library] : request.lanes).map { .library($0) }
         }
-        if !store.preview && term.count >= 2 {
+        if !request.filters.libraryOnly && !store.preview && term.count >= 2 {
             if scope == .all || scope == .tvShows { sources.append(.publicTitle(.television)) }
             if scope == .all || scope == .movies { sources.append(.publicTitle(.film)) }
             if CatalogHostedContext(store: store).available {
@@ -311,10 +331,14 @@ private enum CombinedCatalogSource {
                 if scope == .all || scope == .music { sources.append(.discovery(.music)) }
             }
         }
+        if store.session != nil && request.filters.libraryOnly && request.filters.sort != .relevance {
+            await store.loadSearchCapabilities()
+        }
+        guard !Task.isCancelled, generation == token, store.accountContext == context else { return }
         for source in sources { feeds[source.key] = .init(source: source) }
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.read(sources, request, store, configuration, context, token) }
-            if !store.preview && configuration.enabled {
+            if !request.filters.libraryOnly && !store.preview && configuration.enabled {
                 group.addTask { await self.loadFree(request, store, configuration, context, token) }
             }
         }
@@ -462,13 +486,16 @@ struct CombinedCatalogResults: View {
     let sort: LibrarySearchSort
     var grid = false
     var shelf = false
+    var filters: UnifiedSearchFilters? = nil
     @EnvironmentObject private var store: LibraryStore
     private var settings = FreeLibrarySettings()
     var body: some View {
         let configuration = settings.configuration
-        CombinedCatalogPage(query: query, scope: scope, sort: sort, grid: grid, shelf: shelf, configuration: configuration)
+        let sourceFilters = filters ?? UnifiedSearchFilters(scope: scope, sort: query.isEmpty ? sort : .relevance)
+        CombinedCatalogPage(query: query, scope: scope, sort: sort, grid: grid, shelf: shelf,
+                            configuration: configuration, filters: sourceFilters)
             .id(UnifiedSearchIdentity(query: query + "|" + configuration.taskKey,
-                filters: .init(scope: scope, sort: query.isEmpty ? sort : .relevance), account: store.accountContext))
+                filters: sourceFilters, account: store.accountContext))
     }
 }
 
@@ -479,6 +506,7 @@ private struct CombinedCatalogPage: View {
     let grid: Bool
     let shelf: Bool
     let configuration: FreeLibraryConfiguration
+    let filters: UnifiedSearchFilters
     @StateObject private var model = CombinedCatalogModel()
     @EnvironmentObject private var store: LibraryStore
     @State private var command = 0
@@ -486,7 +514,7 @@ private struct CombinedCatalogPage: View {
     @State private var loaded = false
     @State private var yearFilter: Int?
 
-    private var request: UnifiedSearchRequest { .init(query: query, filters: .init(scope: scope, sort: query.isEmpty ? sort : .relevance)) }
+    private var request: UnifiedSearchRequest { .init(query: query, filters: filters) }
     private var cardWidth: CGFloat {
         #if os(tvOS)
         250
@@ -495,11 +523,11 @@ private struct CombinedCatalogPage: View {
         #endif
     }
     var body: some View {
-        let all = CatalogWork.grouped(model.hits, query: query, sort: sort)
+        let all = CatalogWork.grouped(model.hits, query: query, sort: sort, sourceRanks: model.sourceRanks)
         let years = Set(all.flatMap { $0.hits.compactMap(\.year) }).sorted(by: >)
         let works = all.filter { work in yearFilter == nil || work.hits.contains { $0.year == yearFilter } }
         Group {
-            if !shelf && scope.includesCatalog && years.count > 1 {
+            if !shelf && !filters.libraryOnly && scope.includesCatalog && years.count > 1 {
                 Picker("Release year", selection: $yearFilter) {
                     Text("All years").tag(Int?.none)
                     ForEach(years, id: \.self) { year in Text(String(year)).tag(Optional(year)) }
@@ -574,14 +602,14 @@ private struct CombinedCatalogPage: View {
             VStack(alignment: .leading, spacing: 6) {
                 picture(work.first).aspectRatio(2 / 3, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 10))
                 Text(work.first.title).font(.headline).lineLimit(2)
-                Text(work.first.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(work.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         } else {
             HStack(spacing: 14) {
                 picture(work.first).frame(width: 46, height: 64).clipped()
                 VStack(alignment: .leading, spacing: 4) {
                     Text(work.first.title).font(.headline)
-                    Text(work.first.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    Text(work.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                     Text(work.sources + (work.requested ? " · Requested" : "")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
