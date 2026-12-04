@@ -66,14 +66,7 @@ impl Seerr {
             .pop_if_empty()
             .extend(["api", "v1"])
             .extend(path.iter().copied());
-        if !query.is_empty() {
-            // The supported service accepts RFC 3986 spaces; form-style '+' produced a live 400.
-            let mut encoded = url::form_urlencoded::Serializer::new(String::new());
-            for (key, value) in query {
-                encoded.append_pair(key, value);
-            }
-            url.set_query(Some(&encoded.finish().replace('+', "%20")));
-        }
+        crate::set_catalog_query(&mut url, query);
         let response = self
             .client
             .get(url)

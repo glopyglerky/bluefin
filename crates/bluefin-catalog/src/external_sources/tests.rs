@@ -306,3 +306,45 @@ fn unsupported_or_repeated_xml_declarations_and_unknown_entities_are_rejected() 
         assert!(complete(&request("rss"), body).is_err(), "{body}");
     }
 }
+
+#[test]
+fn saved_catalog_search_matches_series_and_ranks_exact_titles_before_mentions() {
+    let mut search = request("catalog");
+    let source = inspect(&json!({"source":search["source"]})).unwrap();
+    for kind in ["movie", "series"] {
+        assert!(
+            source["source"]["mediaTypes"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(kind))
+        );
+    }
+    search["query"] = json!("LOOK Around You");
+    let item = |id, title, desc| {
+        json!({"id":id, "sourceUrl":"https://publisher.example.org/catalog",
+        "kind":"series", "title":title, "description":desc})
+    };
+    let body = json!({"schema":1,"items":[
+        item("a", "Behind the Scenes", "A film about Look Around You"),
+        item("b", "Look Around You Revisited", ""),
+        item("c", "Look Around You", ""),
+        item("d", "Around You: Look", ""),
+    ]})
+    .to_string();
+    let page = complete(&search, &body).unwrap();
+    let titles: Vec<_> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Look Around You",
+            "Look Around You Revisited",
+            "Around You: Look",
+            "Behind the Scenes"
+        ]
+    );
+}

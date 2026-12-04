@@ -6,6 +6,17 @@ pub mod config;
 pub use bluefin_catalog as catalog_types;
 mod upstream;
 
+/// Seerr expects RFC 3986 space encoding in both its read-only and authenticated APIs.
+fn set_catalog_query(url: &mut url::Url, query: &[(&str, String)]) {
+    if !query.is_empty() {
+        let mut encoded = url::form_urlencoded::Serializer::new(String::new());
+        for (key, value) in query {
+            encoded.append_pair(key, value);
+        }
+        url.set_query(Some(&encoded.finish().replace('+', "%20")));
+    }
+}
+
 /// Sanitized errors. Provider response bodies, addresses and secrets stay private.
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 pub enum Error {
@@ -341,6 +352,7 @@ impl DiscoveryService {
             }
         }
         let mut results = Vec::new();
+        let mut seen = HashSet::new();
         for entry in entries {
             let media_type = entry["mediaType"]
                 .as_str()
@@ -357,6 +369,7 @@ impl DiscoveryService {
                 {
                     results.push(DiscoveryItem {
                         id: Uuid::new_v4(),
+                        tmdb_id: None,
                         title: text(name, 256),
                         overview: text(entry["knownForDepartment"].as_str().unwrap_or(""), 256),
                         year: None,
@@ -378,6 +391,9 @@ impl DiscoveryService {
             else {
                 continue;
             };
+            if !seen.insert((movie, upstream_id)) {
+                continue;
+            }
             let title = text(
                 entry[if movie { "title" } else { "name" }]
                     .as_str()
@@ -390,7 +406,9 @@ impl DiscoveryService {
                 Some(5) => "available",
                 _ => "unknown",
             };
-            let id = Uuid::new_v4();
+            let resource = if movie { "movie" } else { "tv" };
+            let identity = format!("https://www.themoviedb.org/{resource}/{upstream_id}");
+            let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, identity.as_bytes());
             let mut actions = Vec::new();
             if grant.requests
                 && upstream::can_request(permissions, movie)
@@ -426,6 +444,7 @@ impl DiscoveryService {
                 .map(str::to_owned);
             results.push(DiscoveryItem {
                 id,
+                tmdb_id: Some(upstream_id),
                 title,
                 overview: text(entry["overview"].as_str().unwrap_or(""), 4000),
                 year,
@@ -434,6 +453,8 @@ impl DiscoveryService {
                 actions,
             });
         }
+        let relevance = bluefin_catalog::search::TitleQuery::new(query);
+        results.sort_by_cached_key(|item| core::cmp::Reverse(relevance.score(&item.title)));
         Ok(DiscoveryPage {
             results,
             page,
@@ -598,6 +619,7 @@ fn project_music(response: &serde_json::Value) -> Result<Vec<DiscoveryItem>> {
             let date = entry["releaseDate"].as_str().unwrap_or("");
             results.push(DiscoveryItem {
                 id: Uuid::new_v4(),
+                tmdb_id: None,
                 title: text(title, 256),
                 overview: text(entry["artistName"].as_str().unwrap_or(""), 256),
                 year: date

@@ -272,12 +272,13 @@ pub(super) fn public_tv_search(input: &Value) -> Result<Value> {
         .as_array()
         .ok_or_else(|| err("Invalid public TV catalog response"))?;
     let mut seen = HashSet::new();
-    let results: Vec<_> = rows
+    let mut results: Vec<_> = rows
         .iter()
         .filter_map(public_tv_title)
         .filter(|title| title["id"].as_u64().is_some_and(|id| seen.insert(id)))
         .take(20)
         .collect();
+    rank_public_titles(&mut results, term);
     Ok(json!({"results": results}))
 }
 
@@ -358,8 +359,32 @@ pub(super) fn public_film_search(input: &Value) -> Result<Value> {
         .into_iter()
         .filter_map(|id| public_film_title(id, entities.get(id)?, language))
         .collect();
+    rank_public_titles(&mut results, term);
     add_commons_artwork(&mut results);
     Ok(json!({"results": results}))
+}
+
+fn rank_public_titles(titles: &mut [Value], term: &str) {
+    let query = bluefin_catalog::search::TitleQuery::new(term);
+    titles.sort_by_cached_key(|row| {
+        core::cmp::Reverse(query.score(row["title"].as_str().unwrap_or("")))
+    });
+}
+
+fn film_release_year(claims: &Value) -> Option<&str> {
+    claims["P577"]
+        .as_array()?
+        .iter()
+        .filter(|row| row["rank"] != "deprecated" && row["mainsnak"]["snaktype"] == "value")
+        .filter_map(|row| {
+            let value = &row["mainsnak"]["datavalue"]["value"];
+            if value["precision"].as_u64()? < 9 {
+                return None;
+            }
+            let (year, _) = value["time"].as_str()?.strip_prefix('+')?.split_once('-')?;
+            (decimal(year, 4, 4) && year != "0000").then_some(year)
+        })
+        .min()
 }
 
 fn public_film_title(id: &str, entity: &Value, language: &str) -> Option<Value> {
@@ -391,6 +416,7 @@ fn public_film_title(id: &str, entity: &Value, language: &str) -> Option<Value> 
         "id": id,
         "title": title,
         "description": description,
+        "year": film_release_year(claims),
         "artworkFile": artwork_file,
         "links": direct_provider_links(claims, true),
         "catalogIdentity": catalog_identity(claims,true,id),
@@ -1054,11 +1080,16 @@ mod public_catalog_tests {
         let entity = json!({
             "labels": {"en": {"value": "Example"}, "fr": {"value": "Exemple"}},
             "descriptions": {"en": {"value": "1982 film"}},
+            "claims": {"P577": [
+                {"rank":"deprecated","mainsnak":{"snaktype":"value","datavalue":{"value":{"time":"+1950-01-01T00:00:00Z","precision":11}}}},
+                {"rank":"normal","mainsnak":{"snaktype":"value","datavalue":{"value":{"time":"+1982-01-01T00:00:00Z","precision":11}}}}
+            ]},
             "sourceUrl": "https://unrelated.test/title"
         });
         let title = public_film_title("Q184843", &entity, "fr").unwrap();
         assert_eq!(title["title"], "Exemple");
         assert_eq!(title["description"], "1982 film");
+        assert_eq!(title["year"], "1982");
         assert_eq!(title["sourceUrl"], "https://www.wikidata.org/wiki/Q184843");
         assert!(public_film_title("Q184843/extra", &entity, "fr").is_none());
     }

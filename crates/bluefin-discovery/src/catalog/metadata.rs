@@ -127,6 +127,16 @@ impl CatalogService {
                     if page == 1 && result.results.is_empty() && result.next_page.is_none() {
                         self.resolve_video_query(kind, term, &mut result).await;
                     }
+                    let relevance = bluefin_catalog::search::TitleQuery::new(term);
+                    let mut seen = HashSet::new();
+                    let before = result.results.len();
+                    result.results.retain(|record| seen.insert(record.id));
+                    if result.results.len() < before {
+                        result.total_results = None;
+                    }
+                    result.results.sort_by_cached_key(|record| {
+                        core::cmp::Reverse(relevance.score(&record.title))
+                    });
                     Ok(result)
                 } else {
                     let media_kind = music_kind(kind);

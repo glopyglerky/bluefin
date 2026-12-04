@@ -235,7 +235,7 @@ fn source(d: &Descriptor, country: Option<&str>) -> Source {
             "peertube"=>"Public videos from the instance you added. Playback and downloads follow the publisher's controls.",
             _=>"Public media supplied by the feed you added. Each work retains its publisher and permission."
         }.into(),
-        media_types: match d.kind.as_str() {"m3u"=>vec!["tvChannel".into()],"opds"=>vec!["book".into()],"peertube"|"youtube"=>vec!["episode".into()],_=>vec!["audio".into(),"episode".into(),"book".into()]},
+        media_types: match d.kind.as_str() {"m3u"=>vec!["tvChannel".into()],"opds"=>vec!["book".into()],"catalog"=>vec!["movie".into(),"series".into(),"episode".into(),"musicVideo".into(),"audio".into(),"audiobook".into(),"book".into()],"peertube"|"youtube"=>vec!["episode".into()],_=>vec!["audio".into(),"episode".into(),"book".into()]},
         default_enabled:true,requires_account:false,
         eligibility:Eligibility {kind:if us_only{"countries"}else{"publisher"}.into(),allowed_countries:if us_only{vec!["US".into()]}else{vec![]},
             eligible:!us_only||country==Some("US"),reason:if us_only&&country!=Some("US"){Some("Choose United States to browse this public-domain catalog".into())}else{None}},
@@ -592,15 +592,28 @@ pub fn complete(input: &Value, body: &str) -> Result<Value> {
             json!({"schema":1,"sourceId":request.source.id,"itemId":record.item.id,"streamUrl":stream,"mimeType":record.mime_type,"item":item_value(record,&current_cursor)?}),
         );
     }
-    let filtered: Vec<_> = records
-        .into_iter()
-        .filter(|r| {
-            request.query.is_empty()
-                || format!("{} {} {}", r.item.title, r.item.creator, r.item.description)
-                    .to_lowercase()
-                    .contains(&request.query.to_lowercase())
-        })
-        .collect();
+    let mut filtered = records;
+    if !request.query.is_empty() {
+        let title_query = crate::search::TitleQuery::new(&request.query);
+        let phrase = request.query.to_lowercase();
+        let mut ranked: Vec<_> = filtered
+            .into_iter()
+            .filter_map(|record| {
+                let score = title_query.score(&record.item.title);
+                (score > 0
+                    || [
+                        &record.item.title,
+                        &record.item.creator,
+                        &record.item.description,
+                    ]
+                    .iter()
+                    .any(|field| field.to_lowercase().contains(&phrase)))
+                .then_some((score, record))
+            })
+            .collect();
+        ranked.sort_by_key(|(score, _)| core::cmp::Reverse(*score));
+        filtered = ranked.into_iter().map(|(_, record)| record).collect();
+    }
     let local_offset = if request.descriptor.kind == "peertube" {
         0
     } else {

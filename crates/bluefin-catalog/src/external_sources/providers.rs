@@ -44,7 +44,7 @@ pub(super) fn catalog(request: &Request, body: &str) -> Result<Document> {
             .or_else(|| row["mediaType"].as_str())
             .unwrap_or("episode");
         let kind = match kind {
-            "movie" | "episode" | "musicVideo" | "audio" | "audiobook" | "book" => kind,
+            "movie" | "series" | "episode" | "musicVideo" | "audio" | "audiobook" | "book" => kind,
             "video" => "episode",
             _ => continue,
         };

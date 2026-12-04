@@ -11,7 +11,7 @@ bluefin-catalog = { workspace = true, default-features = false, features = ["htt
 bluefin-contract = { workspace = true, default-features = true }
 serde = { workspace = true, default-features = true, features = ["derive"] }
 serde_json = { workspace = true, default-features = true }
-uuid = { workspace = true, default-features = true, features = ["serde", "v4"] }
+uuid = { workspace = true, default-features = true, features = ["serde", "v4", "v5"] }
 tokio = { workspace = true, default-features = true, features = ["full"] }
 reqwest = { workspace = true, default-features = false, features = ["json", "query", "rustls", "stream"] }
 url = { workspace = true, default-features = true }

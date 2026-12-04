@@ -21,6 +21,9 @@ pub struct DiscoveryPage {
 #[serde(rename_all = "camelCase")]
 pub struct DiscoveryItem {
     pub id: Uuid,
+    /// Public TMDB identity scoped by media kind. Request authority stays in the action ticket.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmdb_id: Option<u64>,
     pub title: String,
     pub overview: String,
     pub year: Option<String>,

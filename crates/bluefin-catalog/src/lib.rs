@@ -55,4 +55,5 @@ pub mod sports;
 #[cfg(feature = "http")]
 pub mod sports_http;
 
+pub mod search;
 pub mod seed_catalog;

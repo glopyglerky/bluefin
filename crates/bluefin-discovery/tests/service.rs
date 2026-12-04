@@ -58,9 +58,29 @@ async fn me(State(fake): State<Arc<Fake>>, headers: HeaderMap) -> Response {
     }
     Json(json!({"id":7,"permissions":fake.permissions.load(Ordering::SeqCst),"jellyfinUserId":USER.simple().to_string(),"apiKey":"never-forward-me"})).into_response()
 }
-async fn search(State(fake): State<Arc<Fake>>, headers: HeaderMap) -> Response {
+async fn search(
+    State(fake): State<Arc<Fake>>,
+    headers: HeaderMap,
+    RawQuery(raw): RawQuery,
+) -> Response {
     assert!(scoped(&headers));
     fake.search_calls.fetch_add(1, Ordering::SeqCst);
+    let raw = raw.unwrap();
+    if raw.contains("Around") {
+        assert_eq!(raw, "query=Look%20Around%20You%20%2B%20%26%20%C3%A9&page=1");
+    }
+    if query_values(Some(&raw))
+        .get("query")
+        .is_some_and(|q| q == "Stella")
+    {
+        return Json(json!({"page":1,"results":[
+            {"id":99,"mediaType":"movie","title":"Stella and Sam"},
+            {"id":123,"mediaType":"tv","name":"Stella","firstAirDate":"2005-06-28"},
+            {"id":123,"mediaType":"tv","name":"Stella","firstAirDate":"2005-06-28"},
+            {"id":123,"mediaType":"movie","title":"Stella","releaseDate":"1990-02-02"}
+        ]}))
+        .into_response();
+    }
     Json(json!({"page":1,"totalPages":2,"results":[
         {"id":123,"mediaType":"movie","title":"Original movie","overview":"Synthetic metadata","releaseDate":"2024-01-01","upstreamUserId":7,"mediaInfo":{"status":1,"requests":[{"userId":7}]}},
         {"id":456,"mediaType":"tv","name":"Original series","firstAirDate":"2025-04-02","mediaInfo":{"status":1}},
@@ -611,4 +631,22 @@ async fn redirects_and_untrusted_connection_inputs_are_rejected() {
             "{bad}"
         );
     }
+}
+
+#[tokio::test]
+async fn requestable_titles_preserve_spaced_queries_and_typed_identity_across_searches() {
+    let fixture = Fixture::new().await;
+    fixture.enable().await;
+    let search = |q| fixture.service.search(viewer(), Audience::Client, q, 1);
+    search("Look Around You + & é").await.unwrap();
+    let items = search("Stella").await.unwrap().results;
+    assert_eq!(
+        items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(),
+        ["Stella", "Stella", "Stella and Sam"]
+    );
+    assert_eq!(items[0].tmdb_id, Some(123));
+    assert_ne!(items[0].id, items[1].id);
+    let next = search("Stella").await.unwrap().results;
+    assert_eq!(items[0].id, next[0].id);
+    assert_ne!(items[0].actions[0].id, next[0].actions[0].id);
 }

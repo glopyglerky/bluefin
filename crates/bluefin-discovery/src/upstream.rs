@@ -56,7 +56,8 @@ impl Upstream {
         } else {
             Method::GET
         };
-        let request = self.client.request(method, url).query(query);
+        crate::set_catalog_query(&mut url, query);
+        let request = self.client.request(method, url);
         let mut request = if config.session_catalog {
             request.header(
                 reqwest::header::AUTHORIZATION,
