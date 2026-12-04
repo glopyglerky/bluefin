@@ -802,6 +802,9 @@ pub fn call(v: &Value) -> Result<Value> {
     if op == "publicTitleSources" {
         return public_catalog::public_title_sources(v);
     }
+    if op == "publicHostedCatalogSearch" {
+        return public_catalog::hosted_search(v);
+    }
     if matches!(
         op,
         "publicHostedCatalogOffers" | "publicHostedCatalogProviders"

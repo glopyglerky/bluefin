@@ -65,15 +65,72 @@ pub(super) fn apple_music_chart(input: &Value) -> Result<Value> {
     apple_music::call(input)
 }
 
-/// Paired accounts use their instance's authenticated transport, including mesh.
-/// Unpaired browsing may use an independently configured public HTTP origin.
-pub(super) fn regional_access(input: &Value, offers: bool) -> Result<Value> {
+fn hosted_get(input: &Value, resource: &str, params: &[(&str, &str)]) -> Result<Value> {
     if input
         .get("mesh")
         .is_some_and(|mesh| !mesh.is_null() && !mesh.is_object())
     {
         return Err(err("Invalid mesh account transport"));
     }
+    if input["mesh"].is_object() || input.get("token").is_some() {
+        // A malformed or retired session fails through the existing account
+        // transport. It must never fall back to an anonymous HTTP request.
+        super::Api::new(input)?.get(
+            &["Bluefin", "Catalog", resource],
+            params
+                .iter()
+                .map(|(key, value)| (*key, (*value).to_owned()))
+                .collect(),
+        )
+    } else {
+        let origin = super::server(input)?;
+        let url = origin
+            .join(&format!("Bluefin/Catalog/{resource}"))
+            .map_err(|_| err("Invalid public catalog URL"))?;
+        read_catalog_response(url.as_str(), params, super::RESPONSE_MAX as u64 - 8192, 24)
+    }
+}
+
+/// Searches the configured instance's typed metadata, including over an authorized paired link.
+pub(super) fn hosted_search(input: &Value) -> Result<Value> {
+    use bluefin_contract::public_catalog::{CatalogId, CatalogPage};
+
+    let kind = text(input, "kind")?;
+    let page = super::count(input, "page", 1, 100)?;
+    if !matches!(kind, "movie" | "series") || page == 0 {
+        return Err(err("Invalid hosted title search"));
+    }
+    let response = hosted_get(
+        input,
+        "Search",
+        &[
+            ("kind", kind),
+            ("query", query(input)?),
+            ("page", &page.to_string()),
+        ],
+    )?;
+    let result: CatalogPage =
+        serde_json::from_value(response).map_err(|_| err("Invalid hosted catalog page"))?;
+    if result.results.len() > 100
+        || result
+            .next_page
+            .is_some_and(|next| u64::from(next) != page + 1 || next > 100)
+        || result.results.iter().any(|record| {
+            !matches!(
+                (kind, record.id),
+                ("movie", CatalogId::TmdbMovie(1..)) | ("series", CatalogId::TmdbSeries(1..))
+            ) || record.title.is_empty()
+                || record.title.chars().count() > 256
+        })
+    {
+        return Err(err("Unexpected hosted catalog page"));
+    }
+    serde_json::to_value(result).map_err(|_| err("Invalid hosted catalog page"))
+}
+
+/// Paired accounts use their instance's authenticated transport, including mesh.
+/// Unpaired browsing may use an independently configured public HTTP origin.
+pub(super) fn regional_access(input: &Value, offers: bool) -> Result<Value> {
     let mut params = Vec::new();
     let region = match input.get("country") {
         None | Some(Value::Null) => None,
@@ -115,23 +172,7 @@ pub(super) fn regional_access(input: &Value, offers: bool) -> Result<Value> {
         None
     };
     let resource = if offers { "Offers" } else { "Providers" };
-    let mut response = if input["mesh"].is_object() || input.get("token").is_some() {
-        // A malformed or retired session fails through the existing account
-        // transport. It must never fall back to an anonymous HTTP request.
-        super::Api::new(input)?.get(
-            &["Bluefin", "Catalog", resource],
-            params
-                .iter()
-                .map(|(key, value)| (*key, (*value).to_owned()))
-                .collect(),
-        )?
-    } else {
-        let origin = super::server(input)?;
-        let url = origin
-            .join(&format!("Bluefin/Catalog/{resource}"))
-            .map_err(|_| err("Invalid public catalog URL"))?;
-        read_catalog_response(url.as_str(), &params, super::RESPONSE_MAX as u64 - 8192, 24)?
-    };
+    let mut response = hosted_get(input, resource, &params)?;
     if response["schemaVersion"].as_u64() != Some(1) {
         return Err(err("Unsupported regional catalog response"));
     }
@@ -1202,6 +1243,28 @@ mod public_catalog_tests {
         assert!(headers.contains("authorization: mediabrowser "));
         assert!(headers.contains("token=\"catalog-fixture-token\""));
         assert!(headers.contains("deviceid=\"catalog-fixture\""));
+    }
+
+    #[test]
+    fn hosted_title_search_uses_account_transport_and_validates_result_kind() {
+        for returned_kind in ["tmdbSeries", "tmdbMovie"] {
+            let response = json!({"results":[{"id":{"kind":returned_kind,"value":72},"title":"Look Around You","year":2002,"credits":[]}],"nextPage":null});
+            let (server, request) = catalog_http_fixture(response);
+            let result = hosted_search(&json!({
+                "server":server,"allowLocalHttp":true,"token":"catalog-fixture-token",
+                "kind":"series","query":"Look Around You","page":1
+            }));
+            let request = request.join().unwrap();
+            assert!(request.starts_with("GET /Bluefin/Catalog/Search?"));
+            assert!(request
+                .to_ascii_lowercase()
+                .contains("authorization: mediabrowser "));
+            if returned_kind == "tmdbSeries" {
+                assert_eq!(result.unwrap()["results"][0]["year"], 2002);
+            } else {
+                assert_eq!(result.unwrap_err(), "Unexpected hosted catalog page");
+            }
+        }
     }
 
     #[test]
