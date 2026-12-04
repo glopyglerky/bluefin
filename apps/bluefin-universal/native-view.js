@@ -82,49 +82,31 @@ function freeArtwork(element,item){
  image.onerror=()=>image.remove();image.src=url;element.append(image);
 }
 function freeCard(item){
- const card=freeAction('',()=>openFreeItem(item.sourceId,item.id),'poster free-poster'+(['audio','audiobook','radio'].includes(item.kind)?' album':''));
+ const card=freeAction('',()=>openFreeItem(item.sourceId,item.id,item),'poster free-poster'+(['audio','audiobook','radio'].includes(item.kind)?' album':''));
  const art=node('div',undefined,'artwork'+(['audio','audiobook','radio'].includes(item.kind)?' square':' landscape'));
  art.append(icon(['audio','audiobook','radio'].includes(item.kind)?'music':'movies'));freeArtwork(art,item);
  const copy=node('span',undefined,'poster-copy');copy.append(node('strong',item.title),node('small',item.creator||item.sourceId),node('small',item.license?.name||'','free-license'));
  card.dataset.focusKey='free|'+item.sourceId+'|'+item.id;card.setAttribute('aria-label',item.title+', '+(item.creator||'')+', '+(item.license?.name||''));card.append(art,copy);return card;
 }
-function appendAddedSources(main,snapshot,scope){
- const types=freeTypes(scope),sources=snapshot.directory.sources.filter(source=>
-  source.enabled&&source.eligible&&freeLibraries.descriptor(source.id)&&(!types||source.mediaTypes?.some(kind=>types.includes(kind))));
+function appendFreeShelves(main,scope='Home'){
+ if(!freeLibraries)return;
+ const snapshot=freeLibraries.snapshot();if(!snapshot.preferences.enabled)return;
+ const sources=snapshot.directory.sources.filter(source=>source.enabled&&source.eligible);
  if(!sources.length)return;
- const section=node('section',undefined,'shelf added-library-shelf'),heading=node('div',undefined,'section-heading');
- heading.append(node('h2','Your added libraries'),freeAction('Libraries & sources',openFreeSources,'plain','library'));section.append(heading);
- const track=node('div',undefined,'shelf-track');track.setAttribute('aria-label','Your added libraries');
- for(const source of sources){
-  const descriptor=freeLibraries.descriptor(source.id),name=source.name||source.title;
-  const open=async()=>{
-   const current=freeLibraries.descriptor(source.id);
-   if(!freeLibraries.sourceEnabled(source.id)||!current||current.kind!==descriptor.kind||current.url!==descriptor.url)throw aborted();
-   if(descriptor.kind==='youtube')await openYouTubeInput(descriptor.url,name,source.id);else await openFreeSource(source.id);
-  };
-  const card=descriptor.kind==='website'?freeLink('',descriptor.url,'poster free-source-poster'):freeAction('',open,'poster free-source-poster');
-  const art=node('div',undefined,'artwork landscape');art.append(icon('library'));
-  const copy=node('span',undefined,'poster-copy');copy.append(node('strong',name),node('small',descriptor.kind==='website'?'Open source website':'Browse your added source'));
-  card.dataset.focusKey='added-source|'+source.id;card.dataset.sourceId=source.id;card.setAttribute('aria-label','Open added library '+name);card.append(art,copy);track.append(card);
- }
+ const section=node('section',undefined,'shelf free-library-shelf'),heading=node('div',undefined,'section-heading');
+ heading.append(node('h2','Your library'),button('Browse library',()=>navigate('Library'),'plain'),freeAction('Libraries & sources',openFreeSources,'plain','library'));
+ section.append(heading);
+ const track=node('div',undefined,'shelf-track'),rows=freeLibraries.items({types:freeTypes(scope)});
+ const entries=rows.map(item=>freeWork(item,sources.find(source=>source.id===item.sourceId)?.name||item.sourceId));
+ for(const work of BluefinBrowse.rankedWorks(entries).slice(0,18))track.append(freeCard(work.first.item));
  section.append(track);main.append(section);
 }
-function appendFreeShelves(main,scope='Home',query=''){
- if(!freeLibraries)return;const snapshot=freeLibraries.snapshot();if(!snapshot.preferences.enabled)return;
- // Added sources stay visible before their first browse, without preloading feeds.
- if(!query)appendAddedSources(main,snapshot,scope);
- const rows=freeLibraries.items({query,types:freeTypes(scope)});if(!rows.length){if(snapshot.problem)main.append(node('p',snapshot.problem,'secondary'));return;}
- const added=rows.filter(item=>!!freeLibraries.descriptor(item.sourceId)),included=rows.filter(item=>!freeLibraries.descriptor(item.sourceId));
- for(const [items,title,label]of [
-  [added,query?'Results from your added libraries':'From your added libraries','Media from your added libraries'],
-  [included,query?'Free library results':scope==='Music'||scope==='music'?'Free to listen':'Free libraries',query?'Free library results':'Included free media']
- ]){
-  if(!items.length)continue;
-  const section=node('section',undefined,'shelf free-library-shelf'),heading=node('div',undefined,'section-heading');
-  heading.append(node('h2',title),freeAction('Libraries & sources',openFreeSources,'plain','library'));section.append(heading);
-  const track=node('div',undefined,'shelf-track');track.setAttribute('aria-label',label);
-  for(const item of items.slice(0,18))track.append(freeCard(item));section.append(track);main.append(section);
+function freeWork(item,source){
+ const key='free|'+item.sourceId+'|'+item.id,type=({tvShow:'series',audio:'recording'})[item.kind]||item.kind;
+ const ids={};if(item.sourceUrl&&item.sourceUrl!==freeLibraries.descriptor(item.sourceId)?.url){
+  ids['original:'+item.sourceUrl+'|'+item.title]=item.sourceUrl;
  }
+ return {key,title:item.title,type,year:'',ids,item,source,priority:1,open:()=>openFreeItem(item.sourceId,item.id,item),card:()=>freeCard(item)};
 }
 async function openFreeSources(){
  if(!freeLibraries)throw Error('Reload Bluefin to load library settings.');
@@ -306,8 +288,8 @@ async function openFreeSource(sourceId,options={}){
  state.phase=state.session||state.local?'library':'browse';state.route={kind:'free_browse',sourceId,query:'',...options};
  state.sheet=null;state.error='';render();await loadRoute();render();
 }
-async function openFreeItem(sourceId,itemId){
- assertLive();const item=freeLibraries?.find(sourceId,itemId);if(!item)throw Error('This title is no longer in an enabled library.');
+async function openFreeItem(sourceId,itemId,selected){
+ assertLive();const item=selected||freeLibraries?.find(sourceId,itemId);if(!freeLibraries?.allowedItem(item)||item.sourceId!==sourceId||item.id!==itemId)throw Error('This title is no longer in an enabled library.');
  freeLibraries.retain(item);routeController?.abort();state.back.push(state.route);state.route={kind:'free_detail',sourceId,itemId,item};
  state.phase=state.session||state.local?'library':'browse';state.sheet=null;state.error='';render();
 }
@@ -1222,7 +1204,7 @@ function searchCall(lane,route,start=0){
  let path;
  if(lane==='library'){
   path='Users/'+state.session.user+'/Items';query.push(['Recursive',true],['Fields','Overview,PrimaryImageAspectRatio,ProviderIds']);
-  const type=filters.scope==='library'?({movies:'Movie',series:'Series',episodes:'Episode',music:'Audio,MusicAlbum,MusicArtist,MusicVideo,Playlist'}[filters.mediaType]):searchScopes.find(([key])=>key===filters.scope)?.[2];if(type)query.push(['IncludeItemTypes',type]);
+  const type=route.kind==='library'?'Movie,Series,BoxSet,Book,MusicAlbum,Playlist,Video':filters.scope==='library'?({movies:'Movie',series:'Series',episodes:'Episode',music:'Audio,MusicAlbum,MusicArtist,MusicVideo,Playlist'}[filters.mediaType]):searchScopes.find(([key])=>key===filters.scope)?.[2];if(type)query.push(['IncludeItemTypes',type]);
   if(filters.studioID)query.push(['StudioIds',filters.studioID]);if(filters.tag)query.push(['Tags',filters.tag]);
   if(filters.collectionID)query.push(['ParentId',filters.collectionID]);
    explicitSearchSort(filters,query);if(filters.played)query.push(['IsPlayed',filters.played]);if(filters.favorite)query.push(['IsFavorite',true]);if(filters.year)query.push(['Years',filters.year]);
@@ -1539,7 +1521,7 @@ function connectedDiscoveryRows(value){
  if(!Array.isArray(value?.results))throw Error('Invalid discovery response');
  return value.results.slice(0,30).filter(item=>item&&Object.hasOwn(discoveryKinds,item.kind)&&typeof item.title==='string'&&item.title.trim())
   .map(item=>({name:item.title.slice(0,256),year:typeof item.year==='string'?item.year.slice(0,20):'',
-             description:catalogText(item.overview,1800),source:discoveryKinds[item.kind],
+             description:catalogText(item.overview,1800),discoveryKind:item.kind,source:discoveryKinds[item.kind],
              discoveryId:uuid(item.id)?item.id:null,
              requestActions:(Array.isArray(item.actions)?item.actions:[]).filter(action=>uuid(action?.id)&&catalogText(action.label)).slice(0,8)}));
 }
@@ -1568,10 +1550,10 @@ async function loadSearch(route,get,current,signal){
  const scope=route.filters.scope,facets=hasSearchFacets(route.filters);
  const names={library:'Your library',artists:'Artists',people:'People in your library',programmes:scope==='sports'?'Sports broadcasts':'On now and upcoming',channels:'Channels'};
  search.pages=state.session&&!route.publicCatalog?searchLanes(route.filters).map(lane=>{
-  const page={lane,title:names[lane],items:[],next:0,total:0,loading:true};
+  const page={lane,title:names[lane],items:[],loaded:new Map(),next:0,total:0,loading:true};
   page.window=BluefinBrowse.createWindow(async(start,size)=>{const call=searchCall(lane,route,start);return safeBrowsePage(await get(call.path,call.query));},
    {current:()=>state.route===route&&state.search===search&&!signal.aborted,changed:window=>{
-    page.items=window.items();page.next=window.next;page.total=window.total;page.loading=window.pending.size>0;
+    page.items=window.items();for(const item of page.items)page.loaded.set(id(item.Id),item);page.next=window.next;page.total=window.total;page.loading=window.pending.size>0;
     state.rows=search.pages.flatMap(value=>value.items);scheduleVirtualViews();
    }});
   page.window.scrollTop=route.searchScroll?.[lane]||0;
@@ -1585,6 +1567,37 @@ async function loadSearch(route,get,current,signal){
   render();
  });
  const term=Array.from(route.query).slice(0,160).join('');
+ if(freeLibraries&&!facets&&((term&&['all','movies','tvShows','music','library'].includes(scope))||route.kind==='library')){
+  lookups.push((async()=>{
+   const directory=await freeLibraries.refresh();current();
+   const sources=directory.directory.sources.filter(source=>source.enabled&&source.eligible&&
+    !['website','youtube'].includes(freeLibraries.descriptor(source.id)?.kind));
+   search.feedPages=[];
+   let index=0;
+   async function nextSource(){
+    while(index<sources.length){
+     current();const source=sources[index++];
+     const feed={source,items:[],cursor:null,loading:false,error:'',revision:directory.revision};
+     search.feedPages.push(feed);
+     feed.load=async()=>{
+      current();if(feed.loading||freeLibraries.snapshot().revision!==feed.revision)return;
+      feed.loading=true;feed.error='';
+      try{
+       const serverQuery=source.supportsSearch===false?'':term;
+       const result=await freeLibraries.browse(source.id,{query:serverQuery,cursor:feed.cursor,signal});current();
+       if(freeLibraries.snapshot().revision!==feed.revision)return;
+       const words=searchableWords(term);
+       const matches=item=>serverQuery||words.every(word=>searchableWords([item.title,item.creator,item.description].join(' ')).some(token=>token.startsWith(word)));
+       feed.items.push(...result.items.filter(item=>item&&matches(item)));feed.cursor=result.nextCursor||null;
+      }catch(error){current();feed.error=String(error.message||error);}
+      finally{feed.loading=false;if(state.search===search)render();}
+     };
+     await feed.load();
+    }
+   }
+   await Promise.all(Array.from({length:Math.min(sources.length,4)},nextSource));
+  })());
+ }
  function catalog(title,load,optional=false){
   const group={title,loading:false,items:[],unavailable:false,optional};
   search.catalogs.push(group);
@@ -1601,7 +1614,7 @@ async function loadSearch(route,get,current,signal){
     const result=await load(1,controller.signal);current();
     const rows=Array.isArray(result)?result:result.items;
     if(!Array.isArray(result)){group.next=result.next;group.loadPage=page=>load(page,signal);}
-    group.scrollTop=group.window?.scrollTop||0;group.window?.stop();group.window=null;group.items=rows;group.loading=false;
+    group.scrollTop=group.window?.scrollTop||0;group.window?.stop();group.window=null;group.loaded=new Map();group.items=rows;group.loading=false;
     group.retryShown=document.activeElement?.dataset?.focusKey==='catalog-retry|'+group.title;render();
     await attachCommonsArtwork(rows,controller.signal);current();
    }
@@ -1777,7 +1790,7 @@ async function loadRoute(onUsable){
  if(route.kind.startsWith('free_'))return loadFreeRoute(route,controller);
  if(!user&&route.kind==='public_category'&&route.title==='Live TV')return loadPublicLive(route,controller.signal,current);
  if(['home','music','catalog'].includes(route.kind))freeLibraries?.refresh().catch(()=>{});
- if(!user&&!['search','public-detail','sports','sports_detail','sports_discovery'].includes(route.kind))return;
+ if(!user&&!['library','search','public-detail','sports','sports_detail','sports_discovery'].includes(route.kind))return;
  state.rows=[];state.shelves=[];state.featured=null;state.error='';route.loading=true;
  if(route.kind!=='search')state.search=null;
  const publish=()=>{current();render();if(typeof onUsable==='function'&&(state.featured||state.rows.length||state.shelves.some(shelf=>shelf.items.length)))onUsable();};
@@ -1802,7 +1815,10 @@ async function loadRoute(onUsable){
    route.publicHome=!state.featured;
    route.libraryUnavailable=results.slice(0,3).every(result=>result.status==='rejected');
    if(!route.publicHome&&results.slice(0,3).some(result=>result.status==='rejected'))state.notice='Some Home sections could not refresh.';
-  }else if(route.kind==='library'){state.rows=items(await get('Users/'+user+'/Views'));current();}
+  }else if(route.kind==='library'){
+   route.filters=cleanSearchFilters({scope:'library'});route.query='';route.liveAfter=new Date().toISOString();
+   await loadSearch(route,get,current,controller.signal);
+  }
   else if(route.kind==='music'){
    const q=[['Limit',18],['Recursive',true],['IncludeItemTypes','MusicAlbum'],['Fields','Overview,PrimaryImageAspectRatio'],['SortBy','DateCreated'],['SortOrder','Descending']];
    const values=[[],[]],labels=['Recently Added','Favorite Albums'];
@@ -1855,8 +1871,8 @@ async function navigate(tab){
   return openSearch();
  }
  if(tab==='Library'||tab==='Collections'){
-  if(!state.session)return openAccountConnection();
-  state.route={kind:'library',title:'Collections'};state.back=[];return loadRoute();
+  if(!state.session&&!freeLibraries?.snapshot().directory.sources.some(source=>source.enabled))return openAccountConnection();
+  state.phase='library';state.route={kind:'library',title:'Library'};state.back=[];await loadRoute();render();return;
  }
  state.tab=tab;state.back=[];
  if(!state.session){
@@ -3551,7 +3567,7 @@ function catalogSearchProblem(error){
  if(error.status===400||error.status===422)return {message:'This catalog could not accept this search. Change the query and search again.',retry:false};
  return {message:'This catalog could not respond. Check your connection and retry this source.',retry:true};
 }
-function catalogResults(catalog){
+function catalogResults(catalog,statusOnly=false){
  const section=node('section',undefined,'search-results');section.append(node('h2',catalog.title));
  if(catalog.loading){const progress=node('p','Searching catalog…','loading');progress.setAttribute('role','status');section.append(progress);}
  else if(catalog.unavailable)section.append(node('p',catalog.problem?.message||'This catalog could not respond.','secondary'));
@@ -3581,7 +3597,7 @@ function catalogResults(catalog){
    catalog.window.pages.set(0,{items:first,raw:first.length});catalog.window.next=first.length;
    catalog.window.total=first.length+(catalog.next?size:0);catalog.window.known=true;initial=null;
   }
-  section.append(virtualList(catalog.window,{row:catalogResult,kind:'public-posters',local:true,label:catalog.title}));
+  if(!statusOnly)section.append(virtualList(catalog.window,{row:catalogResult,kind:'public-posters',local:true,label:catalog.title}));
  }
  if(catalog.retry&&(catalog.problem?catalog.problem.retry:catalog.retryShown)){
   catalog.retryShown=true;
@@ -3732,6 +3748,89 @@ function tagRefinement(route,filters,facets){
  input.oninput=()=>{route.tagDraft=input.value;suggest();};suggest();
  const apply=button('Apply',()=>startSearch(state.query,{...filters,tag:input.value.trim()}));controls.append(input,apply);wrap.append(controls,suggestions);return wrap;
 }
+function combinedResults(main,search){
+ const route=search.route,scope=route.filters.scope,entries=[],seen=new Set();
+ const add=entry=>{if(!seen.has(entry.key)){seen.add(entry.key);entries.push(entry);}};
+ const providers=(media)=>{
+  const ids={};
+  for(const [key,value] of Object.entries(media.ProviderIds||{})){
+   const name=key.toLowerCase();
+   if(!['imdb','tmdb','tvdb','musicbrainzartist','musicbrainzrecording','musicbrainzreleasegroup','musicbrainzalbum'].includes(name))continue;
+   const valid=name==='tvdb'?(/^[1-9][0-9]{0,14}$/.test(String(value))?String(value):null):normalizeLibraryProviderId(key,value);
+   if(valid)ids[name]=valid;
+  }
+  return ids;
+ };
+ for(const page of search.pages)for(const media of page.loaded.values()){
+  const key='library|'+id(media.Id),type=({MusicArtist:'artist',MusicAlbum:'album',Audio:'recording'})[media.Type]||String(media.Type).toLowerCase();
+  const open=()=>openItem(media),guide=['programmes','channels'].includes(page.lane);
+  add({key,type,title:media.Name,year:String(media.ProductionYear||''),source:page.title,priority:0,ids:providers(media),open:guide?()=>selectGuideResult(media):open,
+   card:()=>{if(!guide)return searchPoster(media);const entry=row(media,()=>selectGuideResult(media),[subtitle(media),programmeTime(media),media.ChannelName].filter(Boolean).join(' · '));
+    entry.dataset.focusKey='guide-result|'+id(media.Id);return entry;}});
+ }
+ const status=node('details',undefined,'search-sources');status.open=!!route.sourcesOpen;
+ status.ontoggle=()=>{route.sourcesOpen=status.open;};status.append(node('summary','Search sources'));
+ const more=[];
+ for(const page of search.pages){
+  if(page.next<page.total)more.push([page.title,()=>loadMoreSearch(page.lane)]);
+  if(page.window.errors.size)status.append(node('p',page.title+' · '+[...page.window.errors.values()][0]),button('Retry '+page.title,async()=>{await page.window.retry();render();}));
+ }
+ for(const group of search.catalogs){
+  const diagnostic=catalogResults(group,true);status.append(diagnostic);
+  if(group.window?.next<group.window?.total)more.push([group.title,async()=>{await group.window.request(group.window.next);render();}]);
+  if(group.window?.errors.size)status.append(node('p',[...group.window.errors.values()][0]),button('Retry '+group.title,async()=>{await group.window.retry();render();}));
+  for(const item of group.items)group.loaded.set(item.id||item.discoveryId||item.tvmazePersonId||item.name,item);
+  for(const item of group.loaded?.values()||[]){
+   const identity=catalogLibraryIdentity(item),ids=Object.fromEntries((identity?.ids||[]).map(([key,v])=>[key.toLowerCase(),v]));
+   if(item.source==='TVmaze'&&item.kind==='series')ids.tvmaze=item.id;
+   if(entityId.test(item.id||''))ids.wikidata=item.id;
+   const key=group.title+'|'+(item.id||item.discoveryId||item.tvmazePersonId||item.name);
+   const type=item.catalogRef?.kind||item.kind||item.discoveryKind||(item.tvmazePersonId?'person':item.category)||'unknown';
+   add({key,title:item.name,type,year:item.year||'',ids,ambiguous:item.identityUnavailable,source:group.title,
+    focusKey:'public-title|'+(item.kind||item.category||item.source)+'|'+(item.id||item.tvmazePersonId||item.discoveryId||item.name),
+    priority:item.requestActions?.length?2:3,open:()=>openPublicTitle(item),card:()=>catalogResult(item)});
+  }
+ }
+ const revision=freeLibraries?.snapshot().revision;
+ const kinds=scope==='movies'?['movie','video']:scope==='tvShows'?['series','episode','tvShow']:scope==='music'?['audio','audiobook','radio']:null;
+ const includeFree=(item,source)=>{
+  if(!freeLibraries.allowedItem(item)||kinds&&!kinds.includes(item.kind))return;
+  add(freeWork(item,source));
+ };
+ for(const feed of search.feedPages||[]){
+  if(feed.revision!==revision||!freeLibraries.sourceEnabled(feed.source.id))continue;
+  for(const item of feed.items)includeFree(item,feed.source.name);
+  if(feed.cursor&&!feed.error)more.push([feed.source.name,feed.load]);
+  if(feed.error)status.append(node('p',feed.source.name+' · '+feed.error),button('Retry '+feed.source.name,feed.load));
+ }
+ if(!hasSearchFacets(route.filters)&&['movies','tvShows','music','all','library'].includes(scope)){
+  const snapshot=freeLibraries?.snapshot();
+  if(snapshot?.preferences.enabled)for(const item of freeLibraries.items({query:route.query,types:kinds})){
+   includeFree(item,snapshot.directory.sources.find(source=>source.id===item.sourceId)?.name||item.sourceId);
+  }
+ }
+ const sort=route.resultSort||(route.kind==='library'?'titleAsc':'relevance');
+ const works=BluefinBrowse.rankedWorks(entries,route.query,sort);
+ if(works.length){
+  main.append(searchChoice('Sort results','combined-sort',sort,[['relevance','Best match'],['titleAsc','Title A–Z'],['titleDesc','Title Z–A'],['newest','Newest first']],value=>{route.resultSort=value;route.combinedWindow=null;render();}));
+  const model={known:true,total:works.length,revision:0,pending:new Map(),errors:new Map(),count:()=>works.length,contains:index=>index<works.length,at:index=>works[index],ensure(){},retry(){},scrollTop:route.combinedWindow?.scrollTop||0};
+  route.combinedWindow=model;
+  main.append(virtualList(model,{local:true,label:'Results',kind:'public-posters',row:work=>{
+   const first=work.first,card=first.card();
+   if(work.entries.length===1)return card;
+   const wrap=node('article',undefined,'search-poster'),alternates=node('details');alternates.append(node('summary',work.entries.length+' sources'));
+   for(const entry of work.entries){
+    const alternate=button(entry.source,entry.open,'list-row');alternate.dataset.focusKey=entry.focusKey||entry.key;
+    alternates.append(alternate);
+   }
+   wrap.append(card,alternates);return wrap;
+  }}));
+ }
+ if(more.length)main.append(button('Load more results',async()=>{await Promise.allSettled(more.map(([,load])=>load()));if(state.search===search)render();}));
+ if(search.catalogs.length||search.feedPages?.some(feed=>feed.error)||search.pages.some(page=>page.window.errors.size))main.append(status);
+ if(!works.length&&!route.loading&&!search.problems.length)main.append(empty('No matching titles','Try another title or change your filters.'));
+ for(const problem of search.problems)main.append(node('p',problem,'error'));
+}
 function searchView(main){
  const route=state.route,filters=cleanSearchFilters(route.filters);
  const searched=route.query||filters.scope!=='all'||hasSearchFacets(filters);
@@ -3785,7 +3884,9 @@ function searchView(main){
   if(!librarySearchSorts.some(([key])=>key!=='relevance'&&canSearchSort(key)))sorting.append(node('small','This server supports relevance order for search. Other sort options need an updated server.','secondary'));
   main.append(sorting);
  }
+ const pooled=!!route.query&&!hasSearchFacets(filters)&&['all','movies','tvShows','music','people'].includes(filters.scope);
  if(!state.session){
+  if(pooled&&search?.route===route){combinedResults(main,search);return;}
   for(const group of search?.catalogs||[])main.append(catalogResults(group));
   return;
  }
@@ -3809,6 +3910,11 @@ function searchView(main){
  }
  if(hasSearchFacets(filters))main.append(node('p','Filtering your library. The live guide is searched when these refinements are cleared.','secondary'),
   button('Clear refinements',()=>startSearch(state.query,{scope:filters.scope}),'plain'));
+ if(pooled&&search?.route===route){
+  combinedResults(main,search);
+  if(search.sports?.length){main.append(node('h2','Sports events'));appendSportsCards(main,search.sports);}
+  return;
+ }
  if(filters.scope==='publicTv'){for(const group of search?.catalogs||[])main.append(catalogResults(group));return;}
  if(search?.route===route)for(const page of search.pages){
   if(!page.items.length&&!page.window.errors.size)continue;
@@ -4644,8 +4750,8 @@ function libraryView(){
  else if(route.kind==='sports_detail')sportsDetailView(main);
  else if(route.kind==='sports_discovery')sportsDiscoveryView(main);
  else if(route.kind==='library'){
-  const collections=group();for(const item of state.rows)collections.append(row(item));main.append(collections);
-  if(!state.rows.length&&!route.loading)main.append(empty('Your collections','Libraries available to your account will appear here.'));
+  main.append(freeAction('Libraries & sources',openFreeSources,'plain','library'));
+  if(state.search?.route===route)combinedResults(main,state.search);
  }else if(route.kind==='music'){musicLibraryView(main);if(musicLibrary&&!musicLibrary.revision&&!musicLibrary.busy&&!musicLibrary.unavailable&&!musicLibrary.problem)queueMicrotask(()=>musicLibrary.prepare().catch(()=>{}));}
  else if(route.kind==='genres'){main.append(genreGrid(state.rows,true));if(!state.rows.length&&!route.loading)main.append(empty('No genres yet','Genres appear when music in your library includes genre metadata.'));}
  else if(route.kind==='search')searchView(main);
@@ -5913,7 +6019,7 @@ function render(){
  document.body.classList.toggle('with-apple-music',!!appleMusic?.hasPlayback);
  const fragment=document.createDocumentFragment();
  const connecting=!state.session&&!state.local&&!['browse','public-search'].includes(state.phase);
- const main=state.route.kind==='youtube_source'?youtubeSourceView():state.route.kind==='free_sources'?librariesSourcesView():['free_browse','free_detail'].includes(state.route.kind)?freeBrowseView():connecting?welcome():state.route.kind==='apple_music'?appleMusicPage():
+ const main=state.route.kind==='library'?libraryView():state.route.kind==='youtube_source'?youtubeSourceView():state.route.kind==='free_sources'?librariesSourcesView():['free_browse','free_detail'].includes(state.route.kind)?freeBrowseView():connecting?welcome():state.route.kind==='apple_music'?appleMusicPage():
   ['public_home','public_category'].includes(state.route.kind)||state.route.kind==='home'&&state.route.publicHome?publicBrowseView():
   state.session||state.local||['sports','sports_detail','sports_discovery'].includes(state.route.kind)?libraryView():state.phase==='public-search'||state.route.kind==='public-detail'?publicSearchView():publicBrowseView();
  main.tabIndex=-1;

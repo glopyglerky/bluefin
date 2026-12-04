@@ -72,6 +72,59 @@ function artwork(item,landscape=false){
  const key=owner.replaceAll('-','').toLowerCase();
  return (landscape?['Thumb','Backdrop','Primary']:['Primary','Thumb','Backdrop']).map(type=>({id:key,type}));
 }
-globalThis.BluefinBrowse={createWindow,title,subtitle,artwork};
+// A group is presentation only. Opening a copy always uses its own source record.
+function rankedWorks(entries,query='',sort='relevance'){
+ const normalize=value=>String(value||'').normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+ const groups=[],byID=new Map(),fallback=new Map();
+ const label=normalize(query),words=label.split(' ').filter(Boolean);
+ const rank=title=>{
+  const name=normalize(title);
+  if(!label)return 0;
+  if(name===label)return 0;
+  if(name.startsWith(label+' '))return 1;
+  if(name.startsWith(label))return 2;
+  if((' '+name+' ').includes(' '+label+' '))return 3;
+  if(words.every(word=>name.split(' ').some(token=>token.startsWith(word))))return 4;
+  return name.includes(label)?5:6;
+ };
+ const compatible=(a,b)=>Object.entries(b).every(([k,v])=>!a[k]||a[k]===v);
+ const merge=(target,other)=>{
+  target.entries.push(...other.entries);Object.assign(target.ids,other.ids);other.merged=true;
+  for(const [k,v] of Object.entries(other.ids))byID.set(JSON.stringify([target.type,k,v]),target);
+ };
+ for(const entry of entries){
+  const ids=entry.ids||{},type=entry.type,keys=Object.entries(ids).map(([k,v])=>JSON.stringify([type,k,v]));
+  const hits=[...new Set(keys.map(key=>byID.get(key)).filter(Boolean))];
+  const combined={...ids};
+  const safe=hits.every(hit=>{if(!compatible(combined,hit.ids))return false;Object.assign(combined,hit.ids);return true;});
+  let group=safe&&hits[0];
+  if(!group){group={type,ids:{},entries:[]};groups.push(group);}
+  if(safe){for(const other of hits.slice(1))merge(group,other);for(const key of keys)byID.set(key,group);}
+  group.entries.push(entry);Object.assign(group.ids,ids);
+ }
+ // Permit a bibliographic match only when the entire same-title/year/type set agrees.
+ for(const group of groups.filter(g=>!g.merged)){
+  const keys=new Set(group.entries.filter(e=>['movie','series'].includes(e.type)&&/^\d{4}$/.test(e.year)&&!e.ambiguous).map(e=>JSON.stringify([e.type,normalize(e.title),e.year])));
+  if(keys.size!==1||group.entries.some(e=>e.ambiguous))continue;
+  const [key]=keys;if(!fallback.has(key))fallback.set(key,[]);fallback.get(key).push(group);
+ }
+ for(const bucket of fallback.values()){
+  const ids={};
+  if(bucket.length<2||!bucket.every(g=>{if(!compatible(ids,g.ids))return false;Object.assign(ids,g.ids);return true;}))continue;
+  for(const other of bucket.slice(1))merge(bucket[0],other);
+ }
+ const results=groups.filter(g=>!g.merged).map(g=>{
+  g.entries.sort((a,b)=>a.priority-b.priority||a.source.localeCompare(b.source)||a.key.localeCompare(b.key));
+  const first=g.entries[0];
+  return {...g,title:first.title,year:g.entries.find(e=>e.year)?.year||'',rank:Math.min(...g.entries.map(e=>rank(e.title))),first};
+ });
+ const titleOrder=(a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:'base',numeric:true});
+ return results.sort((a,b)=>{
+  if(sort==='titleAsc'||sort==='titleDesc')return (sort==='titleAsc'?1:-1)*titleOrder(a,b)||a.first.key.localeCompare(b.first.key);
+  if(sort==='newest'&&a.year!==b.year)return b.year.localeCompare(a.year);
+  return a.rank-b.rank||a.first.priority-b.first.priority||Number(!['movie','series'].includes(a.type))-Number(!['movie','series'].includes(b.type))||titleOrder(a,b)||b.year.localeCompare(a.year)||a.first.key.localeCompare(b.first.key);
+ });
+}
+globalThis.BluefinBrowse={createWindow,title,subtitle,artwork,rankedWorks};
 if(typeof module!=='undefined'&&module.exports)module.exports=globalThis.BluefinBrowse;
 })();

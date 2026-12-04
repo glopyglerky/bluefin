@@ -3250,6 +3250,9 @@ test('public title details find an authorized library movie outside the loaded s
  }});
  await t.ui.connect('https://bluefin.test');await t.ui.signIn('Listener','example-password',false);
  await t.ui.startSearch(movie.title,{scope:'movies'});
+ // Sixty equally named library items precede this catalog-only item.
+ const target=()=>findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597');
+ for(let offset=0;!target()&&offset<=18000;offset+=600){t.ui.state.route.combinedWindow.scrollTop=offset;t.ui.render();}
  await findElement(t.root,e=>e.dataset.focusKey==='public-title|movie|tmdbMovie:597').listeners.click();
  assert(t.requests.some(row=>new URL(row.url).searchParams.has('AnyProviderIdEquals')));
  const play=findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Play in Bluefin');assert(play);
@@ -4652,29 +4655,24 @@ function addedLibraryEngine(){
   webExternalSourceComplete(){throw Error('The local source fixture must not fetch a provider.');}
  }};
 }
-test('added browser libraries lead included media before browsing and keep source switches effective',async()=>{
+test('a cold added feed appears in the unified library and searching calls the feed',async()=>{
  const fixture=addedLibraryEngine(),t=setup({engine:async()=>fixture.engine});
  try{
   await t.ui.freeLibraries.refresh();await t.ui.freeLibraries.addSource(fixture.descriptor);t.ui.render();
-  const shortcut=findElement(t.root,e=>e.dataset?.focusKey==='added-source|'+fixture.sourceId);
-  assert(shortcut,'the saved source must be visible on Home before its first browse');
-  assert(t.root.textContent.indexOf('Your added libraries')<t.root.textContent.indexOf('Free libraries'));
-  assert.equal(fixture.calls.filter(value=>value.operation==='externalSourceBrowse').length,0);
-  assert.equal(t.requests.length,0);
-  await shortcut.listeners.click();
-  await until(()=>t.ui.state.route.kind==='free_browse'&&fixture.calls.some(value=>value.operation==='externalSourceBrowse'));
-  await t.ui.navigate('Home');t.ui.render();
+  await findElement(t.root,e=>e.tagName==='BUTTON'&&e.textContent.trim()==='Browse library').listeners.click();
+  await until(()=>t.ui.state.route.kind==='library'&&!t.ui.state.route.loading);
   assert.match(t.root.textContent,/My added episode/);assert.match(t.root.textContent,/Reviewed title 0/);
-  assert(t.root.textContent.indexOf('My added episode')<t.root.textContent.indexOf('Reviewed title 0'));
-  assert.equal(t.requests.length,0);
-  await t.ui.freeLibraries.setSource(fixture.sourceId,false);t.ui.render();
-  assert.equal(findElement(t.root,e=>e.dataset?.focusKey==='added-source|'+fixture.sourceId),null);
-  assert(!t.root.textContent.includes('My added episode'));
-  await t.ui.freeLibraries.setSource(fixture.sourceId,true);await t.ui.freeLibraries.setEnabled(false);t.ui.render();
-  assert(!t.root.textContent.includes('Your added libraries'));assert(!t.root.textContent.includes('Reviewed title 0'));
+  assert(!t.root.textContent.includes('Your added libraries'));
+  const prior=fixture.calls.filter(value=>value.operation==='externalSourceBrowse').length;
+  await t.ui.openSearch();await t.ui.startSearch('My added episode');
+  assert(fixture.calls.filter(value=>value.operation==='externalSourceBrowse').length>prior);
+  const card=findElement(t.root,e=>e.dataset.focusKey==='free|'+fixture.sourceId+'|'+fixture.item.id);
+  await card.listeners.click();assert.equal(t.ui.state.route.kind,'free_detail');assert.equal(t.ui.state.route.item.id,fixture.item.id);
+  await t.ui.freeLibraries.setSource(fixture.sourceId,false);await t.ui.startSearch('My added episode');
+  assert(!findElement(t.root,e=>e.dataset.focusKey==='free|'+fixture.sourceId+'|'+fixture.item.id));
  }finally{t.events.pagehide();}
 });
-test('connected browser Home keeps personal shelves before added sources and included media',async()=>{
+test('connected Home keeps personal recommendations above the combined library',async()=>{
  const fixture=addedLibraryEngine(),t=setupLegacy({engine:async()=>fixture.engine});
  try{
   await t.ui.freeLibraries.refresh();await t.ui.freeLibraries.addSource(fixture.descriptor);
@@ -4683,17 +4681,13 @@ test('connected browser Home keeps personal shelves before added sources and inc
   t.ui.state.featured={...t.item,Name:'My personal movie',Type:'Movie'};
   t.ui.state.shelves=[{title:'My personal collection',items:[t.item]}];t.ui.render();
   const text=t.root.textContent;
-  assert(text.indexOf('My personal movie')>=0);assert(text.indexOf('My personal collection')>=0);
-  assert(text.indexOf('Your added libraries')>=0);assert(text.indexOf('Free libraries')>=0);
-  assert(text.indexOf('My personal movie')<text.indexOf('Your added libraries'));
-  assert(text.indexOf('My personal collection')<text.indexOf('Your added libraries'));
-  assert(text.indexOf('Your added libraries')<text.indexOf('Free libraries'));
-  assert.equal(fixture.calls.filter(value=>value.operation==='externalSourceBrowse').length,0);
+  assert(text.includes('My personal movie')&&text.includes('My personal collection')&&text.includes('Browse library'));
+  assert(text.indexOf('My personal collection')<text.indexOf('Browse library'));assert(!text.includes('Your added libraries'));
  }finally{t.events.pagehide();}
 });
 test('reviewed free library audio uses its exact plan and never invokes private playback or lyrics',async()=>{
  const fixture=freeLibraryEngine(),t=setup({engine:async()=>fixture.engine});await t.ui.freeLibraries.refresh();t.ui.render();
- assert.match(t.root.textContent,/Free libraries/);assert.match(t.root.textContent,/Reviewed title 0/);
+ assert.match(t.root.textContent,/Browse library/);assert.match(t.root.textContent,/Reviewed title 0/);
  await t.ui.playFree(t.ui.freeMediaItem(fixture.record(0)));assert.equal(t.ui.state.player.mode,'free');
  assert.equal(t.video.src,'https://media.test/title-0.mp3');assert.equal(t.ui.state.session,null);
  assert(findElement(t.root,e=>String(e.className).includes('mini-player')));

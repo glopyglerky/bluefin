@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {createWindow,title,subtitle,artwork}=require('../browse-window.js');
+const {createWindow,title,subtitle,artwork,rankedWorks}=require('../browse-window.js');
 const series='11111111111141118111111111111111',episode='22222222222242228222222222222222';
 test('episode presentation uses the series and retains exact episode identity',()=>{
  const item={Id:episode,Type:'Episode',Name:'The Big Quiet',SeriesName:'The Adventures of Pete & Pete',SeriesId:series,ParentIndexNumber:2,IndexNumber:4};
@@ -46,4 +46,25 @@ test('empty tail stops loading and stopped windows release resident rows',async(
  const window=createWindow(async()=>{calls++;return {Items:[],TotalRecordCount:100};});
  await window.request(0);window.ensure(0,60);assert.equal(window.count(),0);assert.equal(calls,1);
  window.pages.set(0,{items:[{Id:'private'}],raw:1});window.stop();assert.equal(window.items().length,0);
+});
+
+test('one ranked card retains copies, remakes, separate media types and conflicting IDs',()=>{
+ const row=(key,title,type,year,ids,priority=3)=>({key,title,type,year,ids,priority,source:key});
+ const rows=[
+  row('one','Stella and Sam','series','2011',{tvmaze:'47'}),
+  row('tvmaze','Stella','series','2005',{tvmaze:'41',imdb:'tt0443409'}),
+  row('library','Stella','series','2005',{tmdb:'4670',imdb:'tt0443409'},0),
+  row('discovery','Stella','series','2005',{},2),
+  row('remake','Stella','series','2012',{tvmaze:'40'}),
+  row('film','Stella','movie','2005',{tmdb:'4670'}),
+  row('yearless','Stella','series','',{}),
+ ];
+ for(const input of [rows,[...rows].reverse()]){
+  const works=rankedWorks(input,'stellá');
+  assert.equal(works.length,5);assert.equal(works[0].first.key,'library');
+  assert.deepEqual(works[0].entries.map(item=>item.key),['library','discovery','tvmaze']);
+  assert.equal(works.at(-1).first.key,'one');
+ }
+ const conflict=row('conflict','Stella','series','2005',{tmdb:'9999'});
+ assert.equal(rankedWorks([...rows,conflict],'Stella').length,7);
 });
