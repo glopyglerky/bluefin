@@ -31,7 +31,7 @@ end sub
 function readPublic(input as Dynamic) as Object
     if m.top.cancel then return publicFailure("This public action was canceled.")
     if Type(input) <> "roAssociativeArray" then return publicFailure("Invalid public request.")
-    allowed = ["publicLiveDirectoryBrowse","publicLiveDirectoryPlan","freeLibraryResource","externalSourceResource","freeLibraryReadText","freeLibraryBrowse","freeLibraryPlan","externalSourceInspect","externalSourceBrowse","externalSourcePlan","publicSportsScoreboard","publicSportsTeams","publicSportsStandings","publicSportsEvent","publicSportsDirectory","publicSportsCompetitionInfo","publicSportsCompetition","publicSportsEventContests","publicSportsContest"]
+    allowed = ["publicLiveGuide","publicLiveDirectoryBrowse","publicLiveDirectoryPlan","freeLibraryResource","externalSourceResource","freeLibraryReadText","freeLibraryBrowse","freeLibraryPlan","externalSourceInspect","externalSourceBrowse","externalSourcePlan","publicSportsScoreboard","publicSportsTeams","publicSportsStandings","publicSportsEvent","publicSportsDirectory","publicSportsCompetitionInfo","publicSportsCompetition","publicSportsEventContests","publicSportsContest"]
     if not pHas(allowed, input.operation) then return publicFailure("Unsupported public operation.")
     if input.operation = "freeLibraryReadText"
         if input.Count() <> 6 then return publicFailure("Book reads accept only a reviewed identity and current source choices.")
@@ -50,6 +50,15 @@ function readPublic(input as Dynamic) as Object
     end if
     if pHas(["publicSportsDirectory","publicSportsCompetitionInfo","publicSportsCompetition","publicSportsEventContests","publicSportsContest"],input.operation)
         if not pG3Request(input) then return publicFailure("Invalid exact Sports discovery selection.")
+    end if
+    if input.operation = "publicLiveGuide"
+        if not m.freeTVEnabled or input.Count() <> 2 or Type(input.channelIds) <> "roArray" then return publicFailure("Invalid public guide selection.")
+        if input.channelIds.Count() < 1 or input.channelIds.Count() > 40 then return publicFailure("Invalid guide window.")
+        for each id in input.channelIds
+            if id <> "public-live-ebs" and id <> "public-live-ebsplus"
+                if not m.prefs.directoryEnabled or not pDirectoryId(id) then return publicFailure("Invalid public guide channel.")
+            end if
+        end for
     end if
     body = FormatJson(input)
     if Len(body) > 16384 then return publicFailure("The public request is too large.")
@@ -81,7 +90,7 @@ function readPublic(input as Dynamic) as Object
     clock.Mark()
     deadline = 25000
     if input.operation = "freeLibraryReadText" then deadline = 18000
-    if pHas(["freeLibraryResource","externalSourceResource"],input.operation) or input.sourceId = "gutenberg" then deadline = 35000
+    if pHas(["freeLibraryResource","externalSourceResource","publicLiveGuide"],input.operation) or input.sourceId = "gutenberg" then deadline = 35000
     while clock.TotalMilliseconds() < deadline
         if m.top.cancel
             transfer.AsyncCancel()

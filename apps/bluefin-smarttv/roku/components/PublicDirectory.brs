@@ -64,7 +64,7 @@ sub publicDirectoryRender(view as Object, problem as String)
         for each channel in page.items
             if channel.id = selectedId then selectedIndex = actions.Count()
             labels.Push(channel.name+" - "+channel.country)
-            actions.Push({kind:"publicDirectoryItem",channel:channel,country:view.country})
+            actions.Push({kind:"publicDirectoryItem",channel:channel,country:view.country,station:channel})
         end for
     end for
     if labels.Count() = 1
@@ -100,7 +100,7 @@ sub publicDirectoryDetail(channel as Object, country as String)
     if not pDirectoryChannel(channel,invalid) then return
     labels = ["Watch "+channel.name,"Source and broadcast rights","Back"]
     notice = channel.description+Chr(10)+channel.credit+Chr(10)+channel.sourceUrl+Chr(10)+channel.licenseUrl
-    actions = [{kind:"publicDirectoryPlay",id:channel.id},{kind:"publicLiveNotice",notice:notice},{kind:"back"}]
+    actions = [{kind:"publicDirectoryPlay",id:channel.id,station:channel},{kind:"publicLiveNotice",notice:notice},{kind:"back"}]
     rows(channel.name,labels,actions)
     m.status.text = channel.credit
 end sub
@@ -177,4 +177,124 @@ sub publicSaveDirectoryPreferences()
     end if
     if retire then stopPlayer()
     publicSavePreferences(false)
+end sub
+
+sub stationGuideStop()
+    m.stationGuideClock.control = "stop"
+    m.stationGuidePanel.visible = false
+    m.top.findNode("stationGuideLogo").uri = ""
+    if m.stationGuideTask <> invalid
+        m.stationGuideTask.UnobserveField("result")
+        m.stationGuideTask.cancel = true
+        m.stationGuideTask = invalid
+    end if
+end sub
+
+function stationGuideSlot(item as Dynamic) as String
+    if item = invalid then return "No listing"
+    time = CreateObject("roDateTime")
+    time.FromSeconds(item.begins)
+    time.ToLocalTime()
+    return time.GetHours().ToStr()+":"+Right("0"+time.GetMinutes().ToStr(),2)+"  "+item.title
+end function
+
+sub stationGuideFocus()
+    if m.stationGuideClock = invalid or m.actions = invalid or not m.freeTVEnabled or not m.list.visible then return
+    index = m.list.itemFocused
+    if index < 0 then index = 0
+    if index >= m.actions.Count() then return
+    first = index-5
+    if first < 0 then first = 0
+    last = index+7
+    if last >= m.actions.Count() then last = m.actions.Count()-1
+    ids = []
+    now = CreateObject("roDateTime").AsSeconds()
+    m.stationGuidePanel.visible = false
+    for row = first to last
+        action = m.actions[row]
+        channel = action.station
+        if channel <> invalid
+            entry = m.stationGuideCache[channel.id]
+            current = invalid
+            following = invalid
+            fresh = false
+            if entry <> invalid
+                fresh = entry.refresh > now
+                for each item in entry.programs
+                    if item.begins <= now and now < item.finishes
+                        if current = invalid
+                            current = item
+                        else if current.begins < item.begins
+                            current = item
+                        end if
+                    else if item.begins > now
+                        if following = invalid
+                            following = item
+                        else if following.begins > item.begins
+                            following = item
+                        end if
+                    end if
+                end for
+            end if
+            if not fresh then ids.Push(channel.id)
+            if action.kind = "publicDirectoryItem" or action.kind = "publicLiveDetail"
+                label = channel.name
+                if current <> invalid then label = label+"   ·   "+current.title
+                m.list.content.GetChild(row).title = label
+            end if
+            if row = index
+                m.stationGuidePanel.visible = true
+                logo = m.top.findNode("stationGuideLogo")
+                logoUrl = ""
+                if channel.artworkUrl <> invalid and pPublicURL(channel.artworkUrl) then logoUrl = channel.artworkUrl
+                if logo.uri <> logoUrl then logo.uri = logoUrl
+                identity = m.top.findNode("stationGuideIdentity")
+                identity.text = Left(channel.name,16)
+                identity.visible = logo.loadStatus <> "ready" or logoUrl = ""
+                m.top.findNode("stationGuideDescription").text = channel.description
+                m.top.findNode("stationGuideNow").text = "Now"+Chr(10)+stationGuideSlot(current)
+                m.top.findNode("stationGuideNext").text = "Next"+Chr(10)+stationGuideSlot(following)
+            end if
+        end if
+    end for
+    if ids.Count() = 0 or m.stationGuideTask <> invalid then return
+    m.stationGuideIds = ids
+    m.stationGuideTask = CreateObject("roSGNode","PublicTask")
+    m.stationGuideTask.request = {mode:"catalog",input:{operation:"publicLiveGuide",channelIds:ids},preferences:m.publicPrefs,freeTVEnabled:m.freeTVEnabled}
+    m.stationGuideTask.ObserveField("result","stationGuideResponse")
+    m.stationGuideTask.control = "RUN"
+end sub
+
+sub stationGuideResponse()
+    if m.stationGuideTask = invalid then return
+    result = m.stationGuideTask.result
+    if result = invalid then return
+    m.stationGuideTask.UnobserveField("result")
+    m.stationGuideTask = invalid
+    deadline = CreateObject("roDateTime").AsSeconds()+120
+    programs = []
+    if result.ok and Type(result.data) = "roAssociativeArray"
+        if Type(result.data.programs) = "roArray"
+            if result.data.programs.Count() <= 4096
+                programs = result.data.programs
+                deadline = deadline+180
+            end if
+        end if
+    end if
+    if m.stationGuideCache.Count() > 160 then m.stationGuideCache = {}
+    for each id in m.stationGuideIds
+        m.stationGuideCache[id] = {refresh:deadline,programs:[]}
+    end for
+    for each slot in programs
+        if Type(slot) = "roAssociativeArray"
+            if pHas(m.stationGuideIds,slot.channelId) and pString(slot.title,1024)
+                begins = pSportsTime(slot.start)
+                finishes = pSportsTime(slot.end)
+                if begins <> invalid and finishes <> invalid
+                    if finishes > begins then m.stationGuideCache[slot.channelId].programs.Push({title:slot.title,begins:begins,finishes:finishes})
+                end if
+            end if
+        end if
+    end for
+    stationGuideFocus()
 end sub

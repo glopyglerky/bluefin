@@ -11,7 +11,14 @@
 <Rectangle id="artCaption" translation="[0,310]" width="280" height="110" color="0x061727FF"/>
 <Label id="artTitle" translation="[14,322]" width="252" height="82" color="0xCCD0D3FF" wrap="true" maxLines="3"><Font role="font" size="22"/></Label>
 <Rectangle id="artProgress" translation="[0,416]" width="0" height="4" color="0x8289A5FF"/>
-</Group><Timer id="artDebounce" duration="0.12" repeat="false"/>
+</Group><Group id="stationGuidePanel" visible="false" translation="[884,215]">
+<Rectangle width="330" height="415" color="0x102b39FF"/>
+<Label id="stationGuideIdentity" translation="[16,8]" width="296" height="104" horizAlign="center" vertAlign="center" color="0xDAF3FCFF"/>
+<Poster id="stationGuideLogo" translation="[30,10]" width="270" height="98" loadWidth="270" loadHeight="98" loadDisplayMode="scaleToFit"/>
+<Label id="stationGuideDescription" translation="[16,119]" width="298" height="89" wrap="true" maxLines="3"><Font role="font" size="21"/></Label>
+<Label id="stationGuideNow" translation="[16,213]" width="298" height="96" wrap="true" maxLines="4"><Font role="font" size="20"/></Label>
+<Label id="stationGuideNext" translation="[16,316]" width="298" height="91" wrap="true" maxLines="3"><Font role="font" size="20"/></Label>
+</Group><Timer id="stationGuideClock" duration="30" repeat="true"/><Timer id="artDebounce" duration="0.12" repeat="false"/>
 <Poster id="accountQr" translation="[860,240]" width="320" height="320" loadDisplayMode="scaleToFit" visible="false"/><Timer id="accountPoll" duration="3" repeat="true"/>
 <TimeGrid id="guide" translation="[70,210]" itemSize="[1120,63]" numRows="6" duration="7200" channelInfoWidth="220" fillProgramGaps="true" visible="false"/>
 <Video id="video" width="1280" height="720" visible="false"/><Audio id="audio"/><Timer id="progress" duration="10" repeat="true"/>

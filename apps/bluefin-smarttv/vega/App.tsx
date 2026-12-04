@@ -8,7 +8,7 @@ import publicChannels from './public-live.json';
 import {publicResource} from './media-policy.mjs';
 import {createPublicClient, publicMediaPlan, handoffAfterRetirement} from './public-client.mjs';
 import {PublicCatalogView} from './PublicCatalogView';
-import {PublicLiveDirectoryView} from './PublicLiveDirectoryView';
+import {PublicStationGuide,PublicLiveDirectoryView} from './PublicLiveDirectoryView';
 import {DeviceConnectView, connectMark} from './DeviceConnectView';
 import {deviceLinks} from './DeviceConnectOwner';
 import {account} from './AccountOwner';
@@ -404,14 +404,8 @@ export function App({deviceId}: Props) {
         if(!publicEnabled.current){publicClient.current.cancel();if(publicKind.current==='live')await stop();}
         await AsyncStorage.setItem("bluefin.public-media.freeTV.enabled",String(publicEnabled.current)).catch(()=>setStatus("This source setting could not be saved. It applies for this session."));
       },false,true)}
-      {freeTVEnabled&&publicChannels.map(channel=><View key={channel.id} style={{marginVertical:12,padding:18,backgroundColor:palette.panel,borderRadius:14}}>
-        <Text style={{color:palette.text,fontSize:26}}>{channel.name}</Text>
-        <Text style={{color:palette.text,fontSize:20}}>{channel.description}</Text>
-        {control('Watch '+channel.name,()=>playPublic(channel.id))}
-        <Text style={{color:palette.muted,fontSize:18}}>{channel.credit}</Text>
-        <Text selectable style={{color:palette.muted,fontSize:16}}>{channel.sourceUrl}</Text>
-        <Text selectable style={{color:palette.muted,fontSize:16}}>{channel.licenseUrl}</Text>
-      </View>)}
+      {publicPrefsReady&&freeTVEnabled&&<PublicStationGuide client={publicClient.current} channels={publicChannels} palette={palette}
+        watch={(channel:any)=>control('Watch '+channel.name,()=>playPublic(channel.id))}/>}
       {publicPrefsReady&&<PublicLiveDirectoryView client={publicClient.current} enabled={freeTVEnabled} palette={palette} onPlay={playDirectory}/>}
     </View>;
   }

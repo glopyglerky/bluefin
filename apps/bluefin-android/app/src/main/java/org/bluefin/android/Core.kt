@@ -292,7 +292,7 @@ class CoreClient private constructor(private val context: Context?, store: Clean
             return response
         }
         val network = operation in setOf("freeLibraryBrowse", "freeLibraryPlan", "externalSourceBrowse", "externalSourcePlan",
-            "freeLibraryResource", "externalSourceResource", "publicLiveDirectoryBrowse", "publicLiveDirectoryPlan")
+            "freeLibraryResource", "externalSourceResource", "publicLiveGuide", "publicLiveDirectoryBrowse", "publicLiveDirectoryPlan")
         if (!network) return@coroutineScope read(input)
         val requestId = java.util.UUID.randomUUID().toString()
         val completed = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -354,6 +354,11 @@ class CoreClient private constructor(private val context: Context?, store: Clean
         val result = publicCatalogCall(operation, input)
         checkCurrent()
         return result
+    }
+    internal suspend fun publicLiveGuide(ids: List<String>): Map<String, List<PublicProgramme>> {
+        require(ids.size in 1..40 && ids.all { PublicLiveChannel.isIdentity(it) })
+        val value = freeLibraryCall("publicLiveGuide", JSONObject().put("channelIds", org.json.JSONArray(ids)))
+        return publicProgrammes(value, ids)
     }
     suspend fun publicLiveChannels(): List<PublicLiveChannel> =
         PublicLiveChannel.parseCatalog(publicCatalogCall("publicLiveChannels", JSONObject()))

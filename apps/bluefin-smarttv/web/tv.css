@@ -132,3 +132,11 @@ input[type="checkbox"]:disabled{opacity:.55}
 .sports-bases{display:flex;gap:28px;padding:24px}.sports-base{width:28px;height:28px;display:inline-block;border:2px solid currentColor;transform:rotate(45deg);text-align:center}.sports-base.occupied{background:#8289A5}.sports-base.unknown{opacity:.55}
 .sports-play{padding:14px 0;border-bottom:1px solid currentColor}.sports-roster-member{padding:10px 0}
 @media(prefers-reduced-motion:reduce){.sports-field-marker{transition:none}}
+
+.public-channel-grid{grid-template-columns:repeat(auto-fit,minmax(25rem,1fr))}
+.public-channel-grid .tile,.public-channel-detail{position:relative;text-align:left;padding-right:6rem}
+.public-station-logo{position:absolute;top:1rem;right:1rem;width:4rem;height:3rem;display:grid;place-items:center;background:#213f50;border-radius:6px;color:#d8eff7;font-weight:bold}
+.public-station-logo img{position:absolute;background:#fff;width:100%;height:100%;object-fit:contain;border-radius:inherit}
+.public-programmes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin:0.5rem 0}
+.public-programmes span>*{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.public-programmes small{opacity:.82}

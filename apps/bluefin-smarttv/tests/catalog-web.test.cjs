@@ -653,7 +653,7 @@ test('TV directory preserves channel geometry and focus through eviction, explic
  const t=await setup((url,options)=>{
    if(url.pathname==='/public-service.json')return json({schema:1,base:'https://public.bluefin.test'});
    if(url.pathname!=='/Bluefin/Public/v1/read')return;
-   const request=JSON.parse(options.body);assert.equal(request.operation,'publicLiveDirectoryBrowse');
+   const request=JSON.parse(options.body);if(request.operation==='publicLiveGuide')return json({programs:[]});assert.equal(request.operation,'publicLiveDirectoryBrowse');
    const offset=request.cursor?Number(request.cursor.split(':')[1]):0;calls.push(offset);
    return json({...directoryPage(),items:Array.from({length:40},(_,i)=>directoryChannel(offset+i+1)),nextCursor:offset<200?'iptv:'+(offset+40)+':'+'a'.repeat(16):null,total:240});
  },{public:true,apply:publicPolicy({apply:command=>command.op==='publicLive'?publicChannels:undefined}),measure:node=>{
@@ -663,15 +663,15 @@ test('TV directory preserves channel geometry and focus through eviction, explic
  t.context.innerWidth=1000;await t.ui.setAccount('',t.user);for(let i=0;i<5;i++)await new Promise(setImmediate);await t.ui.freeTV();
  const click=label=>{const node=t.content.querySelectorAll('button').find(node=>node.textContent===label);assert(node,label);return node.onclick({preventDefault(){}});};
  const channel=id=>t.content.querySelectorAll('button').find(node=>node.getAttribute('data-public-channel')===directoryChannel(id).id);
- const top=id=>{const grid=t.content.querySelector('.public-directory-window'),index=grid.children.indexOf(channel(id));assert(index>=0);return parseFloat(t.content.querySelector('.public-directory-leading').style.height)+Math.floor(index/4)*182;};
+ const top=id=>{const grid=t.content.querySelector('.public-directory-window'),index=grid.children.indexOf(channel(id));assert(index>=0);return parseFloat(t.content.querySelector('.public-directory-leading').style.height)+Math.floor(index/2)*274;};
  for(let i=0;i<3;i++)await click('Continue public channels');
  channel(90).focus();const originalTop=top(90);assert.equal(calls.length,4);
  await click('Continue public channels');assert.equal(calls.at(-1),160);
- assert.equal(t.content.querySelector('.public-directory-leading').style.height,'1820px');
+ assert.equal(t.content.querySelector('.public-directory-leading').style.height,'5480px');
  assert.equal(t.document.activeElement,channel(90));assert.equal(top(90),originalTop);assert.equal(channel(1),undefined);
  await click('Earlier public channels');assert.equal(calls.at(-1),0);
  assert.equal(t.content.querySelector('.public-directory-leading').style.height,'0px');
- assert.equal(t.content.querySelector('.public-directory-trailing').style.height,'1820px');
+ assert.equal(t.content.querySelector('.public-directory-trailing').style.height,'5480px');
  assert.equal(t.document.activeElement,channel(90));assert.equal(top(90),originalTop);
  await click('Continue public channels');assert.equal(calls.at(-1),160);
  const before=calls.length;scrollY=400;t.context.scrollY=scrollY;t.events.scroll();
@@ -845,6 +845,47 @@ test('TV controls directory missing service reports public access instead of boo
   assert.match(error.message,/public source.*unavailable in this package/i);assert.doesNotMatch(error.message,/book/i);return true;
  });
  assert.equal(f.requests.length,0);
+});
+
+test('public guide batches visible stations and changes Now on the exact listing boundary',async()=>{
+ const t=publicFixture({configuration:{schema:1,base:'https://public.bluefin.test'},fetch:()=>json({programs:[
+  {channelId:'public-live-ebs',title:'Briefing',start:'2026-12-04T17:00:00Z',end:'2026-12-04T18:00:00Z',description:'Questions from the press.'},
+  {channelId:'public-live-ebs',title:'Debate',start:'2026-12-04T18:00:00Z',end:'2026-12-04T19:00:00Z'},
+  {channelId:'public-live-ebs',title:'Bad end',start:'2026-12-04T18:00:00Z',end:'2026-12-04T17:00:00Z'},
+  {channelId:'unrequested',title:'Other station',start:'2026-12-04T17:30:00Z',end:'2026-12-04T18:30:00Z'}
+ ]})});
+ const ids=['public-live-ebs','public-live-ebsplus'],records=await t.client.guide(ids);
+ assert.equal(t.requests.length,1);
+ assert.deepEqual(JSON.parse(t.requests[0].options.body),{operation:'publicLiveGuide',channelIds:ids});
+ assert.equal(t.requests[0].options.credentials,'omit');
+ const guard=require('../vega/live-directory.cjs'),before=guard.nowNext(records[ids[0]],Date.parse('2026-12-04T17:59:59.999Z'));
+ assert.equal(before.now.description,'Questions from the press.');assert.equal(before.next.title,'Debate');
+ assert.equal(guard.nowNext(records[ids[0]],Date.parse('2026-12-04T18:00:00Z')).now.title,'Debate');
+ assert.deepEqual(guard.nowNext(records[ids[1]],Date.now()),{now:null,next:null});
+ assert.equal(records.unrequested,undefined);assert.equal(records[ids[0]].length,2);
+ assert.equal(guard.channel({...directoryChannel(),artworkUrl:'https://station.example/logo.png'}).artworkUrl,'https://station.example/logo.png');
+ assert.throws(()=>guard.channel({...directoryChannel(),artworkUrl:'http://station.example/logo.png'}));
+});
+
+test('opening Free TV renders station artwork and both programme titles while preserving Watch',async()=>{
+ const station={...publicChannels[0],artworkUrl:'https://station.example/logo.png'},now=Date.now(),guideCalls=[];
+ const when=delta=>new Date(now+delta).toISOString();
+ const t=await setup((url,options)=>{
+  if(url.pathname==='/public-service.json')return json({schema:1,base:'https://public.bluefin.test'});
+  if(url.pathname!=='/Bluefin/Public/v1/read')return;
+  const input=JSON.parse(options.body);
+  if(input.operation==='publicLiveGuide'){guideCalls.push(input.channelIds);return json({programs:[
+   {channelId:station.id,title:'Live press briefing',description:'Press questions in Brussels',start:when(-60000),end:when(3600000)},
+   {channelId:station.id,title:'Afternoon debate',start:when(3600000),end:when(7200000)}]});}
+  return json({...directoryPage(),items:[],total:0,nextCursor:null});
+ },{signedOut:true,public:true,apply:publicPolicy({apply:cmd=>cmd.op==='publicLive'?[station,publicChannels[1]]:undefined})});
+ await t.ui.freeTV();await new Promise(resolve=>setTimeout(resolve,180));
+ await until(()=>t.content.textContent.includes('Afternoon debate'));
+ assert.match(t.content.textContent,/Live press briefing/);assert.match(t.content.textContent,/Press questions in Brussels/);
+ assert(t.content.querySelectorAll('button').some(button=>button.textContent==='Watch '+station.name));
+ assert(t.content.querySelectorAll('img').some(image=>image.src===station.artworkUrl));
+ assert.deepEqual(guideCalls,[[station.id,publicChannels[1].id]]);
+ t.events.pagehide();
 });
 
 test('antenna guide keeps embedded current airings through failure and replaces them on retry',async()=>{

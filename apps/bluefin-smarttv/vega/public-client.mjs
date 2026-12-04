@@ -183,7 +183,7 @@ export function createPublicClient(options){
     const url=endpoint(),controller=new AbortController();controllers.add(controller);
     const abortRequest=()=>controller.abort();signal?.addEventListener('abort',abortRequest,{once:true});
     let timer;
-    const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('The public source took too long to respond.'));},resource||input.operation==='freeLibraryReadText'?30000:input.sourceId==='gutenberg'?35000:15000);});
+    const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('The public source took too long to respond.'));},resource||input.operation==='freeLibraryReadText'?30000:input.sourceId==='gutenberg'||input.operation==='publicLiveGuide'?35000:15000);});
     const work=(async()=>{
       const response=await transport(url,{method:'POST',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',
         headers:{Accept:'application/json','Content-Type':'application/json'},body:encoded,signal:controller.signal});
@@ -235,6 +235,10 @@ export function createPublicClient(options){
     const value=resourceRecord(await read(input,signal),item,action,itemRecord);
     current(own,account,signal);if(!visible(value.item))throw abort();
     return value;
+  }
+  async function guide(channelIds,signal){
+    if(!channelIds.length||channelIds.length>40||options.freeTVEnabled && !options.freeTVEnabled())return {};
+    return directory.guidePrograms(await read({operation:'publicLiveGuide',channelIds},signal),channelIds);
   }
   function directoryAvailable(){return ready&&prefs.directoryEnabled&&(!options.freeTVEnabled||options.freeTVEnabled());}
   async function directoryBrowse(extra={},signal){
@@ -316,7 +320,7 @@ export function createPublicClient(options){
     if(value?.schema!==1||value.provider!=='ESPN'||value.league!==fields.league)throw Error('Invalid public sports response.');
     return value;
   }
-  return {init,cancel,source,sources,enabled,visible,removed,browse,plan,readBook,readResource,directoryAvailable,directoryBrowse,directoryPlan,chapters,addSource,sports,sportDiscovery,follow,follows,followsTarget,followTarget:saveFollow,followingTargets:()=>discovery.followedTargets(prefs),youtubeScope,youtubeSource,youtubeBrowse,
+  return {init,cancel,source,sources,enabled,visible,removed,browse,plan,readBook,readResource,guide,directoryAvailable,directoryBrowse,directoryPlan,chapters,addSource,sports,sportDiscovery,follow,follows,followsTarget,followTarget:saveFollow,followingTargets:()=>discovery.followedTargets(prefs),youtubeScope,youtubeSource,youtubeBrowse,
     get ready(){return ready;},get revision(){return generation;},get notice(){return notice;},
     preferences:()=>clone(prefs),subscribe:fn=>{listeners.add(fn);return()=>{listeners.delete(fn);};},
     setDirectory:value=>change(next=>{next.directoryEnabled=!!value;}),

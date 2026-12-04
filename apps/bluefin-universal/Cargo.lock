@@ -496,6 +496,8 @@ name = "bluefin-catalog"
 version = "0.4.1"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
+ "flate2",
  "quick-xml 0.42.0",
  "reqwest 0.13.5",
  "serde",
@@ -550,6 +552,7 @@ dependencies = [
  "bluefin-contract",
  "bluefin-iroh-modern",
  "bluefin-sync-play",
+ "chrono",
  "eframe",
  "futures-util",
  "getrandom 0.3.4",

@@ -6,11 +6,11 @@
   var searchScopes=[['all','All Media',''],['tvShows','TV Shows','Series,Season,Episode'],['movies','Movies','Movie'],['music','Music','Audio,MusicAlbum,MusicArtist,MusicVideo,Playlist'],['liveTv','Live TV','TvChannel,LiveTvProgram']];
   var token='', user='', lease=null, current=null, viewName='library', page=0, busy=false, epoch=0;
   var queue={queue:[],cursor:0,positionTicks:0}, queueRevision=null, lastReport=0, requestControllers=[];
-  var guideClock=null, publicPlaying=false, playbackGeneration=0, freeTVEnabled=true;
+  var stopPublicGuide=null,guideClock=null, publicPlaying=false, playbackGeneration=0, freeTVEnabled=true;
   var publicSurface=null,publicView=false,publicSelection=null,publicQueue=[],publicQueueIndex=0,publicParent=null,publicDirectory=null;
   var connectionPanel=content.querySelector('.signin');
   try { freeTVEnabled=localStorage.getItem("bluefin.freeTV.enabled")!=="false"; } catch(_) {}
-  function stopGuideClock(){if(guideClock){clearInterval(guideClock.timer);guideClock=null;}}
+  function stopGuideClock(){if(stopPublicGuide){stopPublicGuide();stopPublicGuide=null;}if(guideClock){clearInterval(guideClock.timer);guideClock=null;}}
   var accountEngine=null,accountMedia=null,libraryDevice=null,accountLifecycle=0,pageExited=false,accountSuspension=null;
   function accountForeground(){return !document.hidden&&!pageExited;}
   function accountCancelled(){return Object.assign(Error('The TV account changed or the app entered the background.'),{name:'AbortError'});}
@@ -616,12 +616,15 @@
       if(!freeTVEnabled&&publicSurface)publicSurface.client.cancel();
       return (publicPlaying&&!publicSelection&&!freeTVEnabled?stop():Promise.resolve()).then(function(){return freeTV(true);});
     }));
+    var publicRows=[];
     if(freeTVEnabled)policy.apply({op:'publicLive'}).forEach(function(channel){
-      var card=el('section',undefined,'shelf');card.appendChild(el('h2',channel.name));card.appendChild(el('p',channel.description));
+      var card=el('section',undefined,'shelf public-channel-detail');card.appendChild(el('h2',channel.name));card.appendChild(el('p',channel.description));
+      if(window.BluefinPublic)publicRows.push(window.BluefinPublic.programmeRow(card,channel));
       card.appendChild(button('Watch '+channel.name,function(){return playPublicTV(channel.id);},true));
       card.appendChild(el('p',channel.credit));card.appendChild(el('p',channel.sourceUrl));card.appendChild(el('p',channel.licenseUrl));content.appendChild(card);
     });
     var directoryHost=el('section',undefined,'public-directory-section');content.appendChild(directoryHost);
+    if(publicSurface&&publicRows.length)stopPublicGuide=window.BluefinPublic.watchProgrammeRows(publicRows,publicSurface.client);
     focusFirst(content);message('');return publicSurface?publicSurface.open('directory',directoryHost):Promise.resolve();
   }
   function playPublicDirectory(id){

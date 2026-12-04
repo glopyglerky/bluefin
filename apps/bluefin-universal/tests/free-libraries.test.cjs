@@ -373,3 +373,13 @@ test('an exact directory playback identity still obeys the current broadcaster-c
  assert.equal(JSON.parse(f.requests[0].init.body).country,'CA');
  f.client.setCountry('US');assert.equal((await f.client.plan(directoryChannel().id)).country,'US');
 });
+
+test('an anonymous public guide remains available with only the two built-in stations enabled',async t=>{
+ const id='public-live-ebs';
+ const f=directoryFixture(t,{fetch:()=>new Response(JSON.stringify({programs:[{channelId:id,title:'Broadcast',start:'2026-12-04T16:00:00Z',end:'2026-12-04T17:00:00Z'}]}),{headers:{'Content-Type':'application/json'}})});
+ f.client.setEnabled(false);
+ const rows=await f.client.guide([id]);
+ assert.equal(f.api.nowNext(rows[id],Date.parse('2026-12-04T16:45:00Z')).now.title,'Broadcast');
+ assert.equal(f.api.nowNext(rows[id],Date.parse('2026-12-04T17:00:00Z')).now,null);
+ assert.equal(f.requests.length,1);
+});

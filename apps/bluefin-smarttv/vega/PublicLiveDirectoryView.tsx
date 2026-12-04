@@ -1,6 +1,61 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {AppState,FlatList,Pressable,Text,TextInput,View} from 'react-native';
+import {AppState,FlatList,Image,Pressable,Text,TextInput,View} from 'react-native';
 import {catalogGeometry,followingPage,loadCatalogPages,pageWindow} from './public-client.mjs';
+
+import directory from './live-directory.cjs';
+
+function useProgrammeGuide(client:any, ids:string[]) {
+  const key=ids.slice(0,40).join('|'),[rows,setRows]=useState<Record<string,any[]>>({}),[now,setNow]=useState(Date.now());
+  useEffect(()=>{
+    if(!key)return;
+    const controller=new AbortController(),channels=key.split('|');
+    let busy=false;
+    async function read(){
+      if(busy||controller.signal.aborted||AppState.currentState==='background')return;
+      busy=true;
+      try{const result=await client.guide(channels,controller.signal);if(!controller.signal.aborted)setRows(result);}
+      catch{/* Channel playback remains available when guide data is unavailable. */}
+      finally{busy=false;}
+    }
+    const first=setTimeout(read,160),timer=setInterval(read,300000),clock=setInterval(()=>setNow(Date.now()),30000);
+    return()=>{controller.abort();clearTimeout(first);clearInterval(timer);clearInterval(clock);};
+  },[client,key]);
+  return (id:string)=>directory.nowNext(rows[id],now);
+}
+
+function Station({channel,palette}:any){
+  const [failed,setFailed]=useState(''),name=channel.name||'TV';
+  return <View style={{flexDirection:'row',alignItems:'center',marginBottom:5}}>
+    {!!channel.artworkUrl&&failed!==channel.artworkUrl
+      ? <Image source={{uri:channel.artworkUrl}} resizeMode="contain" onError={()=>setFailed(channel.artworkUrl)} style={{width:78,height:50,backgroundColor:'#fff',marginRight:14}}/>
+      : <Text style={{width:78,textAlign:'center',color:palette.accent,fontSize:22,marginRight:14}}>{name.split(/\s+/).length>1?name.split(/\s+/).slice(0,3).map((word:string)=>word[0]).join(''):name.slice(0,3).toUpperCase()}</Text>}
+    <Text numberOfLines={1} style={{flex:1,color:palette.text,fontSize:24}}>{name}</Text>
+  </View>;
+}
+
+function Slots({pair,palette}:any){
+  return <View style={{flexDirection:'row',marginVertical:6}}>{(['now','next'] as const).map(key=>{
+    const item=pair[key];
+    return <View key={key} style={{flex:1,marginRight:12}}>
+      <Text style={{color:palette.muted,fontSize:16}}>{key==='now'?'Now':'Next'}{item?' · '+directory.guideTime(item.start):''}</Text>
+      <Text numberOfLines={2} style={{color:palette.text,fontSize:20}}>{item?.title||'No listing'}</Text>
+      {!!item?.description&&<Text numberOfLines={1} style={{color:palette.muted,fontSize:16}}>{item.description}</Text>}
+    </View>;
+  })}</View>;
+}
+
+export function PublicStationGuide({client,channels,palette,watch}:any){
+  const pair=useProgrammeGuide(client,channels.map((c:any)=>c.id));
+  return <>{channels.map((channel:any)=><View key={channel.id} style={{marginVertical:12,padding:18,backgroundColor:palette.panel,borderRadius:14}}>
+    <Station channel={channel} palette={palette}/>
+    <Text style={{color:palette.text,fontSize:20}}>{channel.description}</Text>
+    <Slots pair={pair(channel.id)} palette={palette}/>
+    {watch(channel)}
+    <Text style={{color:palette.muted,fontSize:18}}>{channel.credit}</Text>
+    <Text selectable style={{color:palette.muted,fontSize:16}}>{channel.sourceUrl}</Text>
+    <Text selectable style={{color:palette.muted,fontSize:16}}>{channel.licenseUrl}</Text>
+  </View>)}</>;
+}
 
 type Props={client:any;enabled:boolean;palette:any;onPlay:(id:string)=>Promise<void>};
 export function PublicLiveDirectoryView({client,enabled,palette,onPlay}:Props){
@@ -46,7 +101,10 @@ export function PublicLiveDirectoryView({client,enabled,palette,onPlay}:Props){
   }
   function next(){if(problem)return;const last=window.current.pages.at(-1),point=last&&followingPage(window.current,last.index);if(point)void load(point.index);}
   function earlier(){if(problem)return;const first=window.current.pages[0];if(first?.index>0)void load(first.index-1);}
-  const rowHeight=100,geometry=catalogGeometry(window.current,rowHeight);
+  const [visible,setVisible]=useState<string[]>([]);
+  const viewable=useRef(({viewableItems}:any)=>setVisible(viewableItems.map((entry:any)=>entry.item.id).slice(0,40))).current;
+  const pair=useProgrammeGuide(client,available?(visible.length?visible:rows.slice(0,8).map(row=>row.id)):[]);
+  const rowHeight=218,geometry=catalogGeometry(window.current,rowHeight);
   const header=<View>
     <Text style={{color:palette.text,fontSize:26,marginTop:18}}>Public channel directory</Text>
     <Text style={{color:palette.muted,fontSize:18}}>IPTV.org lists public broadcaster streams. Broadcaster rights, regional restrictions and schedules still apply. This is separate from your connected library’s channels.</Text>
@@ -62,18 +120,20 @@ export function PublicLiveDirectoryView({client,enabled,palette,onPlay}:Props){
       {window.current.pages[0]?.index>0&&control('Earlier public channels',earlier)}</>}
     {!!problem&&<><Text style={{color:palette.text}}>{problem}</Text>{control(window.current.continuePending?'Continue channel pages':'Retry channel page',()=>void load(retry.current))}</>}
     {selected&&<View style={{padding:14,backgroundColor:palette.panel}}>
-      <Text style={{color:palette.text,fontSize:26}}>{selected.name}</Text><Text style={{color:palette.muted,fontSize:20}}>{selected.description}</Text>
+      <Station channel={selected} palette={palette}/><Slots pair={pair(selected.id)} palette={palette}/><Text style={{color:palette.muted,fontSize:20}}>{selected.description}</Text>
       {control('Watch '+selected.name,()=>{void onPlay(selected.id).catch(fail);})}
       <Text selectable style={{color:palette.muted,fontSize:18}}>{selected.credit}{'\n'}{selected.sourceUrl}{'\n'}{selected.licenseUrl}</Text>
       {control('Close channel details',()=>setSelected(null))}
     </View>}
   </View>;
   const last=window.current.pages.at(-1),continuation=last&&followingPage(window.current,last.index);
-  return <FlatList style={{maxHeight:800}} data={available?rows:[]} keyExtractor={(item:any)=>item.id}
+  return <FlatList onViewableItemsChanged={viewable} style={{maxHeight:800}} data={available?rows:[]} keyExtractor={(item:any)=>item.id}
     ListHeaderComponent={<View><View onLayout={event=>{headerHeight.current=event.nativeEvent.layout.height;}}>{header}</View><View style={{height:geometry.leading}} accessible={false}/></View>}
     renderItem={({item}:any)=><Pressable accessibilityLabel={item.name} accessibilityRole="button" onPress={()=>setSelected(item)}
       onFocus={()=>setFocused('channel:'+item.id)} style={{height:rowHeight-8,marginVertical:4,padding:14,borderWidth:2,borderRadius:10,borderColor:focused==='channel:'+item.id?palette.accent:palette.line,backgroundColor:palette.panel,justifyContent:'center'}}>
-      <Text numberOfLines={2} style={{color:palette.text,fontSize:21}}>{item.name}</Text>
+      <Station channel={item} palette={palette}/>
+      <Text numberOfLines={2} style={{color:palette.muted,fontSize:18}}>{item.description}</Text>
+      <Slots pair={pair(item.id)} palette={palette}/>
     </Pressable>}
     maintainVisibleContentPosition={{minIndexForVisible:0}}
     onEndReached={available&&!problem?next:undefined} onEndReachedThreshold={.7}

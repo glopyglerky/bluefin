@@ -266,6 +266,10 @@ impl Drop for Cache {
         self.clear();
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn decode_station(bytes: Vec<u8>) -> Result<egui::ColorImage> {
+    decode(bytes, false).map(|decoded| decoded.image)
+}
 fn decode(bytes: Vec<u8>, backdrop: bool) -> Result<Decoded> {
     if bytes.len() > 2 * 1024 * 1024 {
         return Err("Artwork exceeds bounds".into());

@@ -111,6 +111,7 @@ internal fun freeLibraryRequestFields(operation: String, fields: JSONObject): JS
         "externalSourcePlan" -> browse + setOf("source", "itemId", "action")
         "freeLibraryResource" -> setOf("sourceId", "itemId", "country", "enabled", "freeLibrariesEnabled", "action")
         "externalSourceResource" -> setOf("sourceId", "itemId", "country", "enabled", "freeLibrariesEnabled", "action", "source", "cursor")
+        "publicLiveGuide" -> setOf("channelIds")
         "publicLiveDirectoryBrowse" -> setOf("providerId", "enabled", "freeTVEnabled", "country", "query", "cursor")
         "publicLiveDirectoryPlan" -> setOf("providerId", "enabled", "freeTVEnabled", "country", "channelId")
         "freeLibraryCancel" -> setOf("requestId")

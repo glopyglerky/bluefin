@@ -12,11 +12,11 @@
   function id(value){return typeof value==='string'&&/^public-live-iptv-[a-f0-9]{24}$/.test(value);}
   function text(value,limit){return typeof value==='string'&&value.length<=limit&&!/[\u0000-\u001f]/.test(value);}
   function channel(value,expected){
-    if(!value||Object.keys(value).sort().join(',')!==['id','name','description','streamUrl','sourceUrl','licenseUrl','credit','country','categories'].sort().join(',')||
+    if(!value||Object.keys(value).filter(function(k){return k!=='artworkUrl';}).sort().join(',')!==['id','name','description','streamUrl','sourceUrl','licenseUrl','credit','country','categories'].sort().join(',')||
       !id(value.id)||expected&&value.id!==expected||!text(value.name,512)||!value.name||!text(value.description,4096)||!text(value.credit,2048)||
       !/^[A-Z]{2}$/.test(value.country||'')||value.licenseUrl!==rights||!Array.isArray(value.categories)||value.categories.length>16||!value.categories.every(function(x){return text(x,64);}))throw Error('The public channel identity is invalid.');
     if(!/\.m3u8$/i.test(url(value.streamUrl).pathname))throw Error('This channel has no admitted public HLS stream.');
-    url(value.sourceUrl);return value;
+    url(value.sourceUrl);if(value.artworkUrl!=null)url(value.artworkUrl);return value;
   }
   function page(value,country){
     if(!value||value.schema!==1||value.providerId!==provider||!Array.isArray(value.items)||value.items.length>40||
@@ -33,5 +33,29 @@
       sourceUrl:value.sourceUrl,license:{name:'Broadcaster rights',label:'Broadcaster rights',url:rights},attribution:value.credit,allowedCountries:[],permittedActions:['play','openSource']};
     return {schema:1,sourceId:provider,itemId:item.id,item:item,streamUrl:value.streamUrl,mimeType:'application/vnd.apple.mpegurl'};
   }
-  return {provider:provider,channel:channel,page:page,plan:plan,id:id,url:url};
+  function guidePrograms(value, ids) {
+    if (!value || !Array.isArray(value.programs) || value.programs.length > 4096) throw Error('Invalid programme guide.');
+    var rows = {};
+    ids.forEach(function(id) { rows[id] = []; });
+    value.programs.forEach(function(p) {
+      if (!p || !Object.prototype.hasOwnProperty.call(rows, p.channelId) || typeof p.title !== 'string' || !p.title.trim() || p.title.length > 1024) return;
+      var start = Date.parse(p.start), end = Date.parse(p.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+      rows[p.channelId].push({title:p.title.trim(),start:start,end:end,description:typeof p.description === 'string' ? p.description.slice(0,4096) : ''});
+    });
+    Object.keys(rows).forEach(function(id) { rows[id].sort(function(a,b) { return a.start - b.start || a.end - b.end; }); });
+    return rows;
+  }
+  function nowNext(entries, now) {
+    var present = null, next = null;
+    (entries || []).forEach(function(p) {
+      if (p.start <= now && now < p.end && (!present || present.start < p.start)) present = p;
+      if (p.start > now && (!next || p.start < next.start)) next = p;
+    });
+    return {now:present,next:next};
+  }
+  function guideTime(ms) {
+    return new Date(ms).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+  }
+  return {guidePrograms:guidePrograms,nowNext:nowNext,guideTime:guideTime,provider:provider,channel:channel,page:page,plan:plan,id:id,url:url};
 }));

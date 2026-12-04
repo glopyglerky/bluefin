@@ -8,6 +8,9 @@ use std::{
     sync::mpsc,
 };
 
+#[path = "public_programme_view.rs"]
+pub(crate) mod programmes;
+
 type Result<T> = std::result::Result<T, String>;
 const PAGE: usize = bluefin_catalog::public_live_directory::PAGE_SIZE;
 const MAX_ROWS: usize = 50_000;
@@ -157,6 +160,7 @@ impl Window {
     }
 }
 pub struct View {
+    pub(crate) guide: programmes::Guide,
     owner: u64,
     generation: u64,
     play_revision: u64,
@@ -178,6 +182,7 @@ impl Default for View {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
+            guide: programmes::Guide::default(),
             owner: 0,
             generation: 0,
             play_revision: 0,
@@ -484,7 +489,7 @@ impl View {
                 ui.label("No public channels match this filter.");
             }
             let count = window.total.unwrap_or(PAGE);
-            let row_height = (ui.text_style_height(&egui::TextStyle::Body) * 8.0).max(170.0);
+            let row_height = (ui.text_style_height(&egui::TextStyle::Body) * 12.0).max(250.0);
             egui::ScrollArea::vertical().id_salt("public-live-directory")
                 .max_height((ui.ctx().content_rect().height() * 0.6).max(180.0))
                 .show_rows(ui, row_height, count, |ui, range| {
@@ -493,8 +498,10 @@ impl View {
                             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), row_height), egui::Layout::top_down(egui::Align::Min), |ui| {
                                 egui::ScrollArea::vertical().id_salt(("public-channel-description", index))
                                     .max_height(row_height - 8.0).show(ui, |ui| {
-                                        ui.heading(channel["name"].as_str().unwrap_or("Public channel"));
+                                        let id = channel["id"].as_str().unwrap_or_default();
+                                        self.guide.station(ui, id, channel["name"].as_str().unwrap_or("Public channel"), channel["artworkUrl"].as_str());
                                         ui.label(channel["description"].as_str().unwrap_or(""));
+                                        self.guide.listings(ui, id);
                                         if ui.button("Watch channel").clicked() { selected = channel["id"].as_str().map(str::to_owned); }
                                         ui.small(channel["credit"].as_str().unwrap_or(""));
                                         ui.hyperlink_to("Broadcaster", channel["sourceUrl"].as_str().unwrap_or(bluefin_catalog::public_live_directory::SOURCE_URL));

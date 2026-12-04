@@ -454,7 +454,12 @@ function pDirectoryId(id as Dynamic) as Boolean
 end function
 function pDirectoryChannel(value as Dynamic, expected as Dynamic) as Boolean
     if Type(value) <> "roAssociativeArray" then return false
-    if value.Count() <> 9 or not pDirectoryId(value.id) then return false
+    fields = 9
+    if value.DoesExist("artworkUrl")
+        fields = 10
+        if not pPublicURL(value.artworkUrl) then return false
+    end if
+    if value.Count() <> fields or not pDirectoryId(value.id) then return false
     if expected <> invalid
         if value.id <> expected then return false
     end if

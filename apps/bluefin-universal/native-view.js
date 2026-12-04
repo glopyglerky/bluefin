@@ -2241,7 +2241,7 @@ function publicLiveRecord(value){
  if(!slug||value.streamUrl!=='https://streams.prd.commavservices.eu/live/'+slug+'/index.m3u8')throw Error('This free TV channel is unavailable.');
  const reference=key=>{const raw=text(key,2048),url=new URL(raw);if(url.protocol!=='https:'||url.hostname!=='audiovisual.ec.europa.eu'||url.port&&url.port!=='443'||url.username||url.password||url.search||url.hash)throw Error('Invalid free TV source.');return raw;};
  return Object.freeze({id:value.id,name:text('name',128),description:text('description',2048),streamUrl:value.streamUrl,
-  sourceUrl:reference('sourceUrl'),licenseUrl:reference('licenseUrl'),credit:text('credit',2048)});
+  artworkUrl:value.artworkUrl&&window.BluefinFreeLibraries?.publicURL(value.artworkUrl)?value.artworkUrl:null,sourceUrl:reference('sourceUrl'),licenseUrl:reference('licenseUrl'),credit:text('credit',2048)});
 }
 async function readPublicLiveCatalog(signal){
  const engine=runtime()?.ready?.();
@@ -2283,24 +2283,57 @@ async function loadPublicDirectory(route,signal,current){
  await route.directoryWindow.request(0);if(active())render();
 }
 function publicDirectoryCard(channel){
- const card=node('section',undefined,'public-section');card.append(node('h3',channel.name),node('p',channel.description),
-  action('Watch '+channel.name,()=>playPublicLive(channel.id),'primary','play'),node('small',channel.credit,'secondary'));
- card.append(freeLink('Broadcaster',channel.sourceUrl),freeLink('Broadcast rights and removal policy',channel.licenseUrl));return card;
+ const card=node('section',undefined,'public-guide-row'),station=node('div',undefined,'public-guide-station');
+ const words=channel.name.trim().split(/\s+/);
+ const mark=node('span',(words.length===1?channel.name.slice(0,3):words.slice(0,3).map(word=>word[0]).join('')).toUpperCase(),'public-guide-mark');
+ mark.setAttribute('aria-hidden','true');
+ if(channel.artworkUrl){
+  const img=node('img');img.alt='';img.loading='lazy';img.referrerPolicy='no-referrer';img.onload=()=>mark.classList.add('has-image');
+  img.onerror=()=>{img.remove();mark.classList.remove('has-image');};img.src=channel.artworkUrl;mark.append(img);
+ }
+ station.append(mark,node('h3',channel.name),node('p',channel.description,'secondary'),action('Watch '+channel.name,()=>playPublicLive(channel.id),'primary','play'));
+ const listings=node('div','Programme listings unavailable','public-guide-listings');listings.dataset.publicGuide=channel.id;
+ const sources=node('details',undefined,'public-guide-source');sources.append(node('summary','Channel source'),node('small',channel.credit,'secondary'),freeLink('Broadcaster',channel.sourceUrl),freeLink('Broadcast rights and removal policy',channel.licenseUrl));
+ card.append(station,listings,sources);return card;
+}
+function watchPublicGuide(section,route){
+ if(!publicDirectory?.guide)return;
+ const cache=route.guideProgramCache??=new Map();let pending=false,visible=true,request=null;
+ const clock={dispose(){visible=false;clearInterval(timer);request?.abort();},update(){
+  if(!visible||!freeTVEnabled()||pageRetired||section.isConnected===false||document.visibilityState==='hidden')return;
+  const now=Date.now(),needs=new Set();
+  for(const cell of section.querySelectorAll?.('[data-public-guide]')||[]){
+   const id=cell.dataset.publicGuide,row=cache.get(id);
+   if(!row||row.refresh<=now)needs.add(id);
+   const pair=window.BluefinFreeLibraries.nowNext(row?.programs,now),stamp=JSON.stringify([pair.now,pair.next]);
+   if(stamp===cell.dataset.publicGuideStamp)continue;
+   cell.dataset.publicGuideStamp=stamp;cell.replaceChildren();
+   for(const [label,p] of [['Now',pair.now],['Next',pair.next]]){
+    const slot=node('div',undefined,'public-guide-slot');slot.append(node('small',label+(p?' · '+window.BluefinFreeLibraries.guideTime(p.start):''),'secondary'),node('strong',p?.title||'No listing'));
+    if(p?.description)slot.append(node('span',p.description,'secondary'));cell.append(slot);
+   }
+  }
+  if(!needs.size||pending)return;
+  const ids=[...needs].slice(0,40);pending=true;request=new AbortController();
+  const timeout=setTimeout(()=>request?.abort(),35000);
+  publicDirectory.guide(ids,request.signal).then(rows=>{
+   if(visible)for(const id of ids)cache.set(id,{programs:rows[id]||[],refresh:Date.now()+300000});
+  }).catch(()=>{
+   if(visible)for(const id of ids)cache.set(id,{programs:cache.get(id)?.programs||[],refresh:Date.now()+120000});
+  }).finally(()=>{
+   clearTimeout(timeout);pending=false;request=null;
+   while(cache.size>256)cache.delete(cache.keys().next().value);
+   if(visible)scheduleVirtualViews();
+  });
+ }};
+ const timer=setInterval(()=>clock.update(),30000);virtualViews.add(clock);scheduleVirtualViews();
 }
 function publicLiveView(main,route){
  const section=node('section',undefined,'public-section public-live-channels');section.append(node('h2','Free TV'),
   node('p','Watch public channels without connecting a library. Programmes and audio languages follow the broadcaster’s schedule.','secondary'));
  section.append(action(freeTVEnabled()?'Hide free channels':'Show free channels',()=>setFreeTVEnabled(!freeTVEnabled())));
  if(route.publicLiveLoading)section.append(node('p','Loading free channels…','loading'));
- for(const channel of route.publicLive||[]){
-  if(!freeTVEnabled())break;
-  const card=node('section',undefined,'public-section');card.append(node('h3',channel.name),node('p',channel.description),
-   action('Watch '+channel.name,()=>playPublicLive(channel.id),'primary','play'),node('p',channel.credit,'secondary'));
-  for(const [label,url] of [['Broadcaster and schedule',channel.sourceUrl],['License and use terms',channel.licenseUrl]]){
-   const link=node('a',label);link.href=url;link.target='_blank';link.rel='noopener noreferrer';card.append(link);
-  }
-  section.append(card);
- }
+ for(const channel of route.publicLive||[])if(freeTVEnabled())section.append(publicDirectoryCard(channel));
  if(route.publicLiveError)section.append(node('p',route.publicLiveError,'secondary'),action('Try free channels again',()=>state.session?loadRoute():openPublicBrowse('Live TV')));
  if(publicDirectory){
   const preferences=publicDirectory.snapshot(),directory=node('section',undefined,'public-section public-channel-directory');directory.append(node('h2','Public channel directory'));
@@ -2316,7 +2349,7 @@ function publicLiveView(main,route){
   }
   if(preferences.notice)directory.append(node('p',preferences.notice,'notice'));section.append(directory);
  }
- main.append(section);
+ main.append(section);watchPublicGuide(section,route);
 }
 function publicLiveTarget(raw){
  const url=new URL(raw);if(url.protocol!=='https:'||url.hostname!=='streams.prd.commavservices.eu'||url.port&&url.port!=='443'||url.username||url.password||url.hash||url.search)throw Error('The free TV stream left its broadcaster.');return url.href;

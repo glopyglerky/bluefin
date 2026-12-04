@@ -9,6 +9,12 @@ sub init()
     m.artDebounce = m.top.findNode("artDebounce")
     m.artDebounce.ObserveField("fire", "loadFocusedArtwork")
     m.list.ObserveField("itemFocused", "focusArtwork")
+    m.stationGuideClock = m.top.findNode("stationGuideClock")
+    m.stationGuideClock.ObserveField("fire", "stationGuideFocus")
+    m.stationGuidePanel = m.top.findNode("stationGuidePanel")
+    m.stationGuideCache = {}
+    m.stationGuideIds = []
+    m.stationGuideTask = invalid
     m.artScope = ""
     m.artItemId = ""
     m.pendingArtwork = invalid
@@ -986,7 +992,7 @@ sub publicLiveMenu()
     if m.freeTVEnabled
         for each channel in publicLiveChannels()
             labels.Push(channel.name)
-            actions.Push({kind:"publicLiveDetail",id:channel.id})
+            actions.Push({kind:"publicLiveDetail",id:channel.id,station:channel})
         end for
         labels.Push("Hide free channels")
     else
@@ -1013,7 +1019,7 @@ sub publicLiveDetail(id as String)
     if channel = invalid or not m.freeTVEnabled then return
     labels = ["Watch " + channel.name, "Source and license", "Back"]
     notice = channel.description + Chr(10) + channel.credit + Chr(10) + channel.sourceUrl + Chr(10) + channel.licenseUrl
-    rows(channel.name, labels, [{kind:"publicLivePlay",id:id},{kind:"publicLiveNotice",notice:notice},{kind:"back"}])
+    rows(channel.name, labels, [{kind:"publicLivePlay",id:id,station:channel},{kind:"publicLiveNotice",notice:notice},{kind:"back"}])
     m.status.text = channel.credit
 end sub
 sub beginPublicLive(id as String)
@@ -1545,6 +1551,15 @@ sub clearArtwork()
 end sub
 sub prepareArtwork()
     clearArtwork()
+    stationGuideStop()
+    for each action in m.actions
+        if action.station <> invalid
+            m.list.itemSize = [535,64]
+            m.stationGuideClock.control = "start"
+            stationGuideFocus()
+            return
+        end if
+    end for
     if publicPrepareArtwork() then return
     if m.token = "" then return
     for each action in m.actions
@@ -1558,6 +1573,7 @@ sub prepareArtwork()
     m.list.itemSize = [880,64]
 end sub
 sub focusArtwork()
+    stationGuideFocus()
     publicG3Focus()
     publicCatalogFocus()
     if publicYouTubeFocus() then return

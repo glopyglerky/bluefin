@@ -186,6 +186,20 @@ fun ItemArtwork(item: LibraryItem, model: LibraryModel, modifier: Modifier) {
     bitmap?.let { Image(it.asImageBitmap(), contentDescription = null, modifier = modifier, contentScale = ContentScale.Crop) }
 }
 
+@Composable internal fun PublicChannelArtwork(channel: PublicLiveChannel, modifier: Modifier) {
+    var bitmap by remember(channel.artworkUrl) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(channel.artworkUrl) {
+        bitmap = channel.artworkUrl?.let { Artwork.publicSourcePortrait(it) }
+    }
+    val logo = bitmap
+    if (logo != null) Image(logo.asImageBitmap(), contentDescription = null, modifier = modifier, contentScale = ContentScale.Fit)
+    else Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+        Text(channel.name.split(' ').filter { it.isNotEmpty() }.take(3).joinToString("") { it.take(1) }.let {
+            if (it.length == 1) channel.name.take(3) else it
+        }.uppercase(), style = MaterialTheme.typography.titleMedium)
+    }
+}
+
 @Composable fun PublicTvArtwork(item: PublicTvTitle, modifier: Modifier) {
     PublicCatalogArtwork(item.artwork, modifier)
 }

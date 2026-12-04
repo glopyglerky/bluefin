@@ -359,6 +359,31 @@ function publicHlsLoader(Base,options){
   }
  };
 }
+  function guidePrograms(value, ids) {
+    if (!value || !Array.isArray(value.programs) || value.programs.length > 4096) throw Error('Invalid programme guide.');
+    var rows = {};
+    ids.forEach(function(id) { rows[id] = []; });
+    value.programs.forEach(function(p) {
+      if (!p || !Object.prototype.hasOwnProperty.call(rows, p.channelId) || typeof p.title !== 'string' || !p.title.trim() || p.title.length > 1024) return;
+      var start = Date.parse(p.start), end = Date.parse(p.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+      rows[p.channelId].push({title:p.title.trim(),start:start,end:end,description:typeof p.description === 'string' ? p.description.slice(0,4096) : ''});
+    });
+    Object.keys(rows).forEach(function(id) { rows[id].sort(function(a,b) { return a.start - b.start || a.end - b.end; }); });
+    return rows;
+  }
+  function nowNext(entries, now) {
+    var present = null, next = null;
+    (entries || []).forEach(function(p) {
+      if (p.start <= now && now < p.end && (!present || present.start < p.start)) present = p;
+      if (p.start > now && (!next || p.start < next.start)) next = p;
+    });
+    return {now:present,next:next};
+  }
+  function guideTime(ms) {
+    return new Date(ms).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+  }
+
 function directoryChannel(value){
  if(!value||!/^public-live-iptv-[a-f0-9]{24}$/.test(value.id||''))throw Error('Invalid public channel identity.');
  const text=(key,max)=>{const v=value[key];if(typeof v!=='string'||!v.trim()||v.length>max||/[\x00-\x1f\x7f]/.test(v))throw Error('Invalid public channel metadata.');return v;};
@@ -367,7 +392,7 @@ function directoryChannel(value){
   !publicURL(value.sourceUrl)||!/^[A-Z]{2}$/.test(value.country||'')||!Array.isArray(value.categories)||value.categories.length>32||
   value.categories.some(c=>typeof c!=='string'||c.length>80||/[\x00-\x1f\x7f]/.test(c)))throw Error('Invalid public channel source.');
  return Object.freeze({id:value.id,name:text('name',256),description:text('description',4096),streamUrl,
-  sourceUrl:value.sourceUrl,licenseUrl:value.licenseUrl,credit:text('credit',4096),country:value.country,categories:[...value.categories]});
+  artworkUrl:value.artworkUrl && publicURL(value.artworkUrl) ? value.artworkUrl : null,sourceUrl:value.sourceUrl,licenseUrl:value.licenseUrl,credit:text('credit',4096),country:value.country,categories:[...value.categories]});
 }
 function createDirectory(options={}){
  const key='bluefin.publicLiveDirectory.v1',pending=new Map();let preferences={enabled:true,country:''},revision=0,destroyed=false,notice='';
@@ -378,31 +403,33 @@ function createDirectory(options={}){
    preferences={enabled:value.enabled,country:value.country};}
  }catch{preferences.enabled=false;notice='Saved channel settings could not be read. Enable the directory to continue.';}
  const owner=()=>({revision,context:options.context?.()});
- function current(stamp,signal){
+ function current(stamp,signal,requiresDirectory=true){
   const now=options.context?.(),old=stamp.context;
-  if(destroyed||signal?.aborted||stamp.revision!==revision||options.enabled?.()===false||!preferences.enabled||
+  if(destroyed||signal?.aborted||stamp.revision!==revision||options.enabled?.()===false||requiresDirectory&&!preferences.enabled||
    old&&(!now||old.epoch!==now.epoch||old.session!==now.session||now.retired))throw aborted();
  }
  function snapshot(){return {...preferences,revision,notice};}
  function cancel(){for(const controller of pending.values())controller.abort();pending.clear();}
  function update(change){change();revision++;cancel();try{storage?.setItem(key,JSON.stringify(preferences));notice='';}catch{notice='Channel settings apply for this tab only.';}options.changed?.();return snapshot();}
  async function read(operation,fields,parentSignal){
-  if(!preferences.enabled||options.enabled?.()===false)throw Error('Enable this public channel directory first.');
-  const stamp=owner(),controller=new AbortController(),identity=operation==='publicLiveDirectoryPlan'?'plan':'browse';
+  const isGuide=operation==='publicLiveGuide',requiresDirectory=!isGuide||fields.channelIds.some(id=>id.startsWith('public-live-iptv-'));
+  if(requiresDirectory&&!preferences.enabled||options.enabled?.()===false)throw Error('Enable this public channel directory first.');
+  const stamp=owner(),controller=new AbortController(),identity=isGuide?'guide':operation==='publicLiveDirectoryPlan'?'plan':'browse';
   pending.get(identity)?.abort();pending.set(identity,controller);
   const abort=()=>controller.abort();parentSignal?.addEventListener('abort',abort,{once:true});if(parentSignal?.aborted)abort();
   const timer=setTimeout(abort,40000);
   try{
-   current(stamp,controller.signal);let origin;
+   current(stamp,controller.signal,requiresDirectory);let origin;
    try{origin=new URL(options.baseURI||globalThis.document?.baseURI);}catch{throw Error('This channel directory needs the app’s public service.');}
    if(origin.protocol!=='https:'||origin.username||origin.password)throw Error('This channel directory needs the app’s HTTPS public service.');
-   const input={operation,providerId:'iptv-org',enabled:preferences.enabled,freeTVEnabled:options.enabled?.()!==false,country:preferences.country||'unselected',...fields};
+   const input=isGuide?{operation,channelIds:fields.channelIds}:{operation,providerId:'iptv-org',enabled:preferences.enabled,freeTVEnabled:options.enabled?.()!==false,country:preferences.country||'unselected',...fields};
    const response=await (options.fetch||fetch)(new URL('/Bluefin/Public/v1/read',origin.origin).href,{
     method:'POST',mode:'same-origin',credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:controller.signal,
     headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify(input)});
-   current(stamp,controller.signal);
-   if(response.redirected||(response.headers?.get('content-type')||'').split(';')[0].trim().toLowerCase()!=='application/json')throw Error('The channel directory returned an invalid response.');
-   const body=await boundedText(response,controller.signal);current(stamp,controller.signal);const value=JSON.parse(body);
+   current(stamp,controller.signal,requiresDirectory);
+   if(!response.ok||response.redirected||(response.headers?.get('content-type')||'').split(';')[0].trim().toLowerCase()!=='application/json')throw Error('The channel directory returned an invalid response.');
+   const body=await boundedText(response,controller.signal);current(stamp,controller.signal,requiresDirectory);const value=JSON.parse(body);
+   if(isGuide)return guidePrograms(value,fields.channelIds);
    if(operation==='publicLiveDirectoryPlan'){
     const channel=directoryChannel(value);if(channel.id!==fields.channelId||preferences.country&&channel.country!==preferences.country)throw Error('The selected channel changed.');return channel;
    }
@@ -416,7 +443,11 @@ function createDirectory(options={}){
    return {...value,items};
   }finally{clearTimeout(timer);parentSignal?.removeEventListener('abort',abort);if(pending.get(identity)===controller)pending.delete(identity);}
  }
- return Object.freeze({snapshot,cancel,
+ async function guide(ids,signal){
+  if(!ids.length || ids.length>40 || options.enabled?.()===false || ids.some(id=>!/^public-live-(?:ebs(?:plus)?|iptv-[a-f0-9]{24})$/.test(id)))throw Error('Invalid guide channels.');
+  return read('publicLiveGuide',{channelIds:ids},signal);
+ }
+ return Object.freeze({snapshot,cancel,guide,
   browse:({query='',cursor,signal}={})=>{if(typeof query!=='string'||query.length>256||cursor!=null&&(typeof cursor!=='string'||cursor.length>96))return Promise.reject(Error('Invalid channel search.'));return read('publicLiveDirectoryBrowse',{...(query?{query}:{}),...(cursor?{cursor}:{})},signal);},
   plan:(channelId,signal)=>/^public-live-iptv-[a-f0-9]{24}$/.test(channelId||'')?read('publicLiveDirectoryPlan',{channelId},signal):Promise.reject(Error('Choose a public channel.')),
   setEnabled:value=>update(()=>{preferences.enabled=value===true;}),
@@ -425,5 +456,5 @@ function createDirectory(options={}){
  });
 }
 
-globalThis.BluefinFreeLibraries=Object.freeze({create,createDirectory,directoryChannel,publicStreamTarget,publicManifest,publicHlsLoader,publicURL,mediaURL,boundedText,storageKey:KEY});
+globalThis.BluefinFreeLibraries=Object.freeze({create,createDirectory,directoryChannel,guidePrograms,nowNext,guideTime,publicStreamTarget,publicManifest,publicHlsLoader,publicURL,mediaURL,boundedText,storageKey:KEY});
 })();

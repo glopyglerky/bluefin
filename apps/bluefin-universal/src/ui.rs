@@ -8,7 +8,7 @@ use crate::{
 use bluefin_contract::{Capabilities, MusicQueue, PROTOCOL_VERSION, UpdateMusicQueue};
 use eframe::egui;
 #[path = "artwork.rs"]
-mod artwork;
+pub(crate) mod artwork;
 #[path = "font_licenses.rs"]
 mod font_licenses;
 #[path = "theme.rs"]
@@ -1948,8 +1948,9 @@ impl Bluefin {
         if self.public_preferences.free_tv {
             for channel in bluefin_catalog::public_live::CHANNELS {
                 ui.group(|ui| {
-                    ui.heading(channel.name);
+                    self.public_directory.guide.station(ui, channel.id, channel.name, Some(channel.artwork_url));
                     ui.label(channel.description);
+                    self.public_directory.guide.listings(ui, channel.id);
                     if ui.button(format!("Watch {}", channel.name)).clicked() {
                         self.play_public(channel.id);
                     }
@@ -1965,6 +1966,7 @@ impl Bluefin {
             self.model.epoch,
             self.model.section == Section::Account,
         );
+        self.public_directory.guide.refresh(ui.ctx());
         self.retire_changed_directory();
         ui.add_space(24.0);
     }
